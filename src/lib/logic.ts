@@ -221,6 +221,29 @@ export function dailyTrend(daily: DailyListing[], days: number, storeId?: string
   return out;
 }
 
+/**
+ * 近 30 日趨勢改以「週」彙總（第 1～4 週＋近 2 天，共 5 組），
+ * 手機上 30 根每日長條太擠會跑版；週彙總一眼看懂、版面不溢出。
+ */
+export function weeklyTrend30(daily: DailyListing[], storeId?: string): TrendDay[] {
+  const rows = dailyTrend(daily, 30, storeId);
+  const labels = ['第1週', '第2週', '第3週', '第4週', '近2天'];
+  const sizes = [7, 7, 7, 7, 2];
+  const out: TrendDay[] = [];
+  let start = 0;
+  sizes.forEach((size, i) => {
+    const slice = rows.slice(start, start + size);
+    out.push({
+      date: slice[0]?.date ?? `week-${i + 1}`,
+      label: labels[i],
+      listed: slice.reduce((s, d) => s + d.listed, 0),
+      sold: slice.reduce((s, d) => s + d.sold, 0),
+    });
+    start += size;
+  });
+  return out;
+}
+
 /** 成功售出率（賣出 ÷ 上架） */
 export function sellThrough(daily: DailyListing[], days: number, storeId?: string) {
   const rows = dailyTrend(daily, days, storeId);

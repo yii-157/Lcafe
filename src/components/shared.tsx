@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
   categoryAdvice, categoryBreakdown, dailyTrend, expiryInfo, last7DayPortions,
-  leftoverTop, oneDecimal, sellThrough, validateTaiwanMobile,
+  leftoverTop, oneDecimal, sellThrough, validateTaiwanMobile, weeklyTrend30,
 } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
 import { BoltIcon, ClockIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
@@ -59,7 +59,7 @@ export function ExpiryPill({ product, store }: { product: Product; store?: Store
   );
 }
 
-/** 惜食銷售趨勢：近 7 日／近 30 日切換，上架 vs 賣出長條 */
+/** 惜食銷售趨勢：近7日逐日／近30日每週彙總，上架 vs 賣出長條 */
 export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }: {
   daily: DailyListing[]; storeId?: string;
   days?: 7 | 30; onDays?: (d: 7 | 30) => void;
@@ -67,7 +67,8 @@ export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }
   const [innerDays, setInnerDays] = useState<7 | 30>(7);
   const days = controlledDays ?? innerDays;
   const setDays = onDays ?? setInnerDays;
-  const rows = dailyTrend(daily, days, storeId);
+  // 近30日用週彙總（5 組），避免 30 根長條在手機上太擠跑版
+  const rows = days === 30 ? weeklyTrend30(daily, storeId) : dailyTrend(daily, 7, storeId);
   const max = Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold]));
   const best = rows.reduce((b, d) => (d.sold > (b?.sold ?? -1) ? d : b), rows[0]);
   return (
@@ -84,19 +85,18 @@ export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }
       <div className="legend">
         <span><i style={{ background: '#ddc096' }} />上架</span>
         <span><i style={{ background: '#5b7a4e' }} />賣出</span>
+        {days === 30 && <span>近30日（每週）</span>}
         {best && <span>賣最多 {best.label}・{best.sold} 份</span>}
       </div>
-      <div className={`bars ${days === 30 ? 'dense' : ''}`}>
-        {rows.map((d, i) => (
-          <div key={d.date} className="bar-day">
+      <div className="bars">
+        {rows.map((d) => (
+          <div key={`${d.date}-${d.label}`} className="bar-day">
             <div className="bar-pair">
               <div className="bar listed" style={{ height: `${(d.listed / max) * 100}%` }} title={`${d.label} 上架 ${d.listed}`} />
               <div className="bar sold" style={{ height: `${(d.sold / max) * 100}%` }} title={`${d.label} 賣出 ${d.sold}`} />
             </div>
-            {(days === 7 || i % 5 === 0 || i === rows.length - 1) && (
-              <div className="muted bar-label">{d.label}</div>
-            )}
-            {days === 7 && <div className="muted bar-label">{d.sold}/{d.listed}</div>}
+            <div className="muted bar-label">{d.label}</div>
+            <div className="muted bar-label">{d.sold}/{d.listed}</div>
           </div>
         ))}
       </div>
