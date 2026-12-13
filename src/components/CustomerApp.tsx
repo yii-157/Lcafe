@@ -4,7 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, Product, STATUS_LABEL } from '../lib/types';
 import { impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
 import { ConfirmModal, CustomerAuthModal, SustainabilityCard } from './shared';
-import { CartIcon, ClockIcon, HeroIllustration, LeafIcon, ProductIllustration, SearchIcon, StoreIcon } from './illustrations';
+import { CartIcon, ClockIcon, HeroIllustration, ProductIllustration, SearchIcon, StoreIcon } from './illustrations';
 
 type Tab = 'shop' | 'orders' | 'impact';
 
@@ -109,7 +109,7 @@ export default function CustomerApp() {
         <section className="hero">
           <div>
             <h1>今天的好食物，別讓它被丟掉。</h1>
-            <p>打烊前，把它們帶回家。店家把當日剩餘餐點以惜食價上架，你下單的每一份都算在裡面。</p>
+            <p>打烊前 1 小時取餐，惜食價帶回家。</p>
             <div className="hero-stats">
               <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
               {stats && <span>本月已拯救 {stats.month_portions} 份</span>}
@@ -187,19 +187,13 @@ export default function CustomerApp() {
                               <span className="was">{nt(p.original_price)}</span>
                             </span>
                           </div>
-                          <p className="desc">{p.description}</p>
                           <div className="product-meta">
-                            <span className="line"><StoreIcon />{store?.name}・{p.category}</span>
+                            <span className="line"><StoreIcon />{store?.name.replace('L咖啡廳 ', '')}</span>
                             {pk && (
                               <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
-                                <ClockIcon />取餐 {pk.windowLabel}（打烊前 1 小時）・{pk.countdownLabel}
+                                <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
                               </span>
                             )}
-                            <span className="line">
-                              {p.stock > 0 && p.stock <= 3
-                                ? <span className="stock-low">只剩 {p.stock} 份，要帶走趁現在</span>
-                                : <>剩餘 {p.stock} 份</>}
-                            </span>
                           </div>
                           <div className="add-btn">
                             {p.stock <= 0 ? (
@@ -237,8 +231,7 @@ export default function CustomerApp() {
                 ))}
                 {cartStore && storeById[cartStore] && (
                   <p className="pickup" style={{ marginTop: 10 }}>
-                    取餐時段 {pickupInfo(storeById[cartStore].closing_time).windowLabel}・
-                    {pickupInfo(storeById[cartStore].closing_time).countdownLabel}
+                    {pickupInfo(storeById[cartStore].closing_time).shortLabel}・{pickupInfo(storeById[cartStore].closing_time).countdownLabel}（打烊前 1 小時）
                   </p>
                 )}
                 <div className="spread" style={{ marginTop: 14 }}>
@@ -302,7 +295,7 @@ export default function CustomerApp() {
                 </div>
                 {pk && o.status !== 'completed' && o.status !== 'cancelled' && (
                   <p className={`pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : ''}`} style={{ marginTop: 6 }}>
-                    取餐時段 {pk.windowLabel}・{pk.countdownLabel}
+                    {pk.shortLabel}・{pk.countdownLabel}
                   </p>
                 )}
                 {(o.status === 'pending' || o.status === 'preparing') && (
@@ -317,7 +310,7 @@ export default function CustomerApp() {
       {tab === 'impact' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>我的惜食</h2>
-          <p className="muted">你下單的每一份都算在裡面，謝謝你把好食物帶回家。</p>
+          
           {!profile ? (
             <div className="empty-note">
               <div className="big">登入後看你的惜食成果</div>
@@ -331,9 +324,6 @@ export default function CustomerApp() {
                 <div className="card kpi"><div className="kpi-label">減少食物浪費（估算）</div><div className="num">{oneDecimal(impact.foodKg)} kg</div></div>
                 <div className="card kpi"><div className="kpi-label">減少碳排放（估算）</div><div className="num">{oneDecimal(impact.co2Kg)} kg</div><div className="kpi-note">CO₂e・約等同種 {oneDecimal(impact.trees)} 棵樹</div></div>
               </div>
-              <p className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <LeafIcon size={16} />每一份被帶走的餐點，都是少一點浪費、多一點剛剛好。
-              </p>
               <SustainabilityCard stats={stats} />
             </>
           )}

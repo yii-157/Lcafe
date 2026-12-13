@@ -4,7 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
 import { formatWait, impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
 import { ConfirmModal, SustainabilityCard } from './shared';
-import { BagIcon, BoltIcon, ChartIcon, ClockIcon, HomeIcon, PeopleIcon, ReceiptIcon } from './illustrations';
+import { BagIcon, BoltIcon, ChartIcon, ClockIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
 const TABS: { id: Tab; label: string; short: string; icon: () => JSX.Element }[] = [
@@ -62,7 +62,7 @@ export default function MerchantApp() {
           <span>合計 <span className="amount">{nt(o.total)}</span></span>
           <span className="muted">取貨碼 {o.pickup_code}</span>
         </div>
-        {pk && <p className={`pickup ${pk.urgent ? 'urgent' : ''}`}>取餐時段 {pk.windowLabel}・{pk.countdownLabel}</p>}
+        {pk && <p className={`pickup ${pk.urgent ? 'urgent' : ''}`}>{pk.shortLabel}・{pk.countdownLabel}</p>}
         <div className="row order-actions" style={{ marginTop: 12 }}>
           {o.status === 'pending' && <button className="brown" onClick={() => advance(o, 'preparing')}>確認訂單</button>}
           {o.status === 'preparing' && <button className="brown" onClick={() => advance(o, 'ready')}>完成準備</button>}
@@ -132,8 +132,7 @@ export default function MerchantApp() {
         {tab === 'overview' && (
           <>
             <h2 className="admin-title">店家後台 · 門市營運</h2>
-            <p className="muted" style={{ marginTop: 4 }}>今天也辛苦了，先看看待處理的訂單和今日成果。</p>
-            <h3 style={{ marginTop: 20, fontSize: 20 }}>今日總覽</h3>
+                        <h3 style={{ marginTop: 20, fontSize: 20 }}>今日總覽</h3>
             <div className="kpis">
               <div className="card kpi"><div className="kpi-label">今日惜食營收</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
               <div className="card kpi"><div className="kpi-label">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
@@ -360,6 +359,15 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
               {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select></div>
         </div>
+        <div className="category-preview">
+          <div className="category-preview-art" aria-hidden="true">
+            <ProductIllustration category={form.category} />
+          </div>
+          <div>
+            <div className="category-preview-title">消費者看到的圖</div>
+            <div className="muted">{form.category}統一圖片，換分類自動換圖</div>
+          </div>
+        </div>
         <div className="row">
           <div style={{ flex: 1 }}><label>原售價</label>
             <input type="number" value={form.original_price} onChange={(e) => setForm({ ...form, original_price: Number(e.target.value) })} /></div>
@@ -391,7 +399,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
           <tbody>
             {filtered.map((p) => (
               <tr key={p.id}>
-                <td><strong>{p.name}</strong><div className="muted">{p.category}</div></td>
+                <td><span className="product-cell"><span className="product-thumb"><ProductIllustration name={p.name} category={p.category} /></span><span><strong>{p.name}</strong><div className="muted">{p.category}</div></span></span></td>
                 <td>{storeById[p.store_id]?.name}</td>
                 <td>{nt(p.rescue_price)}／{nt(p.original_price)}</td>
                 <td>{p.sold_count}</td>
@@ -486,8 +494,7 @@ function ReportsTab({ orders, products, daily, stats }: {
 
       <section className="card" style={{ marginTop: 16 }}>
         <h3>近 7 日惜食上架與售出趨勢</h3>
-        <p className="muted">協助掌握每日晚間惜食需求波動與去化效率</p>
-        <div className="legend">
+                <div className="legend">
           <span><i style={{ background: '#ddc096' }} />上架總份數</span>
           <span><i style={{ background: '#5b7a4e' }} />成功售出份數</span>
         </div>
@@ -524,8 +531,7 @@ function ReportsTab({ orders, products, daily, stats }: {
         </section>
         <section className="card">
           <h3>明日備貨建議</h3>
-          <p className="muted">依累計售出與剩餘庫存排序，熱銷品項建議維持或增加上架份數。</p>
-          {restock.map((p) => (
+                    {restock.map((p) => (
             <div key={p.id} className="spread" style={{ marginTop: 10 }}>
               <span>{p.name}</span>
               <span className="muted">已售 {p.sold_count}・剩 {p.stock}

@@ -5,38 +5,64 @@ import { oneDecimal, validateTaiwanMobile } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
 import { BoltIcon, CloudIcon, DocIcon, ScaleIcon } from './illustrations';
 
-/** 本月惜食計劃永續成果卡（數字來自資料庫實際訂單換算，為估算值） */
+/** 本月惜食計劃永續成果卡：大數字 + 圖示為主，詳細報表點開彈窗看 */
 export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
   if (!stats) return null;
   const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
   return (
     <section className="card sustain-card">
       <div className="sustain-head">
-        <div>
-          <h2>本月惜食計劃永續成果</h2>
-          <p className="muted">累計環境效益（依實際訂單份數 × 分類係數估算）</p>
-        </div>
-        <button className="report-btn" onClick={() => setOpen(!open)}><DocIcon />{open ? '收起' : '查看報表'}</button>
+        <h2>本月惜食成果</h2>
+        <button className="report-btn" onClick={() => setOpen(true)}><DocIcon />查看報表</button>
       </div>
       <div className="sustain">
         <div className="box green">
-          <div className="box-label"><ScaleIcon />減少食物浪費</div>
+          <div className="box-label"><ScaleIcon />減少浪費</div>
           <div className="big">{oneDecimal(stats.month_food_kg)} <span className="unit">kg</span></div>
-          <div className="box-note">相當於拯救 {stats.month_portions} 份餐點</div>
+          <div className="box-note">拯救 {stats.month_portions} 份</div>
         </div>
         <div className="box yellow">
-          <div className="box-label"><CloudIcon />減少碳排放量</div>
+          <div className="box-label"><CloudIcon />減少碳排</div>
           <div className="big">{oneDecimal(stats.month_co2_kg)} <span className="unit">kg CO₂e</span></div>
-          <div className="box-note">約等同種植 {oneDecimal(trees)} 棵樹木</div>
+          <div className="box-note">約種 {oneDecimal(trees)} 棵樹</div>
         </div>
       </div>
       {open && (
-        <p className="muted" style={{ marginTop: 14, lineHeight: 1.7 }}>
-          累計拯救 {stats.total_portions} 份。換算係數（每份估算）：麵包糕點 0.18kg／0.45kg CO₂e、
-          輕食三明治 0.25kg／0.65kg CO₂e、甜點蛋糕 0.15kg／0.40kg CO₂e、咖啡飲品 0.35kg／0.30kg CO₂e；
-          一棵樹一年約吸收 {CO2_PER_TREE_YEAR} kg CO₂。以上為估算值，報告引用請附來源說明。
-        </p>
+        <div className="modal-back" onClick={() => setOpen(false)}>
+          <div className="modal report-modal" role="dialog" aria-modal="true" aria-label="惜食成果報表"
+            onClick={(e) => e.stopPropagation()}>
+            <button className="close-x" aria-label="關閉報表" onClick={() => setOpen(false)}>✕</button>
+            <h2>惜食成果報表</h2>
+            <h3 className="report-sec">本月成果</h3>
+            <div className="report-rows">
+              <div className="report-row"><span>拯救餐點</span><strong>{stats.month_portions} 份</strong></div>
+              <div className="report-row"><span>減少食物浪費</span><strong>{oneDecimal(stats.month_food_kg)} kg</strong></div>
+              <div className="report-row"><span>減少碳排放</span><strong>{oneDecimal(stats.month_co2_kg)} kg CO₂e</strong></div>
+              <div className="report-row"><span>約等同種樹</span><strong>{oneDecimal(trees)} 棵</strong></div>
+            </div>
+            <h3 className="report-sec">累計成果</h3>
+            <div className="report-rows">
+              <div className="report-row"><span>累計拯救餐點</span><strong>{stats.total_portions} 份</strong></div>
+            </div>
+            <h3 className="report-sec">換算係數（估算）</h3>
+            <div className="report-rows">
+              <div className="report-row"><span>麵包糕點</span><strong>0.18 kg／0.45 kg CO₂e</strong></div>
+              <div className="report-row"><span>輕食三明治</span><strong>0.25 kg／0.65 kg CO₂e</strong></div>
+              <div className="report-row"><span>甜點蛋糕</span><strong>0.15 kg／0.40 kg CO₂e</strong></div>
+              <div className="report-row"><span>咖啡飲品</span><strong>0.35 kg／0.30 kg CO₂e</strong></div>
+              <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg CO₂</strong></div>
+            </div>
+            <p className="muted" style={{ marginTop: 12 }}>每份餐點 × 分類係數估算，報告引用請附來源。</p>
+            <button style={{ width: '100%', marginTop: 16, minHeight: 50 }} onClick={() => setOpen(false)}>關閉</button>
+          </div>
+        </div>
       )}
     </section>
   );

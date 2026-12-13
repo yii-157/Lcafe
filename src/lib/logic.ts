@@ -12,8 +12,9 @@ export function taipeiNow(): { h: number; m: number; label: string } {
 
 export interface PickupInfo {
   windowLabel: string; // 21:00–22:00
+  shortLabel: string; // 21:30–22:30 取餐
   state: 'before' | 'during' | 'after';
-  countdownLabel: string;
+  countdownLabel: string; // 短標籤：25分後開始／取餐中 · 剩55分／今日已結束
   urgent: boolean; // 取餐中且剩不到 15 分鐘
 }
 
@@ -26,17 +27,19 @@ export function pickupInfo(closingTime: string): PickupInfo {
   const { h, m } = taipeiNow();
   const nowMin = h * 60 + m;
   const windowLabel = `${fmt(startMin)}–${fmt(closeMin)}`;
+  const shortLabel = `${windowLabel} 取餐`;
   if (nowMin < startMin) {
     const diff = startMin - nowMin;
-    return { windowLabel, state: 'before', urgent: false,
-      countdownLabel: `距離取餐開始還有 ${Math.floor(diff / 60)} 小時 ${diff % 60} 分` };
+    const h = Math.floor(diff / 60); const m = diff % 60;
+    return { windowLabel, shortLabel, state: 'before', urgent: false,
+      countdownLabel: h > 0 ? `${h}小時${m ? `${m}分` : ''}後開始` : `${m}分後開始` };
   }
   if (nowMin < closeMin) {
     const diff = closeMin - nowMin;
-    return { windowLabel, state: 'during', urgent: diff <= 15,
-      countdownLabel: `取餐中，剩 ${diff} 分鐘` };
+    return { windowLabel, shortLabel, state: 'during', urgent: diff <= 15,
+      countdownLabel: `取餐中 · 剩${diff}分` };
   }
-  return { windowLabel, state: 'after', urgent: false, countdownLabel: '今日取餐已結束' };
+  return { windowLabel, shortLabel, state: 'after', urgent: false, countdownLabel: '今日已結束' };
 }
 
 export interface Impact { portions: number; moneySaved: number; foodKg: number; co2Kg: number; trees: number }
