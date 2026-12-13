@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { CATEGORIES, DailyListing, Order, PlatformStats } from '../lib/types';
-import { categoryBreakdown, last7DayPortions, oneDecimal, validateTaiwanMobile } from '../lib/logic';
+import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
+import {
+  categoryAdvice, categoryBreakdown, dailyTrend, expiryInfo, last7DayPortions,
+  leftoverTop, oneDecimal, sellThrough, validateTaiwanMobile,
+} from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
-import { BoltIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
+import { BoltIcon, ClockIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
 
-const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a'];
+const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a', '#8a5aa8'];
 
 /** 各分類份數橫條（少字多圖） */
 export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
@@ -18,7 +21,7 @@ export function CategoryBars({ orders, title }: { orders: Order[]; title: string
         <div key={r.name} className="cat-bar-row">
           <span className="cat-bar-name">{r.name}</span>
           <span className="cat-bar-track">
-            <span className="cat-bar-fill" style={{ width: `${(r.qty / max) * 100}%`, background: CAT_COLORS[i % 4] }} />
+            <span className="cat-bar-fill" style={{ width: `${(r.qty / max) * 100}%`, background: CAT_COLORS[i % CAT_COLORS.length] }} />
           </span>
           <span className="cat-bar-num">{r.qty} 份・{r.pct}%</span>
         </div>
@@ -46,10 +49,67 @@ export function MiniTrend({ points, title }: { points: { label: string; value: n
   );
 }
 
-/** 大數字磚 */
-export function StatTiles({ tiles }: { tiles: { label: string; value: string; sub?: string; tone?: string }[] }) {
+/** 保存時限短標籤：保存剩 X小時Y分，不到 1 小時變紅 */
+export function ExpiryPill({ product, store }: { product: Product; store?: Store | null }) {
+  const ex = expiryInfo(product, store);
   return (
-    <div className="stat-tiles">
+    <span className={`expiry-pill ${ex.state}`} title="還能保存多久">
+      <ClockIcon size={13} />{ex.label}
+    </span>
+  );
+}
+
+/** 惜食銷售趨勢：近 7 日／近 30 日切換，上架 vs 賣出長條 */
+export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }: {
+  daily: DailyListing[]; storeId?: string;
+  days?: 7 | 30; onDays?: (d: 7 | 30) => void;
+}) {
+  const [innerDays, setInnerDays] = useState<7 | 30>(7);
+  const days = controlledDays ?? innerDays;
+  const setDays = onDays ?? setInnerDays;
+  const rows = dailyTrend(daily, days, storeId);
+  const max = Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold]));
+  const best = rows.reduce((b, d) => (d.sold > (b?.sold ?? -1) ? d : b), rows[0]);
+  return (
+    <div>
+      <div className="spread">
+        <h3 className="report-sec" style={{ margin: 0 }}>惜食銷售趨勢</h3>
+        <span className="trend-toggle" role="group" aria-label="趨勢天數">
+          {([7, 30] as const).map((d) => (
+            <button key={d} className={`trend-btn ${days === d ? 'on' : ''}`}
+              aria-pressed={days === d} onClick={() => setDays(d)}>近{d}日</button>
+          ))}
+        </span>
+      </div>
+      <div className="legend">
+        <span><i style={{ background: '#ddc096' }} />上架</span>
+        <span><i style={{ background: '#5b7a4e' }} />賣出</span>
+        {best && <span>賣最多 {best.label}・{best.sold} 份</span>}
+      </div>
+      <div className={`bars ${days === 30 ? 'dense' : ''}`}>
+        {rows.map((d, i) => (
+          <div key={d.date} className="bar-day">
+            <div className="bar-pair">
+              <div className="bar listed" style={{ height: `${(d.listed / max) * 100}%` }} title={`${d.label} 上架 ${d.listed}`} />
+              <div className="bar sold" style={{ height: `${(d.sold / max) * 100}%` }} title={`${d.label} 賣出 ${d.sold}`} />
+            </div>
+            {(days === 7 || i % 5 === 0 || i === rows.length - 1) && (
+              <div className="muted bar-label">{d.label}</div>
+            )}
+            {days === 7 && <div className="muted bar-label">{d.sold}/{d.listed}</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 大數字磚 */
+export function StatTiles({ tiles, cols }: {
+  tiles: { label: string; value: string; sub?: string; tone?: string }[]; cols?: number;
+}) {
+  return (
+    <div className={`stat-tiles ${cols === 5 ? 'five' : ''}`}>
       {tiles.map((t) => (
         <div key={t.label} className={`stat-tile ${t.tone ?? ''}`}>
           <div className="stat-tile-label">{t.label}</div>
@@ -62,8 +122,9 @@ export function StatTiles({ tiles }: { tiles: { label: string; value: string; su
 }
 
 /** 本月惜食計劃永續成果卡：大數字 + 圖示為主，詳細報表點開彈窗看 */
-export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
-  stats: PlatformStats | null; daily?: DailyListing[]; orders?: Order[]; categoryTitle?: string;
+export function SustainabilityCard({ stats, daily, orders, products, categoryTitle }: {
+  stats: PlatformStats | null; daily?: DailyListing[]; orders?: Order[];
+  products?: Product[]; categoryTitle?: string;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -74,6 +135,9 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
   }, [open]);
   if (!stats) return null;
   const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
+  const rate30 = daily && daily.length > 0 ? sellThrough(daily, 30) : null;
+  const leftovers = products ? leftoverTop(products, 3) : [];
+  const advice = products ? categoryAdvice(products, CATEGORIES) : [];
   return (
     <section className="card sustain-card">
       <div className="sustain-head">
@@ -99,10 +163,11 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
             <button className="close-x" aria-label="關閉報表" onClick={() => setOpen(false)}>✕</button>
             <h2>惜食成果報表</h2>
             <h3 className="report-sec">本月成果</h3>
-            <StatTiles tiles={[
+            <StatTiles cols={5} tiles={[
               { label: '拯救餐點', value: `${stats.month_portions} 份`, tone: 'leaf' },
               { label: '減少浪費', value: `${oneDecimal(stats.month_food_kg)} kg` },
               { label: '減少碳排', value: `${oneDecimal(stats.month_co2_kg)} kg`, sub: 'CO₂e' },
+              { label: '成功售出率', value: rate30 ? `${rate30.rate}%` : '—', sub: '近30日' },
               { label: '等於種樹', value: `${oneDecimal(trees)} 棵`, tone: 'sun' },
             ]} />
             <div className="tree-row" aria-hidden="true">
@@ -119,22 +184,47 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
               <CategoryBars orders={orders} title={categoryTitle ?? '各分類份數'} />
             )}
             {daily && daily.length > 0 ? (
-              <MiniTrend title="近 7 天拯救趨勢（份）" points={(() => {
-                const map = new Map<string, number>();
-                for (const d of daily) map.set(d.listing_date, (map.get(d.listing_date) ?? 0) + d.sold_count);
-                return [...map.entries()].sort().slice(-7)
-                  .map(([date, value]) => ({ label: date.slice(5).replace('-', '/'), value }));
-              })()} />
+              <div style={{ marginTop: 20 }}><ListedSoldTrend daily={daily} /></div>
             ) : orders && orders.length > 0 ? (
               <MiniTrend title="近 7 天拯救趨勢（份）"
                 points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
             ) : null}
+            {leftovers.length > 0 && (
+              <>
+                <h3 className="report-sec">最常剩下 Top {leftovers.length}</h3>
+                {leftovers.map((r, i) => (
+                  <div key={r.product.id} className="cat-bar-row">
+                    <span className="cat-bar-name">{i + 1}. {r.product.name}</span>
+                    <span className="cat-bar-track">
+                      <span className="cat-bar-fill" style={{
+                        width: `${(r.stock / Math.max(1, leftovers[0].stock)) * 100}%`, background: '#c96f4a',
+                      }} />
+                    </span>
+                    <span className="cat-bar-num">還剩 {r.stock} 份</span>
+                  </div>
+                ))}
+              </>
+            )}
+            {advice.length > 0 && (
+              <>
+                <h3 className="report-sec">進貨怎麼調整</h3>
+                <div className="report-rows">
+                  {advice.map((a) => (
+                    <div key={a.name} className="report-row">
+                      <span>{a.name}・還剩 {a.stock} 份</span>
+                      <span className={`advice-pill ${a.tone}`}>{a.advice}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="muted" style={{ marginTop: 8 }}>剩下多的分類下次少進一點，從源頭減少剩食。</p>
+              </>
+            )}
             <h3 className="report-sec">每份怎麼算（估算）</h3>
             <div className="report-rows">
-              <div className="report-row"><span>麵包糕點</span><strong>浪費 0.18 kg／碳排 0.45 kg</strong></div>
-              <div className="report-row"><span>輕食三明治</span><strong>浪費 0.25 kg／碳排 0.65 kg</strong></div>
-              <div className="report-row"><span>甜點蛋糕</span><strong>浪費 0.15 kg／碳排 0.40 kg</strong></div>
-              <div className="report-row"><span>咖啡飲品</span><strong>浪費 0.35 kg／碳排 0.30 kg</strong></div>
+              {CATEGORIES.map((c) => (
+                <div key={c} className="report-row"><span>{c}</span>
+                  <strong>浪費 {COEFFICIENTS[c].foodKg.toFixed(2)} kg／碳排 {COEFFICIENTS[c].co2Kg.toFixed(2)} kg</strong></div>
+              ))}
               <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg 碳排</strong></div>
             </div>
             <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 用每份的估算值計算</p>

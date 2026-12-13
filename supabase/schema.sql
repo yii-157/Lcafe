@@ -32,8 +32,11 @@ create table if not exists public.products (
   stock int not null default 0 check (stock >= 0),
   sold_count int not null default 0,
   is_on_shelf boolean not null default true,
+  expires_at timestamptz,  -- 保存時限；null = 今日打烊前
   created_at timestamptz not null default now()
 );
+-- 已有資料庫補欄位（重跑 schema 也安全）
+alter table public.products add column if not exists expires_at timestamptz;
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -156,6 +159,7 @@ begin
        set stock = stock - v_qty, sold_count = sold_count + v_qty
      where id = (v_item->>'product_id')::uuid
        and store_id = p_store_id and is_on_shelf and stock >= v_qty
+       and (expires_at is null or expires_at > now())  -- 已過保存時限不可下單
     returning * into v_product;
     if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
 
@@ -232,11 +236,11 @@ language sql stable security definer set search_path = public as $$
     coalesce(sum(case when o.created_at >= date_trunc('month', now())
       then i.qty * (case i.category_snapshot
         when '麵包糕點' then 0.18 when '輕食三明治' then 0.25
-        when '甜點蛋糕' then 0.15 when '咖啡飲品' then 0.35 else 0.20 end) else 0 end), 0),
+        when '甜點蛋糕' then 0.15 when '咖啡飲品' then 0.35 when '盲包' then 0.30 else 0.20 end) else 0 end), 0),
     coalesce(sum(case when o.created_at >= date_trunc('month', now())
       then i.qty * (case i.category_snapshot
         when '麵包糕點' then 0.45 when '輕食三明治' then 0.65
-        when '甜點蛋糕' then 0.40 when '咖啡飲品' then 0.30 else 0.50 end) else 0 end), 0),
+        when '甜點蛋糕' then 0.40 when '咖啡飲品' then 0.30 when '盲包' then 0.60 else 0.50 end) else 0 end), 0),
     coalesce(sum(i.qty), 0)
   from public.orders o join public.order_items i on i.order_id = o.id
   where o.status <> 'cancelled';

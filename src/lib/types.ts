@@ -26,6 +26,7 @@ export interface Product {
   stock: number;
   sold_count: number;
   is_on_shelf: boolean;
+  expires_at: string | null; // 保存時限；null = 今日打烊前（舊資料預設）
   created_at: string;
 }
 
@@ -70,7 +71,7 @@ export interface PlatformStats {
   total_portions: number;
 }
 
-export const CATEGORIES = ['麵包糕點', '輕食三明治', '甜點蛋糕', '咖啡飲品'] as const;
+export const CATEGORIES = ['麵包糕點', '輕食三明治', '甜點蛋糕', '咖啡飲品', '盲包'] as const;
 
 // 每個分類一份惜食的估算值（報告中請標註為估算值並附來源）
 export const COEFFICIENTS: Record<string, { foodKg: number; co2Kg: number }> = {
@@ -78,6 +79,7 @@ export const COEFFICIENTS: Record<string, { foodKg: number; co2Kg: number }> = {
   '輕食三明治': { foodKg: 0.25, co2Kg: 0.65 },
   '甜點蛋糕': { foodKg: 0.15, co2Kg: 0.4 },
   '咖啡飲品': { foodKg: 0.35, co2Kg: 0.3 },
+  '盲包': { foodKg: 0.3, co2Kg: 0.6 },
 };
 export const DEFAULT_COEF = { foodKg: 0.2, co2Kg: 0.5 };
 // 一棵樹一年約吸收 12 kg CO2（估算）

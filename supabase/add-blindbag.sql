@@ -1,0 +1,99 @@
+-- ============================================================
+-- 升級：新增「盲包」分類 + 商品保存時限 + 近 30 日趨勢示範資料
+-- 已上線的資料庫執行這一份即可（可重複執行）。
+-- 執行順序：先在 Supabase SQL Editor 跑這份，再上傳新版程式碼部署，
+-- 或同一時間進行；程式在欄位還沒加之前也不會壞（保存時限會提示未存）。
+-- ============================================================
+
+-- 1) 商品保存時限欄位（null = 今日打烊前）
+alter table public.products add column if not exists expires_at timestamptz;
+
+-- 2) 每家門市各上架一項驚喜盲包（固定 id，重跑只更新不重複）
+insert into public.products (id, store_id, name, category, description, original_price, rescue_price, stock, sold_count, is_on_shelf)
+select v.id, s.id, '驚喜盲包', '盲包', v.description, v.original_price, v.rescue_price, v.stock, v.sold_count, true
+from (values
+  ('a0000000-0000-4000-8000-000000000012'::uuid, 'L咖啡廳 三民店', '隨機組合：麵包＋甜點，拆開才知道', 150, 89, 6, 18),
+  ('a0000000-0000-4000-8000-000000000013'::uuid, 'L咖啡廳 一中店', '隨機組合：三明治＋飲品，拆開才知道', 160, 95, 5, 15),
+  ('a0000000-0000-4000-8000-000000000014'::uuid, 'L咖啡廳 中科大店', '隨機組合：糕點＋咖啡，拆開才知道', 145, 85, 4, 12)
+) as v(id, store_name, description, original_price, rescue_price, stock, sold_count)
+join public.stores s on s.name = v.store_name
+on conflict (id) do update set
+  name = excluded.name, category = excluded.category, description = excluded.description,
+  original_price = excluded.original_price, rescue_price = excluded.rescue_price,
+  stock = excluded.stock, is_on_shelf = excluded.is_on_shelf;
+
+-- 3) 近 30 日上架/售出示範資料（以執行當天往回推，日期每日更新時趨勢才有資料）
+--    過去 29 天的示範列先刪再補；今天的列保留（可能已有真實下單累計），沒有才補。
+delete from public.daily_listings
+where listing_date >= current_date - interval '29 days' and listing_date < current_date;
+insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
+select s.id, current_date - d, 18 + ((d * 7 + length(s.name)) % 9), 13 + ((d * 5 + length(s.name)) % 8)
+from public.stores s, generate_series(0, 29) as d
+on conflict (store_id, listing_date) do nothing;
+
+-- 4) 下單 RPC：加上「已過保存時限不可下單」檢查
+create or replace function public.place_order(p_store_id uuid, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_customer public.profiles;
+  v_order public.orders;
+  v_item jsonb;
+  v_product public.products;
+  v_total int := 0;
+  v_qty int;
+begin
+  select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
+  if not found then raise exception '請先以消費者帳號登入再下單'; end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
+
+  insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
+  values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          v_customer.id, v_customer.name, p_store_id, 'pending', 0,
+          lpad((floor(random()*9000)+1000)::text, 4, '0'))
+  returning * into v_order;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty <= 0 then raise exception '數量不正確'; end if;
+    -- 條件式更新：庫存足夠才扣，扣不到就整筆 rollback
+    update public.products
+       set stock = stock - v_qty, sold_count = sold_count + v_qty
+     where id = (v_item->>'product_id')::uuid
+       and store_id = p_store_id and is_on_shelf and stock >= v_qty
+       and (expires_at is null or expires_at > now())  -- 已過保存時限不可下單
+    returning * into v_product;
+    if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
+
+    insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty)
+    values (v_order.id, v_product.id, v_product.name, v_product.category, v_product.rescue_price, v_qty);
+    v_total := v_total + v_product.rescue_price * v_qty;
+
+    insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
+    values (p_store_id, current_date, 0, v_qty)
+    on conflict (store_id, listing_date)
+    do update set sold_count = public.daily_listings.sold_count + v_qty;
+  end loop;
+
+  update public.orders set total = v_total where id = v_order.id returning * into v_order;
+  return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
+                            'pickup_code', v_order.pickup_code, 'total', v_order.total);
+end $$;
+
+-- 5) 平台永續統計：加上盲包係數（每份減少浪費 0.30 kg／減少碳排 0.60 kg，估算）
+create or replace function public.platform_stats()
+returns table (month_portions bigint, month_food_kg numeric, month_co2_kg numeric, total_portions bigint)
+language sql stable security definer set search_path = public as $$
+  select
+    coalesce(sum(case when o.created_at >= date_trunc('month', now()) then i.qty else 0 end), 0),
+    coalesce(sum(case when o.created_at >= date_trunc('month', now())
+      then i.qty * (case i.category_snapshot
+        when '麵包糕點' then 0.18 when '輕食三明治' then 0.25
+        when '甜點蛋糕' then 0.15 when '咖啡飲品' then 0.35 when '盲包' then 0.30 else 0.20 end) else 0 end), 0),
+    coalesce(sum(case when o.created_at >= date_trunc('month', now())
+      then i.qty * (case i.category_snapshot
+        when '麵包糕點' then 0.45 when '輕食三明治' then 0.65
+        when '甜點蛋糕' then 0.40 when '咖啡飲品' then 0.30 when '盲包' then 0.60 else 0.50 end) else 0 end), 0),
+    coalesce(sum(i.qty), 0)
+  from public.orders o join public.order_items i on i.order_id = o.id
+  where o.status <> 'cancelled';
+$$;

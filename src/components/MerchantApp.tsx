@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
-import { formatWait, impactFromOrders, nt, oneDecimal, orderTaipeiDate, pickupInfo, taipeiDateStr } from '../lib/logic';
-import { CategoryBars, ConfirmModal, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
+import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store } from '../lib/types';
+import {
+  expiryFromChoice, expiryInfo, impactFromOrders, monthOrders, nt, oneDecimal,
+  orderTaipeiDate, pickupInfo, ShelfLifeChoice, taipeiDateLabel, taipeiDateStr,
+} from '../lib/logic';
+import { CategoryBars, ConfirmModal, ExpiryPill, ListedSoldTrend, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -26,8 +29,8 @@ export default function MerchantApp() {
   const [cancelBusy, setCancelBusy] = useState(false);
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
-  const todayOrders = orders.filter((o) => o.created_at.slice(0, 10) === today && o.status !== 'cancelled');
+  const today = taipeiDateStr();
+  const todayOrders = orders.filter((o) => orderTaipeiDate(o) === today && o.status !== 'cancelled');
   const processing = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
   const boardProcessing = storeFilter === 'all' ? processing : processing.filter((o) => o.store_id === storeFilter);
 
@@ -51,12 +54,11 @@ export default function MerchantApp() {
   const orderCard = (o: Order) => {
     const store = storeById[o.store_id];
     const pk = store ? pickupInfo(store.closing_time) : null;
-    const waitLabel = formatWait(o.created_at);
     return (
       <div key={o.id} className={`order-card ${pk?.urgent && o.status !== 'completed' ? 'urgent' : ''}`}>
         <div className="spread"><strong>{o.customer_name}</strong>
           <span className={`badge ${o.status === 'pending' ? 'warn' : o.status === 'preparing' ? 'amber' : o.status === 'cancelled' ? 'gray' : o.status === 'completed' ? 'done' : ''}`}>{STATUS_LABEL[o.status]}</span></div>
-        <p className="muted">{store?.name.replace('L咖啡廳 ', '')}・等待 {waitLabel}</p>
+        <p className="muted">{store?.name.replace('L咖啡廳 ', '')}</p>
         {(o.order_items ?? []).map((it) => (
           <div key={it.id} className="spread"><span>{it.name_snapshot} × {it.qty}</span><span>{nt(it.price * it.qty)}</span></div>
         ))}
@@ -86,7 +88,7 @@ export default function MerchantApp() {
             <span className="brand-mark cream">L</span>
             <div>
               <div className="brand-name">L咖啡廳門市後台</div>
-              
+              <div className="brand-date">{taipeiDateLabel()}</div>
             </div>
           </div>
           <div className="row">
@@ -420,17 +422,19 @@ function OrdersTab({ orders, stores, storeById, renderCard, refresh, storeFilter
 }
 
 function ProductsTab({ products, stores, storeById, profileStoreId, refresh, setNotice, storeFilter, setStoreFilter }: {
-  products: Product[]; stores: { id: string; name: string }[];
-  storeById: Record<string, { name: string }>; profileStoreId: string | null;
+  products: Product[]; stores: Store[];
+  storeById: Record<string, Store>; profileStoreId: string | null;
   refresh: () => Promise<void>; setNotice: (s: string) => void;
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all');
   const [category, setCategory] = useState<'all' | string>('all');
+  const [sort, setSort] = useState<'default' | 'expiry' | 'price'>('default');
   const [form, setForm] = useState({
     id: '', store_id: profileStoreId ?? stores[0]?.id ?? '', name: '', category: CATEGORIES[0] as string,
     description: '', original_price: 110, rescue_price: 65, stock: 5,
+    shelfLife: 'closing' as ShelfLifeChoice | 'keep',
   });
   const [showForm, setShowForm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
@@ -444,7 +448,16 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   const filtered = branchProducts
     .filter((p) => category === 'all' || p.category === category)
     .filter((p) => filter === 'all' || (filter === 'on') === p.is_on_shelf)
-    .filter((p) => p.name.includes(query));
+    .filter((p) => p.name.includes(query))
+    .sort((a, b) => sort === 'price' ? a.rescue_price - b.rescue_price
+      : sort === 'expiry'
+        ? expiryInfo(a, storeById[a.store_id]).minutesLeft - expiryInfo(b, storeById[b.store_id]).minutesLeft
+        : 0);
+  // 剩餘商品價格列表彙總（目前篩選範圍、販售中）
+  const remaining = filtered.filter((p) => p.is_on_shelf);
+  const remainPortions = remaining.reduce((s, p) => s + p.stock, 0);
+  const remainOriginal = remaining.reduce((s, p) => s + p.original_price * p.stock, 0);
+  const remainRescue = remaining.reduce((s, p) => s + p.rescue_price * p.stock, 0);
   const pickStore = (v: 'all' | string) => {
     setStoreFilter(v);
     if (v !== 'all' && !form.id) setForm({ ...form, store_id: v });
@@ -453,16 +466,30 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   async function save() {
     if (!supabase) return;
     if (!form.name.trim() || !form.store_id) return setNotice('請填寫商品名稱並選擇門市');
-    const payload = {
+    const closing = storeById[form.store_id]?.closing_time ?? '22:00';
+    const payload: Record<string, unknown> = {
       store_id: form.store_id, name: form.name.trim(), category: form.category,
       description: form.description, original_price: Number(form.original_price),
       rescue_price: Number(form.rescue_price), stock: Number(form.stock),
     };
-    const { error } = form.id
+    if (form.shelfLife !== 'keep') {
+      payload.expires_at = expiryFromChoice(form.shelfLife, closing);
+    }
+    let { error } = form.id
       ? await supabase.from('products').update(payload).eq('id', form.id)
       : await supabase.from('products').insert({ ...payload, is_on_shelf: true });
-    setNotice(error ? `儲存失敗：${error.message}` : form.id ? '商品已更新' : '商品已開始販售');
-    setForm({ ...form, id: '', name: '', description: '', stock: 5 });
+    let expiryNote = '';
+    if (error && /expires_at/.test(error.message)) {
+      // 資料庫還沒跑 add-blindbag.sql：先存其他欄位，保存時限之後補
+      const { expires_at: _drop, ...rest } = payload;
+      ({ error } = form.id
+        ? await supabase.from('products').update(rest).eq('id', form.id)
+        : await supabase.from('products').insert({ ...rest, is_on_shelf: true }));
+      if (!error) expiryNote = '（保存時限未存：請先在 Supabase 執行 add-blindbag.sql）';
+    }
+    setNotice(error ? `儲存失敗：${error.message}`
+      : `${form.id ? '商品已更新' : '商品已開始販售'}${expiryNote}`);
+    setForm({ ...form, id: '', name: '', description: '', stock: 5, shelfLife: 'closing' });
     if (!error) setShowForm(false);
     await refresh();
   }
@@ -472,7 +499,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       <div className="spread">
         <h2 className="admin-title">商品管理</h2>
         <button className="brown" onClick={() => {
-          setForm({ ...form, id: '', name: '', description: '', stock: 5,
+          setForm({ ...form, id: '', name: '', description: '', stock: 5, shelfLife: 'closing',
             store_id: storeFilter !== 'all' ? storeFilter : (profileStoreId ?? stores[0]?.id ?? ''),
             category: category !== 'all' ? category : form.category });
           setShowForm(!showForm);
@@ -509,6 +536,15 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
             <input type="number" value={form.rescue_price} onChange={(e) => setForm({ ...form, rescue_price: Number(e.target.value) })} /></div>
           <div style={{ flex: 1 }}><label>可賣份數</label>
             <input type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: Number(e.target.value) })} /></div>
+          <div style={{ flex: 1, minWidth: 150 }}><label>保存時限</label>
+            <select value={form.shelfLife}
+              onChange={(e) => setForm({ ...form, shelfLife: e.target.value as ShelfLifeChoice | 'keep' })}>
+              {form.id && <option value="keep">不變</option>}
+              <option value="closing">今日打烊前</option>
+              <option value="2h">2 小時內</option>
+              <option value="4h">4 小時內</option>
+              <option value="tomorrow">明天打烊前</option>
+            </select></div>
         </div>
         <label>商品說明</label>
         <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="今日現烤，售完為止" />
@@ -532,12 +568,24 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
 
       <div className="row" style={{ marginBottom: 12 }}>
         <input style={{ flex: 2 }} placeholder="搜尋商品" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <select style={{ flex: 1, minWidth: 140 }} value={sort} aria-label="商品排序"
+          onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <option value="default">預設排序</option>
+          <option value="expiry">保存時限快到期</option>
+          <option value="price">惜食價低到高</option>
+        </select>
         <div className="chips">
           {([['all', '全部'], ['on', '販售中'], ['off', '未販售']] as const).map(([v, label]) => (
             <button key={v} className={`chip ${filter === v ? 'on' : ''}`} onClick={() => setFilter(v)}>{label}</button>
           ))}
         </div>
       </div>
+
+      <section className="card price-summary" aria-label="剩餘商品價格列表彙總">
+        <span>剩餘 <strong>{remainPortions} 份</strong></span>
+        <span>原價總值 <strong>{nt(remainOriginal)}</strong></span>
+        <span>惜食價總值 <strong>{nt(remainRescue)}</strong></span>
+      </section>
 
       <div className="product-list">
         {filtered.map((p) => (
@@ -546,7 +594,8 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
             <div className="product-main">
               <strong>{p.name}</strong>
               <div className="muted">{storeById[p.store_id]?.name.replace('L咖啡廳 ', '')}</div>
-              <div className="product-price">{nt(p.rescue_price)} <span className="muted">／ {nt(p.original_price)}</span></div>
+              <div className="product-price">{nt(p.rescue_price)} <span className="muted">惜食價／原價 {nt(p.original_price)}</span></div>
+              <div style={{ marginTop: 6 }}><ExpiryPill product={p} store={storeById[p.store_id]} /></div>
             </div>
             <div className="product-side">
               <span className="stock-stepper" aria-label="還剩份數">
@@ -567,7 +616,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
                   setForm({
                     id: p.id, store_id: p.store_id, name: p.name, category: p.category,
                     description: p.description, original_price: p.original_price,
-                    rescue_price: p.rescue_price, stock: p.stock,
+                    rescue_price: p.rescue_price, stock: p.stock, shelfLife: 'keep',
                   });
                   setShowForm(true);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -608,23 +657,13 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
   stores: { id: string; name: string }[];
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
 }) {
-  const weekStart = taipeiDateStr(new Date(Date.now() - 6 * 86400000));
-  const daily7 = daily.filter((d) => d.listing_date >= weekStart);
-  const scopeDaily = storeFilter === 'all' ? daily7 : daily7.filter((d) => d.store_id === storeFilter);
-  const days = useMemo(() => {
-    const map = new Map<string, { listed: number; sold: number }>();
-    for (const d of scopeDaily) {
-      const cur = map.get(d.listing_date) ?? { listed: 0, sold: 0 };
-      cur.listed += d.listed_count; cur.sold += d.sold_count;
-      map.set(d.listing_date, cur);
-    }
-    return [...map.entries()].sort().slice(-7).map(([date, v]) => ({ date, ...v }));
-  }, [scopeDaily]);
-  const maxBar = Math.max(1, ...days.flatMap((d) => [d.listed, d.sold]));
-  const totalListed = days.reduce((s, d) => s + d.listed, 0);
-  const totalSold = days.reduce((s, d) => s + d.sold, 0);
+  const [range, setRange] = useState<7 | 30>(7);
+  const rangeStart = taipeiDateStr(new Date(Date.now() - (range - 1) * 86400000));
+  const dailyRange = daily.filter((d) => d.listing_date >= rangeStart);
+  const scopeDaily = storeFilter === 'all' ? dailyRange : dailyRange.filter((d) => d.store_id === storeFilter);
+  const totalListed = scopeDaily.reduce((s, d) => s + d.listed_count, 0);
+  const totalSold = scopeDaily.reduce((s, d) => s + d.sold_count, 0);
   const sellRate = totalListed ? Math.round((totalSold / totalListed) * 100) : 0;
-  const bestDay = days.reduce((best, d) => (d.sold > (best?.sold ?? -1) ? d : best), days[0]);
 
   const impact = impactFromOrders(orders);
   const today = taipeiDateStr();
@@ -652,19 +691,19 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
   }).sort((a, b) => b.portions - a.portions);
   const maxStore = Math.max(1, ...storeRows.map((r) => r.portions));
 
-  // 近 7 天剩食：上架/賣出/剩下 + 下次建議上架（份/天）。
+  // 近 7/30 天剩食：上架/賣出/剩下 + 下次建議上架（份/天）。
   // 建議只調整「上架多少剩食」：剩下多就往平均賣出量靠，幾乎賣完才維持或略多上架既有剩食。
   const suggestPerDay = (listed: number, sold: number) => {
     if (listed <= 0) return 0;
-    const avgListed = listed / 7;
-    const avgSold = sold / 7;
+    const avgListed = listed / range;
+    const avgSold = sold / range;
     if (sold / listed >= 0.95) return Math.ceil(avgListed * 1.1);
     return Math.max(0, Math.min(Math.round(avgListed), Math.round(avgSold / 0.9)));
   };
   const surplusStores = stores
     .filter((st) => storeFilter === 'all' || st.id === storeFilter)
     .map((st) => {
-      const rows = daily7.filter((d) => d.store_id === st.id);
+      const rows = dailyRange.filter((d) => d.store_id === st.id);
       const listed = rows.reduce((sum, d) => sum + d.listed_count, 0);
       const sold = rows.reduce((sum, d) => sum + d.sold_count, 0);
       return { id: st.id, name: st.name.replace('L咖啡廳 ', ''), listed, sold,
@@ -672,27 +711,43 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
     });
   const leftoverCounts: Record<string, number> = { all: 0 };
   for (const st of stores) {
-    const rows = daily7.filter((d) => d.store_id === st.id);
+    const rows = dailyRange.filter((d) => d.store_id === st.id);
     const left = Math.max(0, rows.reduce((sum, d) => sum + d.listed_count - d.sold_count, 0));
     leftoverCounts[st.id] = left;
     leftoverCounts.all += left;
   }
-  const scopeOrders7 = orders.filter((o) => o.status !== 'cancelled'
-    && orderTaipeiDate(o) >= weekStart
+  const scopeOrdersRange = orders.filter((o) => o.status !== 'cancelled'
+    && orderTaipeiDate(o) >= rangeStart
     && (storeFilter === 'all' || o.store_id === storeFilter));
   const surplusCategories = CATEGORIES.map((c) => {
-    const sold = scopeOrders7.reduce((sum, o) => sum + (o.order_items ?? [])
+    const sold = scopeOrdersRange.reduce((sum, o) => sum + (o.order_items ?? [])
       .filter((it) => it.category_snapshot === c).reduce((t, it) => t + it.qty, 0), 0);
     const stock = products
       .filter((prod) => prod.category === c && prod.is_on_shelf
         && (storeFilter === 'all' || prod.store_id === storeFilter))
       .reduce((sum, prod) => sum + prod.stock, 0);
-    const avgSold = sold / 7;
+    const avgSold = sold / range;
     let suggest = sold === 0 ? 0 : Math.round(avgSold / 0.9);
     if (avgSold > 0 && stock > avgSold * 2) suggest = Math.floor(suggest * 0.8);
     return { name: c, sold, stock, suggest };
   });
 
+  // 剩食銷售收入（本月，依所選分店）：原價總值／促銷收入／報廢損失／促銷挽回
+  const revenueOrders = monthOrders(orders).filter((o) => o.status !== 'cancelled'
+    && (storeFilter === 'all' || o.store_id === storeFilter));
+  let soldOriginal = 0, promoIncome = 0;
+  for (const o of revenueOrders) {
+    for (const it of o.order_items ?? []) {
+      const prod = products.find((x) => x.id === it.product_id);
+      soldOriginal += (prod?.original_price ?? it.price) * it.qty;
+      promoIncome += it.price * it.qty;
+    }
+  }
+  const leftoverProducts = products.filter((p) => p.is_on_shelf
+    && (storeFilter === 'all' || p.store_id === storeFilter));
+  const scrapLoss = leftoverProducts.reduce((s, p) => s + p.original_price * p.stock, 0);
+  const customerSaved = Math.max(0, soldOriginal - promoIncome);
+  const revenueMax = Math.max(1, scrapLoss, promoIncome);
 
   return (
     <>
@@ -713,38 +768,48 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
         { label: '累計減少碳排', value: `${oneDecimal(impact.co2Kg)} kg`, sub: 'CO₂e' },
         { label: '累計等於種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
       ]} />
-      <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="各分類份數" />
+      <SustainabilityCard stats={stats} daily={daily} orders={orders} products={products} categoryTitle="各分類份數" />
 
       <section className="card" style={{ marginTop: 16 }}>
-        <h3>近 7 天上架和賣出</h3>
-        <div className="legend">
-          <span><i style={{ background: '#ddc096' }} />上架</span>
-          <span><i style={{ background: '#5b7a4e' }} />賣出</span>
+        <h3>剩食銷售收入（本月）</h3>
+        <StatTiles tiles={[
+          { label: '原價總值', value: nt(soldOriginal), sub: '賣出商品原價' },
+          { label: '促銷收入', value: nt(promoIncome), sub: '惜食價賣出', tone: 'leaf' },
+          { label: '報廢會損失', value: nt(scrapLoss), sub: '目前還剩×原價', tone: 'sun' },
+          { label: '促銷挽回', value: nt(promoIncome), sub: `消費者共省 ${nt(customerSaved)}`, tone: 'leaf' },
+        ]} />
+        <div className="revenue-bars">
+          <div className="cat-bar-row">
+            <span className="cat-bar-name">報廢損失</span>
+            <span className="cat-bar-track">
+              <span className="cat-bar-fill" style={{ width: `${(scrapLoss / revenueMax) * 100}%`, background: '#c96f4a' }} />
+            </span>
+            <span className="cat-bar-num">{nt(scrapLoss)}</span>
+          </div>
+          <div className="cat-bar-row">
+            <span className="cat-bar-name">促銷挽回</span>
+            <span className="cat-bar-track">
+              <span className="cat-bar-fill" style={{ width: `${(promoIncome / revenueMax) * 100}%`, background: '#5b7a4e' }} />
+            </span>
+            <span className="cat-bar-num">{nt(promoIncome)}</span>
+          </div>
         </div>
-        <div className="bars">
-          {days.map((d) => (
-            <div key={d.date} className="bar-day">
-              <div className="bar-pair">
-                <div className="bar listed" style={{ height: `${(d.listed / maxBar) * 100}%` }} title={`上架 ${d.listed}`} />
-                <div className="bar sold" style={{ height: `${(d.sold / maxBar) * 100}%` }} title={`賣出 ${d.sold}`} />
-              </div>
-              <div className="muted" style={{ fontSize: 12 }}>{d.date.slice(5)}</div>
-              <div className="muted" style={{ fontSize: 12 }}>{d.sold}/{d.listed}</div>
-            </div>
-          ))}
-        </div>
-        <p className="muted" style={{ marginTop: 8 }}>賣最多的一天：{bestDay ? `${bestDay.date.slice(5)}・${bestDay.sold} 份` : '—'}</p>
+        <p className="muted" style={{ marginTop: 10 }}>不促銷直接報廢收入是 0；惜食促銷把損失變收入，也幫消費者省錢（估算）。</p>
       </section>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <h3>近 7 天剩食</h3>
+        <ListedSoldTrend daily={daily} storeId={storeFilter} days={range} onDays={setRange} />
+      </section>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <h3>近 {range} 天剩食</h3>
         <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} counts={leftoverCounts} />
-        <p className="muted surplus-note">按鈕數字＝7 天剩下份數</p>
+        <p className="muted surplus-note">按鈕數字＝{range} 天剩下份數</p>
         <StatTiles tiles={[
           { label: '上架', value: `${totalListed} 份` },
           { label: '賣出', value: `${totalSold} 份`, tone: 'leaf' },
           { label: '剩下', value: `${Math.max(0, totalListed - totalSold)} 份`, tone: 'sun' },
-          { label: '賣出比例', value: `${sellRate}%` },
+          { label: '成功售出率', value: `${sellRate}%` },
         ]} />
         <div className="legend">
           <span><i style={{ background: '#5b7a4e' }} />賣出</span>

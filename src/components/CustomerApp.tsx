@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, Product, STATUS_LABEL } from '../lib/types';
-import { impactFromOrders, last7DayPortions, levelFromPortions, monthOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, MiniTrend, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
+import { expiryInfo, impactFromOrders, last7DayPortions, levelFromPortions, monthOrders, nt, oneDecimal, pickupInfo, taipeiDateLabel } from '../lib/logic';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
 import { CartIcon, ClockIcon, HeroIllustration, LeafIcon, ProductIllustration, SearchIcon, StoreIcon, TreeIcon } from './illustrations';
 
 type Tab = 'shop' | 'orders' | 'impact';
@@ -40,6 +40,10 @@ export default function CustomerApp() {
   const cartStore = cartItems[0]?.product.store_id;
 
   function addToCart(p: Product) {
+    if (expiryInfo(p, storeById[p.store_id]).state === 'expired') {
+      setNotice(`「${p.name}」已過保存時限，不能下單。`);
+      return;
+    }
     if (cartStore && cartStore !== p.store_id) {
       setNotice('購物車已有其他門市的商品，一次只能訂同一家門市，請先清空購物車。');
       return;
@@ -53,6 +57,11 @@ export default function CustomerApp() {
 
   async function checkout() {
     if (!supabase || cartItems.length === 0) return;
+    const expired = cartItems.find((x) => expiryInfo(x.product, storeById[x.product.store_id]).state === 'expired');
+    if (expired) {
+      setNotice(`「${expired.product.name}」已過保存時限，請先從購物車移除。`);
+      return;
+    }
     if (!profile) { setShowAuth(true); return; }
     setBusy(true);
     setNotice('');
@@ -111,6 +120,7 @@ export default function CustomerApp() {
             <h1>今天的好食物，別讓它被丟掉。</h1>
             <p>打烊前 1 小時取餐，惜食價帶回家。</p>
             <div className="hero-stats">
+              <span>{taipeiDateLabel()}</span>
               <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
               {stats && <span>本月已拯救 {stats.month_portions} 份</span>}
               {!profile && (
@@ -168,6 +178,7 @@ export default function CustomerApp() {
                   {visible.map((p) => {
                     const store = storeById[p.store_id];
                     const pk = store ? pickupInfo(store.closing_time) : null;
+                    const expired = expiryInfo(p, store).state === 'expired';
                     const discount = p.original_price > 0
                       ? Math.round((1 - p.rescue_price / p.original_price) * 100) : 0;
                     const inCart = cart[p.id] ?? 0;
@@ -177,7 +188,8 @@ export default function CustomerApp() {
                           <ProductIllustration name={p.name} category={p.category} />
                           {discount > 0 && <span className="discount-badge">-{discount}%</span>}
                           {p.stock > 0 && p.stock <= 3 && <span className="left-badge">只剩 {p.stock} 份</span>}
-                          {p.stock <= 0 && <div className="soldout-veil">已賣完</div>}
+                          {expired && p.stock > 0 && <div className="soldout-veil">已過保存時限</div>}
+                          {!expired && p.stock <= 0 && <div className="soldout-veil">已賣完</div>}
                         </div>
                         <div className="product-body">
                           <div className="spread" style={{ alignItems: 'flex-start' }}>
@@ -194,9 +206,12 @@ export default function CustomerApp() {
                                 <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
                               </span>
                             )}
+                            <span className="line"><ExpiryPill product={p} store={store} /></span>
                           </div>
                           <div className="add-btn">
-                            {p.stock <= 0 ? (
+                            {expired ? (
+                              <button className="soldout" disabled>已過保存時限</button>
+                            ) : p.stock <= 0 ? (
                               <button className="soldout" disabled>已賣完</button>
                             ) : inCart > 0 ? (
                               <div className="qty-stepper">
@@ -243,7 +258,7 @@ export default function CustomerApp() {
               </section>
             )}
 
-            <SustainabilityCard stats={stats} daily={daily} />
+            <SustainabilityCard stats={stats} daily={daily} products={products} />
           </main>
 
           {cartItems.length > 0 && (
@@ -317,7 +332,7 @@ export default function CustomerApp() {
                 <div className="big">登入後看你的惜食成果</div>
                 <button style={{ marginTop: 14 }} onClick={() => setShowAuth(true)}>登入／註冊</button>
               </div>
-              <SustainabilityCard stats={stats} daily={daily} />
+              <SustainabilityCard stats={stats} daily={daily} products={products} />
             </>
           ) : (() => {
             const monthImpact = impactFromOrders(monthOrders(orders));
@@ -364,7 +379,7 @@ export default function CustomerApp() {
                     points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
                 </section>
 
-                <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="我拯救的分類" />
+                <SustainabilityCard stats={stats} daily={daily} orders={orders} products={products} categoryTitle="我拯救的分類" />
               </>
             );
           })()}

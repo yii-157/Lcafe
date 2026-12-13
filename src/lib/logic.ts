@@ -1,4 +1,4 @@
-import { COEFFICIENTS, DEFAULT_COEF, CO2_PER_TREE_YEAR, Order } from './types';
+import { COEFFICIENTS, DEFAULT_COEF, CO2_PER_TREE_YEAR, DailyListing, Order, Product, Store } from './types';
 
 /** 取得 Asia/Taipei 目前時間（時、分） */
 export function taipeiNow(): { h: number; m: number; label: string } {
@@ -93,7 +93,7 @@ export function monthOrders(orders: Order[]): Order[] {
 }
 
 export interface CategoryShare { name: string; qty: number; pct: number; foodKg: number; co2Kg: number }
-/** 各分類份數（份數/浪費/碳排），四分類都列出 */
+/** 各分類份數（份數/浪費/碳排），每個分類都列出 */
 export function categoryBreakdown(orders: Order[], categories: readonly string[]): CategoryShare[] {
   const map = new Map<string, { qty: number; foodKg: number; co2Kg: number }>();
   for (const c of categories) map.set(c, { qty: 0, foodKg: 0, co2Kg: 0 });
@@ -153,4 +153,112 @@ export function levelFromPortions(portions: number): LevelInfo {
     nextAt: next?.at ?? null, progressPct,
     toNext: next ? Math.max(0, next.at - portions) : 0,
   };
+}
+
+/** 今日日期標籤（Asia/Taipei，每日自動更新）：12月13日 星期六 */
+export function taipeiDateLabel(d: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('zh-TW', {
+    timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', weekday: 'long',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('month')}月${get('day')}日 ${get('weekday')}`;
+}
+
+/** 台北某日打烊時刻（台灣固定 UTC+8） */
+export function taipeiClosingInstant(closingTime: string, dayOffset = 0): Date {
+  const date = taipeiDateStr(new Date(Date.now() + dayOffset * 86400000));
+  const time = closingTime.length === 5 ? `${closingTime}:00` : closingTime;
+  return new Date(`${date}T${time}+08:00`);
+}
+
+export type ShelfLifeChoice = 'closing' | '2h' | '4h' | 'tomorrow';
+/** 店家選保存時限 → 存入 expires_at 的時刻 */
+export function expiryFromChoice(choice: ShelfLifeChoice, closingTime: string): string {
+  if (choice === '2h') return new Date(Date.now() + 2 * 3600000).toISOString();
+  if (choice === '4h') return new Date(Date.now() + 4 * 3600000).toISOString();
+  if (choice === 'tomorrow') return taipeiClosingInstant(closingTime, 1).toISOString();
+  return taipeiClosingInstant(closingTime, 0).toISOString();
+}
+
+export interface ExpiryInfo {
+  label: string; // 保存剩 2小時15分／保存剩 45分／已過保存時限
+  state: 'ok' | 'soon' | 'expired'; // soon = 不到 1 小時
+  minutesLeft: number;
+  expiresAt: Date;
+}
+/** 保存時限倒數；沒有 expires_at 的舊商品預設今日打烊前 */
+export function expiryInfo(product: Product, store?: Store | null): ExpiryInfo {
+  const expiresAt = product.expires_at
+    ? new Date(product.expires_at)
+    : taipeiClosingInstant(store?.closing_time ?? '22:00', 0);
+  const minutesLeft = Math.floor((expiresAt.getTime() - Date.now()) / 60000);
+  if (minutesLeft <= 0) {
+    return { label: '已過保存時限', state: 'expired', minutesLeft, expiresAt };
+  }
+  const h = Math.floor(minutesLeft / 60);
+  const m = minutesLeft % 60;
+  const label = h > 0 ? `保存剩 ${h}小時${m ? `${m}分` : ''}` : `保存剩 ${m}分`;
+  return { label, state: minutesLeft < 60 ? 'soon' : 'ok', minutesLeft, expiresAt };
+}
+
+export interface TrendDay { date: string; label: string; listed: number; sold: number }
+/** 近 N 天上架/賣出趨勢（含今天，缺資料補 0） */
+export function dailyTrend(daily: DailyListing[], days: number, storeId?: string): TrendDay[] {
+  const map = new Map<string, { listed: number; sold: number }>();
+  for (const d of daily) {
+    if (storeId && storeId !== 'all' && d.store_id !== storeId) continue;
+    const cur = map.get(d.listing_date) ?? { listed: 0, sold: 0 };
+    cur.listed += d.listed_count;
+    cur.sold += d.sold_count;
+    map.set(d.listing_date, cur);
+  }
+  const out: TrendDay[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const date = taipeiDateStr(new Date(Date.now() - i * 86400000));
+    const v = map.get(date) ?? { listed: 0, sold: 0 };
+    out.push({ date, label: date.slice(5).replace('-', '/'), ...v });
+  }
+  return out;
+}
+
+/** 成功售出率（賣出 ÷ 上架） */
+export function sellThrough(daily: DailyListing[], days: number, storeId?: string) {
+  const rows = dailyTrend(daily, days, storeId);
+  const listed = rows.reduce((s, d) => s + d.listed, 0);
+  const sold = rows.reduce((s, d) => s + d.sold, 0);
+  return {
+    listed, sold, left: Math.max(0, listed - sold),
+    rate: listed ? Math.round((sold / listed) * 100) : 0,
+  };
+}
+
+export interface LeftoverProduct {
+  product: Product; stock: number; sold: number; leftoverPct: number; cut: number;
+}
+/** 最常剩下的商品 Top N：以目前還剩份數為主、剩下比例為輔 */
+export function leftoverTop(products: Product[], n = 3): LeftoverProduct[] {
+  return products
+    .filter((p) => p.is_on_shelf && p.stock > 0)
+    .map((p) => ({
+      product: p, stock: p.stock, sold: p.sold_count,
+      leftoverPct: Math.round((p.stock / Math.max(1, p.stock + p.sold_count)) * 100),
+      cut: Math.max(1, Math.ceil(p.stock / 2)),
+    }))
+    .sort((a, b) => b.stock - a.stock || b.leftoverPct - a.leftoverPct)
+    .slice(0, n);
+}
+
+export interface CategoryAdvice {
+  name: string; stock: number; sold: number; advice: string; tone: 'cut' | 'keep';
+}
+/** 依剩食情況調整進貨：剩下多 → 下次少進；賣得好又沒剩 → 維持 */
+export function categoryAdvice(products: Product[], categories: readonly string[]): CategoryAdvice[] {
+  return categories.map((name) => {
+    const list = products.filter((p) => p.category === name && p.is_on_shelf);
+    const stock = list.reduce((s, p) => s + p.stock, 0);
+    const sold = list.reduce((s, p) => s + p.sold_count, 0);
+    if (stock >= 8) return { name, stock, sold, advice: `下次少進 ${Math.ceil(stock / 2)} 份`, tone: 'cut' as const };
+    if (stock >= 4) return { name, stock, sold, advice: '下次少進一點', tone: 'cut' as const };
+    return { name, stock, sold, advice: '維持進貨', tone: 'keep' as const };
+  }).sort((a, b) => b.stock - a.stock);
 }
