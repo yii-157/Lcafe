@@ -415,3 +415,68 @@ td button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
 .product-cell { display: flex; align-items: center; gap: 10px; }
 .product-thumb { width: 64px; height: 44px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; background: #f7ead2; }
 .product-thumb .category-img { border-radius: 10px; }
+
+/* 報表大數字磚 / 分類橫條 / 趨勢 / 等級（少字多圖） */
+.stat-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 10px 0 4px; }
+@media (min-width: 768px) { .stat-tiles { grid-template-columns: repeat(4, 1fr); } }
+.stat-tile { background: var(--bg); border: 1px solid var(--border); border-radius: 18px; padding: 14px 16px; }
+.stat-tile.leaf { background: #e2ebcf; border-color: rgba(91,122,78,.3); }
+.stat-tile.sun { background: #fbeec4; border-color: rgba(183,121,31,.3); }
+.stat-tile-label { font-size: 13px; font-weight: 700; color: var(--dim); }
+.stat-tile-value { font-family: var(--serif); font-size: 26px; font-weight: 900; line-height: 1.25; overflow-wrap: anywhere; }
+.stat-tile-sub { font-size: 12px; color: var(--dim); font-weight: 700; }
+.cat-bar-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.cat-bar-name { flex: 0 0 76px; font-size: 14px; font-weight: 700; }
+.cat-bar-track { flex: 1; display: block; background: var(--surface-alt); border-radius: 999px; height: 14px; overflow: hidden; }
+.cat-bar-fill { display: block; height: 100%; border-radius: 999px; min-width: 4px; }
+.cat-bar-num { flex: 0 0 auto; font-size: 13px; font-weight: 900; white-space: nowrap; }
+.mini-trend { display: flex; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.mini-trend-day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.mini-trend-num { font-family: var(--serif); font-weight: 900; font-size: 14px; }
+.mini-trend-bar { width: 100%; max-width: 34px; background: var(--leaf); border-radius: 999px 999px 4px 4px; display: block; }
+.mini-trend-label { font-size: 11px; color: var(--dim); font-weight: 700; }
+.tree-row { display: flex; align-items: center; gap: 4px; margin-top: 12px; color: var(--leaf); flex-wrap: wrap; }
+.level-card { margin-top: 14px; background: #e2ebcf; border-color: rgba(91,122,78,.35); }
+.level-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.level-badge { background: var(--leaf); color: #fff8ea; font-weight: 900; border-radius: 999px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 5px; }
+.level-title { font-family: var(--serif); font-size: 24px; font-weight: 900; }
+.level-track { background: rgba(255,248,234,.75); border-radius: 999px; height: 14px; margin-top: 12px; overflow: hidden; }
+.level-fill { background: var(--leaf); height: 100%; border-radius: 999px; }
+.report-modal { max-width: 560px; }
+
+/* 取貨碼核銷大區塊 */
+.pickup-panel { margin-top: 14px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); padding: 18px; }
+.pickup-panel-title { color: var(--on-accent); font-size: 20px; margin-bottom: 12px; }
+.pickup-panel-row { display: flex; gap: 10px; }
+.pickup-code-input {
+  flex: 1; min-width: 0; min-height: 60px; font-size: 26px; font-weight: 900; text-align: center;
+  letter-spacing: 6px; border-radius: 18px; background: var(--surface); border: none;
+}
+.pickup-code-input::placeholder { font-size: 16px; letter-spacing: 0; font-weight: 700; }
+.pickup-verify-btn { flex: 0 0 auto; min-height: 60px; padding: 12px 26px; font-size: 18px; font-weight: 900; background: var(--terra); color: #fff; border-radius: 18px; }
+@media (max-width: 520px) {
+  .pickup-panel-row { flex-direction: column; }
+  .pickup-verify-btn { width: 100%; }
+}
+.pickup-candidates { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pickup-result { margin-top: 14px; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.pickup-result.ok { background: #e2ebcf; color: #415c36; }
+.pickup-result.err { background: var(--terra-soft); color: #9a4a28; }
+.pickup-result strong { font-family: var(--serif); font-size: 18px; }
+
+/* 消費者惜食排行卡 */
+.rank-list { display: flex; flex-direction: column; gap: 12px; }
+.rank-card { padding: 16px 18px; }
+.rank-head { display: flex; align-items: center; gap: 12px; }
+.rank-avatar {
+  width: 46px; height: 46px; flex: 0 0 auto; border-radius: 999px;
+  background: var(--leaf-soft); color: var(--leaf);
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--serif); font-weight: 900; font-size: 20px;
+}
+.rank-avatar.champion { background: var(--terra); color: #fff; }
+.rank-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.rank-name strong { font-size: 17px; }
+.rank-portions .serif { font-size: 30px; color: var(--leaf); }
+.rank-nums { display: flex; gap: 8px 18px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; color: var(--dim); }
+.rank-nums strong { color: var(--text); }

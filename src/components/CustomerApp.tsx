@@ -2,16 +2,16 @@ import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, Product, STATUS_LABEL } from '../lib/types';
-import { impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
-import { ConfirmModal, CustomerAuthModal, SustainabilityCard } from './shared';
-import { CartIcon, ClockIcon, HeroIllustration, ProductIllustration, SearchIcon, StoreIcon } from './illustrations';
+import { impactFromOrders, last7DayPortions, levelFromPortions, monthOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, MiniTrend, StatTiles, SustainabilityCard } from './shared';
+import { CartIcon, ClockIcon, HeroIllustration, LeafIcon, ProductIllustration, SearchIcon, StoreIcon, TreeIcon } from './illustrations';
 
 type Tab = 'shop' | 'orders' | 'impact';
 
 export default function CustomerApp() {
   const data = useData();
   useMinuteTick();
-  const { profile, stores, products, orders, stats } = data;
+  const { profile, stores, products, orders, daily, stats } = data;
   const [tab, setTab] = useState<Tab>('shop');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
@@ -243,7 +243,7 @@ export default function CustomerApp() {
               </section>
             )}
 
-            <SustainabilityCard stats={stats} />
+            <SustainabilityCard stats={stats} daily={daily} />
           </main>
 
           {cartItems.length > 0 && (
@@ -310,23 +310,63 @@ export default function CustomerApp() {
       {tab === 'impact' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>我的惜食</h2>
-          
           {!profile ? (
-            <div className="empty-note">
-              <div className="big">登入後看你的惜食成果</div>
-              <button style={{ marginTop: 14 }} onClick={() => setShowAuth(true)}>登入／註冊</button>
-            </div>
-          ) : (
             <>
-              <div className="kpis">
-                <div className="card kpi"><div className="kpi-label">拯救份數</div><div className="num">{impact.portions} 份</div></div>
-                <div className="card kpi"><div className="kpi-label">共省下</div><div className="num">{nt(moneySaved)}</div></div>
-                <div className="card kpi"><div className="kpi-label">減少食物浪費（估算）</div><div className="num">{oneDecimal(impact.foodKg)} kg</div></div>
-                <div className="card kpi"><div className="kpi-label">減少碳排放（估算）</div><div className="num">{oneDecimal(impact.co2Kg)} kg</div><div className="kpi-note">CO₂e・約等同種 {oneDecimal(impact.trees)} 棵樹</div></div>
+              <div className="empty-note">
+                <div className="big">登入後看你的惜食成果</div>
+                <button style={{ marginTop: 14 }} onClick={() => setShowAuth(true)}>登入／註冊</button>
               </div>
-              <SustainabilityCard stats={stats} />
+              <SustainabilityCard stats={stats} daily={daily} />
             </>
-          )}
+          ) : (() => {
+            const monthImpact = impactFromOrders(monthOrders(orders));
+            const level = levelFromPortions(impact.portions);
+            const doneCount = orders.filter((o) => o.status === 'completed').length;
+            return (
+              <>
+                <section className="card level-card">
+                  <div className="level-head">
+                    <span className="level-badge"><LeafIcon size={18} /> Lv.{level.level}</span>
+                    <span className="level-title">{level.title}</span>
+                    <span className="muted">{level.nextAt ? `再 ${level.toNext} 份升級` : '最高等級'}</span>
+                  </div>
+                  <div className="level-track"><div className="level-fill" style={{ width: `${level.progressPct}%` }} /></div>
+                  <div className="tree-row" aria-hidden="true">
+                    {Array.from({ length: Math.min(10, Math.max(1, Math.round(impact.trees))) }).map((_, i) => (
+                      <TreeIcon key={i} size={22} />
+                    ))}
+                    <span className="muted">約種 {oneDecimal(impact.trees)} 棵樹</span>
+                  </div>
+                </section>
+
+                <h3 className="report-sec">本月</h3>
+                <StatTiles tiles={[
+                  { label: '拯救', value: `${monthImpact.portions} 份`, tone: 'leaf' },
+                  { label: '減少浪費', value: `${oneDecimal(monthImpact.foodKg)} kg` },
+                  { label: '減少碳排', value: `${oneDecimal(monthImpact.co2Kg)} kg`, sub: 'CO₂e' },
+                  { label: '約種樹', value: `${oneDecimal(monthImpact.trees)} 棵`, tone: 'sun' },
+                ]} />
+
+                <h3 className="report-sec">累計</h3>
+                <StatTiles tiles={[
+                  { label: '拯救', value: `${impact.portions} 份`, tone: 'leaf' },
+                  { label: '共省下', value: nt(moneySaved) },
+                  { label: '減少浪費', value: `${oneDecimal(impact.foodKg)} kg` },
+                  { label: '減少碳排', value: `${oneDecimal(impact.co2Kg)} kg`, sub: 'CO₂e' },
+                  { label: '完成訂單', value: `${doneCount} 筆` },
+                  { label: '約種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
+                ]} />
+
+                <section className="card" style={{ marginTop: 16 }}>
+                  <CategoryBars orders={orders} title="我拯救的分類" />
+                  <MiniTrend title="近 7 天拯救趨勢（份）"
+                    points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
+                </section>
+
+                <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="我的分類佔比" />
+              </>
+            );
+          })()}
         </main>
       )}
 

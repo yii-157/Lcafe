@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
-import { formatWait, impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
-import { ConfirmModal, SustainabilityCard } from './shared';
+import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
+import { formatWait, impactFromOrders, monthOrders, nt, oneDecimal, orderTaipeiDate, pickupInfo, taipeiDateStr } from '../lib/logic';
+import { CategoryBars, ConfirmModal, StatTiles, SustainabilityCard } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, ClockIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -83,7 +83,7 @@ export default function MerchantApp() {
             <span className="brand-mark cream">L</span>
             <div>
               <div className="brand-name">L咖啡廳門市後台</div>
-              <div className="brand-sub">惜食上架・訂單・數據</div>
+              
             </div>
           </div>
           <div className="row">
@@ -116,14 +116,14 @@ export default function MerchantApp() {
                 <strong className="serif" style={{ color: '#c96f4a' }}>{pickupInfo(st.closing_time).windowLabel}</strong>
               </div>
             ))}
-            <p className="muted" style={{ marginTop: 10 }}>打烊前 1 小時，記得提醒客人準時來拿。</p>
+            
             <button style={{ width: '100%', marginTop: 12 }} onClick={() => setTab('products')}>＋ 新增惜食商品</button>
           </section>
         </aside>
 
         <main className="admin-main">
         {data.newOrderAlert > 0 && (
-          <div className="alert-banner">有 {data.newOrderAlert} 筆新訂單進來，請至訂單管理確認。
+          <div className="alert-banner">新訂單 {data.newOrderAlert} 筆
             <button className="ghost" style={{ marginLeft: 10 }} onClick={() => { setTab('orders'); data.clearNewOrderAlert(); }}>查看</button>
           </div>
         )}
@@ -131,8 +131,9 @@ export default function MerchantApp() {
 
         {tab === 'overview' && (
           <>
-            <h2 className="admin-title">店家後台 · 門市營運</h2>
-                        <h3 style={{ marginTop: 20, fontSize: 20 }}>今日總覽</h3>
+            <h2 className="admin-title">總覽</h2>
+            <PickupCodePanel orders={orders} refresh={data.refresh} />
+            <h3 style={{ marginTop: 20, fontSize: 20 }}>今日</h3>
             <div className="kpis">
               <div className="card kpi"><div className="kpi-label">今日惜食營收</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
               <div className="card kpi"><div className="kpi-label">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
@@ -144,13 +145,12 @@ export default function MerchantApp() {
 
             {processing.some((o) => o.status === 'pending') && (
               <div className="remind terra" style={{ marginTop: 4 }}>
-                提醒：目前有 {processing.filter((o) => o.status === 'pending').length} 筆待確認訂單
-                （含各門市），請盡快處理，客人都在等你確認。
+                待確認 {processing.filter((o) => o.status === 'pending').length} 筆
               </div>
             )}
 
             <section className="card" style={{ marginTop: 16 }}>
-            <h3 style={{ fontSize: 18 }}>目前處理中的訂單</h3>
+            <h3 style={{ fontSize: 18 }}>處理中</h3>
             <div className="board">
               {(['pending', 'preparing', 'ready'] as OrderStatus[]).map((st) => (
                 <section key={st} className="board-col">
@@ -165,21 +165,21 @@ export default function MerchantApp() {
             </section>
 
             <details className="card" style={{ marginTop: 16 }}>
-              <summary>最新訂單（點開查看）</summary>
+              <summary>最新訂單</summary>
               <div style={{ marginTop: 12 }}>{orders.slice(0, 8).map(orderCard)}</div>
             </details>
           </>
         )}
 
-        {tab === 'orders' && <OrdersTab orders={orders} storeById={storeById} renderCard={orderCard} />}
+        {tab === 'orders' && <OrdersTab orders={orders} storeById={storeById} renderCard={orderCard} refresh={data.refresh} />}
         {tab === 'products' && (
           <ProductsTab products={products} stores={stores} storeById={storeById}
             profileStoreId={profile.store_id} refresh={data.refresh} setNotice={setNotice} />
         )}
         {tab === 'reports' && (
-          <ReportsTab orders={orders} products={products} daily={daily} stats={stats} />
+          <ReportsTab orders={orders} products={products} daily={daily} stats={stats} stores={stores} />
         )}
-        {tab === 'consumers' && <ConsumersTab orders={orders} />}
+        {tab === 'consumers' && <ConsumersTab orders={orders} products={products} daily={daily} stats={stats} />}
         </main>
       </div>
       {cancelTarget && (
@@ -198,6 +198,101 @@ export default function MerchantApp() {
         />
       )}
     </div>
+  );
+}
+
+
+/** 取貨碼核銷大區塊：總覽最上方與訂單管理共用 */
+function PickupCodePanel({ orders, refresh }: { orders: Order[]; refresh: () => Promise<void> }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string; order?: Order } | null>(null);
+  const [candidates, setCandidates] = useState<Order[]>([]);
+
+  async function verify(order: Order) {
+    if (!supabase) return;
+    setBusy(true);
+    const { error } = await supabase.rpc('verify_pickup', { p_order_id: order.id, p_code: code.trim() });
+    setBusy(false);
+    if (error) {
+      setResult({ ok: false, text: `核銷失敗：${error.message}` });
+      return;
+    }
+    setCandidates([]);
+    setResult({ ok: true, text: '核銷成功', order });
+    setCode('');
+    await refresh();
+  }
+
+  async function submit() {
+    const c = code.trim();
+    if (!/^\d{4}$/.test(c)) {
+      setResult({ ok: false, text: '請輸入 4 位數取貨碼' });
+      return;
+    }
+    const rank = (o: Order) => (o.status === 'ready' ? 0 : o.status === 'preparing' ? 1 : 2);
+    const matches = orders
+      .filter((o) => o.pickup_code === c && ['pending', 'preparing', 'ready'].includes(o.status))
+      .sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at));
+    if (matches.length === 0) {
+      const done = orders.find((o) => o.pickup_code === c && o.status === 'completed');
+      const cancelled = orders.find((o) => o.pickup_code === c && o.status === 'cancelled');
+      setResult({
+        ok: false,
+        text: done ? `訂單 ${done.order_no} 已完成取貨` : cancelled ? `訂單 ${cancelled.order_no} 已取消` : '找不到這個取貨碼，請再確認',
+      });
+      return;
+    }
+    if (matches.length > 1) {
+      setCandidates(matches);
+      setResult({ ok: false, text: '有多筆相同取貨碼，請選正確的訂單' });
+      return;
+    }
+    await verify(matches[0]);
+  }
+
+  return (
+    <section className="card pickup-panel" aria-label="取貨碼核銷">
+      <h3 className="pickup-panel-title">取貨碼核銷</h3>
+      <div className="pickup-panel-row">
+        <input
+          className="pickup-code-input"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          maxLength={4}
+          placeholder="輸入 4 位取貨碼"
+          aria-label="取貨碼"
+          value={code}
+          onChange={(e) => { setCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setResult(null); setCandidates([]); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+        />
+        <button className="pickup-verify-btn" disabled={busy} onClick={submit}>
+          {busy ? '核銷中…' : '核銷取貨'}
+        </button>
+      </div>
+      {candidates.length > 1 && (
+        <div className="pickup-candidates">
+          {candidates.map((o) => (
+            <button key={o.id} className="ghost" disabled={busy} onClick={() => verify(o)}>
+              {o.order_no}・{o.customer_name}・{STATUS_LABEL[o.status]}
+            </button>
+          ))}
+        </div>
+      )}
+      {result && (
+        <div className={`pickup-result ${result.ok ? 'ok' : 'err'}`} role="status">
+          {result.ok && result.order ? (
+            <>
+              <strong>✓ 核銷成功</strong>
+              <span>{result.order.order_no}・{result.order.customer_name}</span>
+              <span>{(result.order.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}</span>
+            </>
+          ) : (
+            <strong>{result.text}</strong>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -247,7 +342,7 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
       <div className="card login-card">
         <div className="brand" style={{ marginBottom: 14 }}><span className="brand-mark">L</span><span className="brand-name">L咖啡廳門市後台</span></div>
         <h1>歡迎回來，今天也一起惜食。</h1>
-        <p className="muted" style={{ marginTop: 8 }}>店家帳號由平台審核開通，不開放自行註冊。</p>
+        
         <button
           type="button"
           className="demo-btn"
@@ -260,7 +355,7 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
         >
           {busy ? '登入中…' : <><BoltIcon />示範店家一鍵登入</>}
         </button>
-        <p className="muted" style={{ textAlign: 'center', marginTop: 8 }}>課堂示範用，點一下即可進入後台。</p>
+        
         <label>Email</label>
         <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
         <label>密碼</label>
@@ -275,8 +370,9 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
   );
 }
 
-function OrdersTab({ orders, storeById, renderCard }: {
+function OrdersTab({ orders, storeById, renderCard, refresh }: {
   orders: Order[]; storeById: Record<string, { name: string }>; renderCard: (o: Order) => JSX.Element;
+  refresh: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<'all' | OrderStatus>('all');
   const [query, setQuery] = useState('');
@@ -291,6 +387,7 @@ function OrdersTab({ orders, storeById, renderCard }: {
   return (
     <>
       <h2 className="admin-title">訂單管理</h2>
+      <PickupCodePanel orders={orders} refresh={refresh} />
       <div className="chips" style={{ margin: '12px 0' }}>
         {(['all', 'pending', 'preparing', 'ready', 'completed', 'cancelled'] as const).map((s) => (
           <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>
@@ -299,7 +396,7 @@ function OrdersTab({ orders, storeById, renderCard }: {
         ))}
       </div>
       <div className="row" style={{ marginBottom: 14 }}>
-        <input style={{ flex: 2 }} placeholder="搜尋訂單編號／顧客／門市" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input style={{ flex: 2 }} placeholder="搜尋訂單／顧客" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select style={{ flex: 1 }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
           <option value="new">最新優先</option><option value="old">最舊優先</option><option value="amount">金額高到低</option>
         </select>
@@ -337,7 +434,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     const { error } = form.id
       ? await supabase.from('products').update(payload).eq('id', form.id)
       : await supabase.from('products').insert({ ...payload, is_on_shelf: true });
-    setNotice(error ? `儲存失敗：${error.message}` : form.id ? '商品已更新' : '商品已上架，消費者端即時可見');
+    setNotice(error ? `儲存失敗：${error.message}` : form.id ? '商品已更新' : '商品已上架');
     setForm({ ...form, id: '', name: '', description: '', stock: 5 });
     await refresh();
   }
@@ -365,7 +462,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
           </div>
           <div>
             <div className="category-preview-title">消費者看到的圖</div>
-            <div className="muted">{form.category}統一圖片，換分類自動換圖</div>
+            <div className="muted">{form.category}</div>
           </div>
         </div>
         <div className="row">
@@ -378,7 +475,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
         </div>
         <label>商品說明</label>
         <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="今日現烤，售完為止" />
-        <p className="muted" style={{ marginTop: 8 }}>取餐時段自動為該門市打烊前 1 小時。</p>
+        
         <button className="brown" style={{ marginTop: 12 }} onClick={save}>{form.id ? '儲存修改' : '上架商品'}</button>
         {form.id && <button className="ghost" style={{ marginLeft: 8 }}
           onClick={() => setForm({ ...form, id: '', name: '', description: '' })}>取消編輯</button>}
@@ -455,12 +552,12 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   );
 }
 
-function ReportsTab({ orders, products, daily, stats }: {
+function ReportsTab({ orders, products, daily, stats, stores }: {
   orders: Order[]; products: Product[];
-  daily: { listing_date: string; listed_count: number; sold_count: number }[];
+  daily: DailyListing[];
   stats: Parameters<typeof SustainabilityCard>[0]['stats'];
+  stores: { id: string; name: string }[];
 }) {
-  // 近 7 日上架 vs 售出（跨門市加總）
   const days = useMemo(() => {
     const map = new Map<string, { listed: number; sold: number }>();
     for (const d of daily) {
@@ -473,30 +570,71 @@ function ReportsTab({ orders, products, daily, stats }: {
   const maxBar = Math.max(1, ...days.flatMap((d) => [d.listed, d.sold]));
   const totalListed = days.reduce((s, d) => s + d.listed, 0);
   const totalSold = days.reduce((s, d) => s + d.sold, 0);
-  const impact = impactFromOrders(orders);
+  const sellRate = totalListed ? Math.round((totalSold / totalListed) * 100) : 0;
+  const bestDay = days.reduce((best, d) => (d.sold > (best?.sold ?? -1) ? d : best), days[0]);
 
-  const categoryShare = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const o of orders) if (o.status !== 'cancelled')
-      for (const it of o.order_items ?? []) map.set(it.category_snapshot, (map.get(it.category_snapshot) ?? 0) + it.qty);
-    const total = [...map.values()].reduce((a, b) => a + b, 0) || 1;
-    return [...map.entries()].map(([name, qty]) => ({ name, qty, pct: Math.round((qty / total) * 100) }))
-      .sort((a, b) => b.qty - a.qty);
-  }, [orders]);
+  const impact = impactFromOrders(orders);
+  const monthImpact = impactFromOrders(monthOrders(orders));
+  const today = taipeiDateStr();
+  const todayOrders = orders.filter((o) => orderTaipeiDate(o) === today && o.status !== 'cancelled');
+  const avgTicket = todayOrders.length
+    ? Math.round(todayOrders.reduce((s, o) => s + o.total, 0) / todayOrders.length) : 0;
+  const savedOf = (list: Order[]) => list.filter((o) => o.status !== 'cancelled')
+    .reduce((s, o) => s + (o.order_items ?? []).reduce((t, it) => {
+      const prod = products.find((x) => x.id === it.product_id);
+      return t + (prod ? (prod.original_price - it.price) * it.qty : 0);
+    }, 0), 0);
+  const completed = orders.filter((o) => o.status === 'completed').length;
+  const validOrders = orders.filter((o) => o.status !== 'cancelled').length;
+  const hot = [...products].sort((a, b) => b.sold_count - a.sold_count)[0];
+
+  const storeRows = stores.map((st) => {
+    const list = orders.filter((o) => o.store_id === st.id);
+    const imp = impactFromOrders(list);
+    const listed7 = daily.filter((d) => d.store_id === st.id).slice(-7)
+      .reduce((s, d) => s + d.listed_count, 0);
+    const sold7 = daily.filter((d) => d.store_id === st.id).slice(-7)
+      .reduce((s, d) => s + d.sold_count, 0);
+    return { name: st.name.replace('L咖啡廳 ', ''), ...imp,
+      rate: listed7 ? Math.round((sold7 / listed7) * 100) : 0 };
+  }).sort((a, b) => b.portions - a.portions);
+  const maxStore = Math.max(1, ...storeRows.map((r) => r.portions));
 
   const restock = [...products].filter((p) => p.is_on_shelf)
-    .sort((a, b) => b.sold_count - a.sold_count).slice(0, 5);
+    .sort((a, b) => b.sold_count - a.sold_count).slice(0, 3)
+    .map((p) => ({ ...p, suggest: Math.max(2, Math.round(p.sold_count / 7)) }));
+  const suggestTotal = restock.reduce((s, p) => s + p.suggest, 0);
 
   return (
     <>
       <h2 className="admin-title">數據報表</h2>
-      <SustainabilityCard stats={stats} />
+
+      <h3 className="report-sec">營運</h3>
+      <StatTiles tiles={[
+        { label: '今日平均客單', value: nt(avgTicket) },
+        { label: '今日消費者省下', value: nt(savedOf(todayOrders)), tone: 'leaf' },
+        { label: '取貨完成率', value: `${validOrders ? Math.round((completed / validOrders) * 100) : 0}%`, sub: `${completed} 筆完成` },
+        { label: '熱賣商品', value: hot ? hot.name : '—', sub: hot ? `售出 ${hot.sold_count} 份` : undefined, tone: 'sun' },
+      ]} />
+
+      <h3 className="report-sec">惜食成果（估算）</h3>
+      <StatTiles tiles={[
+        { label: '本月拯救', value: `${monthImpact.portions} 份`, tone: 'leaf' },
+        { label: '本月減少浪費', value: `${oneDecimal(monthImpact.foodKg)} kg` },
+        { label: '本月減少碳排', value: `${oneDecimal(monthImpact.co2Kg)} kg`, sub: 'CO₂e' },
+        { label: '本月約種樹', value: `${oneDecimal(monthImpact.trees)} 棵`, tone: 'sun' },
+        { label: '累計拯救', value: `${impact.portions} 份`, tone: 'leaf' },
+        { label: '累計減少浪費', value: `${oneDecimal(impact.foodKg)} kg` },
+        { label: '累計減少碳排', value: `${oneDecimal(impact.co2Kg)} kg`, sub: 'CO₂e' },
+        { label: '累計約種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
+      ]} />
+      <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="分類佔比" />
 
       <section className="card" style={{ marginTop: 16 }}>
-        <h3>近 7 日惜食上架與售出趨勢</h3>
-                <div className="legend">
-          <span><i style={{ background: '#ddc096' }} />上架總份數</span>
-          <span><i style={{ background: '#5b7a4e' }} />成功售出份數</span>
+        <h3>近 7 日上架 vs 售出</h3>
+        <div className="legend">
+          <span><i style={{ background: '#ddc096' }} />上架</span>
+          <span><i style={{ background: '#5b7a4e' }} />售出</span>
         </div>
         <div className="bars">
           {days.map((d) => (
@@ -510,42 +648,65 @@ function ReportsTab({ orders, products, daily, stats }: {
             </div>
           ))}
         </div>
-        <p style={{ marginTop: 10 }}>
-          7 日去化率 <strong>{totalListed ? Math.round((totalSold / totalListed) * 100) : 0}%</strong>
-          （售出 {totalSold}／上架 {totalListed} 份）；累計減少食物浪費約 {oneDecimal(impact.foodKg)} kg、
-          減少碳排放約 {oneDecimal(impact.co2Kg)} kg CO₂e（估算）。
-        </p>
+        <StatTiles tiles={[
+          { label: '7 日上架', value: `${totalListed} 份` },
+          { label: '7 日售出', value: `${totalSold} 份`, tone: 'leaf' },
+          { label: '去化率', value: `${sellRate}%`, tone: 'sun' },
+          { label: '售出最多', value: bestDay ? `${bestDay.date.slice(5)}` : '—', sub: bestDay ? `${bestDay.sold} 份` : undefined },
+        ]} />
       </section>
 
       <div className="board" style={{ marginTop: 16 }}>
         <section className="card">
-          <h3>品類占比</h3>
-          {categoryShare.map((c) => (
-            <div key={c.name} style={{ marginTop: 10 }}>
-              <div className="spread"><span>{c.name}</span><span>{c.qty} 份・{c.pct}%</span></div>
-              <div className="share-track">
-                <div className="share-fill" style={{ width: `${c.pct}%` }} />
-              </div>
-            </div>
-          ))}
+          <CategoryBars orders={orders} title="品類銷售占比" />
         </section>
         <section className="card">
-          <h3>明日備貨建議</h3>
-                    {restock.map((p) => (
-            <div key={p.id} className="spread" style={{ marginTop: 10 }}>
-              <span>{p.name}</span>
-              <span className="muted">已售 {p.sold_count}・剩 {p.stock}
-                {p.stock <= 2 ? '・建議補貨' : p.sold_count >= 10 ? '・銷售穩定' : ''}</span>
+          <h3 className="report-sec">門市惜食比較</h3>
+          {storeRows.map((r, i) => (
+            <div key={r.name} className="cat-bar-row">
+              <span className="cat-bar-name">{r.name}</span>
+              <span className="cat-bar-track">
+                <span className="cat-bar-fill" style={{ width: `${(r.portions / maxStore) * 100}%`,
+                  background: ['#5b7a4e', '#c96f4a', '#b7791f'][i % 3] }} />
+              </span>
+              <span className="cat-bar-num">{r.portions} 份・去化 {r.rate}%</span>
+            </div>
+          ))}
+          {storeRows.map((r) => (
+            <div key={`${r.name}-sub`} className="spread muted" style={{ marginTop: 6 }}>
+              <span>{r.name}</span>
+              <span>減廢 {oneDecimal(r.foodKg)} kg・減碳 {oneDecimal(r.co2Kg)} kg</span>
             </div>
           ))}
         </section>
       </div>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <div className="spread">
+          <h3>明日備貨建議</h3>
+          <span className="serif" style={{ fontSize: 26, color: '#c96f4a' }}>{suggestTotal} 份</span>
+        </div>
+        {restock.map((p) => (
+          <div key={p.id} className="spread" style={{ marginTop: 10 }}>
+            <span className="product-cell">
+              <span className="product-thumb"><ProductIllustration name={p.name} category={p.category} /></span>
+              <span><strong>{p.name}</strong><div className="muted">售出 {p.sold_count}・剩 {p.stock}</div></span>
+            </span>
+            <span className="badge amber">建議 {p.suggest} 份</span>
+          </div>
+        ))}
+      </section>
     </>
   );
 }
 
-function ConsumersTab({ orders }: { orders: Order[] }) {
+function ConsumersTab({ orders, products, daily, stats }: {
+  orders: Order[]; products: Product[];
+  daily: Parameters<typeof SustainabilityCard>[0]['daily'];
+  stats: Parameters<typeof SustainabilityCard>[0]['stats'];
+}) {
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'portions' | 'saved' | 'recent'>('portions');
   const ranking = useMemo(() => {
     const map = new Map<string, Order[]>();
     for (const o of orders) {
@@ -555,36 +716,81 @@ function ConsumersTab({ orders }: { orders: Order[] }) {
     return [...map.entries()].map(([name, list]) => {
       const impact = impactFromOrders(list);
       const done = list.filter((o) => o.status === 'completed').length;
-      return { name, orders: list.length, done, ...impact,
+      const saved = list.filter((o) => o.status !== 'cancelled')
+        .reduce((s, o) => s + (o.order_items ?? []).reduce((t, it) => {
+          const prod = products.find((x) => x.id === it.product_id);
+          return t + (prod ? (prod.original_price - it.price) * it.qty : 0);
+        }, 0), 0);
+      const spent = list.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + o.total, 0);
+      const recent = list.reduce((m, o) => (o.created_at > m ? o.created_at : m), '');
+      return { name, orders: list.length, done, saved, spent, recent, ...impact,
         rate: list.length ? Math.round((done / list.length) * 100) : 0 };
-    }).sort((a, b) => b.portions - a.portions);
-  }, [orders]);
+    });
+  }, [orders, products]);
+  const sorted = [...ranking].sort((a, b) =>
+    sort === 'saved' ? b.saved - a.saved
+    : sort === 'recent' ? b.recent.localeCompare(a.recent)
+    : b.portions - a.portions);
   const total = impactFromOrders(orders);
   const completed = orders.filter((o) => o.status === 'completed').length;
+  const validOrders = orders.filter((o) => o.status !== 'cancelled').length;
+  const totalSaved = ranking.reduce((s, r) => s + r.saved, 0);
+  const maxPortions = Math.max(1, ...ranking.map((r) => r.portions));
 
   return (
     <>
-      <h2 className="admin-title">消費者惜食狀況</h2>
-      <div className="kpis">
-        <div className="card kpi"><div className="kpi-label">參與消費者</div><div className="num">{ranking.length} 人</div></div>
-        <div className="card kpi"><div className="kpi-label">累計拯救</div><div className="num">{total.portions} 份</div></div>
-        <div className="card kpi"><div className="kpi-label">減少碳排放（估算）</div><div className="num">{oneDecimal(total.co2Kg)} kg</div></div>
-        <div className="card kpi"><div className="kpi-label">取貨完成率</div>
-          <div className="num">{orders.length ? Math.round((completed / orders.length) * 100) : 0}%</div></div>
+      <h2 className="admin-title">消費者惜食</h2>
+      <StatTiles tiles={[
+        { label: '參與消費者', value: `${ranking.length} 人` },
+        { label: '累計拯救', value: `${total.portions} 份`, tone: 'leaf' },
+        { label: '共省下', value: nt(totalSaved), tone: 'sun' },
+        { label: '取貨完成率', value: `${validOrders ? Math.round((completed / validOrders) * 100) : 0}%`, sub: `${completed} 筆完成` },
+        { label: '減少浪費', value: `${oneDecimal(total.foodKg)} kg` },
+        { label: '減少碳排', value: `${oneDecimal(total.co2Kg)} kg`, sub: `約種 ${oneDecimal(total.trees)} 棵樹` },
+      ]} />
+      <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="分類佔比" />
+
+      <div className="row" style={{ margin: '16px 0 12px' }}>
+        <input style={{ flex: 2 }} placeholder="搜尋消費者" value={query}
+          onChange={(e) => setQuery(e.target.value)} />
+        <select style={{ flex: 1 }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <option value="portions">份數優先</option>
+          <option value="saved">省下優先</option>
+          <option value="recent">最近訂單</option>
+        </select>
       </div>
-      <input placeholder="搜尋消費者" value={query} onChange={(e) => setQuery(e.target.value)} style={{ marginBottom: 12 }} />
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>排名</th><th>消費者</th><th>訂單</th><th>拯救份數</th><th>減少浪費</th><th>減碳</th><th>完成率</th></tr></thead>
-          <tbody>
-            {ranking.filter((r) => r.name.includes(query)).map((r, i) => (
-              <tr key={r.name}>
-                <td>{i + 1}</td><td>{r.name}</td><td>{r.orders} 筆</td><td>{r.portions} 份</td>
-                <td>{oneDecimal(r.foodKg)} kg</td><td>{oneDecimal(r.co2Kg)} kg CO₂e</td><td>{r.rate}%</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      <div className="rank-list">
+        {sorted.filter((r) => r.name.includes(query)).map((r, i) => (
+          <article key={r.name} className="card rank-card">
+            <div className="rank-head">
+              <span className={`rank-avatar ${i === 0 && sort === 'portions' ? 'champion' : ''}`}>
+                {r.name.slice(0, 1)}
+              </span>
+              <div className="rank-name">
+                <strong>{r.name}</strong>
+                {i === 0 && sort === 'portions' && <span className="badge warn">惜食冠軍</span>}
+                <div className="muted">完成 {r.done}/{r.orders} 筆・{r.rate}%</div>
+              </div>
+              <div className="rank-portions">
+                <span className="serif">{r.portions}</span><span className="muted"> 份</span>
+              </div>
+            </div>
+            <div className="cat-bar-track" style={{ marginTop: 10 }}>
+              <span className="cat-bar-fill" style={{ width: `${(r.portions / maxPortions) * 100}%`,
+                background: i === 0 && sort === 'portions' ? '#c96f4a' : '#5b7a4e' }} />
+            </div>
+            <div className="rank-nums">
+              <span>省下 <strong>{nt(r.saved)}</strong></span>
+              <span>消費 <strong>{nt(r.spent)}</strong></span>
+              <span>減碳 <strong>{oneDecimal(r.co2Kg)} kg</strong></span>
+              <span>減廢 <strong>{oneDecimal(r.foodKg)} kg</strong></span>
+            </div>
+          </article>
+        ))}
+        {sorted.filter((r) => r.name.includes(query)).length === 0 && (
+          <p className="muted">沒有符合的消費者。</p>
+        )}
       </div>
     </>
   );

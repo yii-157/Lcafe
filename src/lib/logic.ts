@@ -78,3 +78,79 @@ export function formatWait(createdAt: string): string {
   const d = Math.floor(min / (60 * 24)); const h = Math.floor((min % (60 * 24)) / 60);
   return h ? `${d} 天 ${h} 小時` : `${d} 天`;
 }
+
+/** 台北日期字串 YYYY-MM-DD */
+export function taipeiDateStr(d: Date = new Date()): string {
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+}
+export function orderTaipeiDate(o: Order): string {
+  return taipeiDateStr(new Date(o.created_at));
+}
+/** 本月（台北）訂單 */
+export function monthOrders(orders: Order[]): Order[] {
+  const ym = taipeiDateStr().slice(0, 7);
+  return orders.filter((o) => orderTaipeiDate(o).slice(0, 7) === ym);
+}
+
+export interface CategoryShare { name: string; qty: number; pct: number; foodKg: number; co2Kg: number }
+/** 分類佔比（份數/浪費/碳排），四分類都列出 */
+export function categoryBreakdown(orders: Order[], categories: readonly string[]): CategoryShare[] {
+  const map = new Map<string, { qty: number; foodKg: number; co2Kg: number }>();
+  for (const c of categories) map.set(c, { qty: 0, foodKg: 0, co2Kg: 0 });
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    for (const it of o.order_items ?? []) {
+      const cur = map.get(it.category_snapshot) ?? { qty: 0, foodKg: 0, co2Kg: 0 };
+      const coef = COEFFICIENTS[it.category_snapshot] ?? DEFAULT_COEF;
+      cur.qty += it.qty;
+      cur.foodKg += coef.foodKg * it.qty;
+      cur.co2Kg += coef.co2Kg * it.qty;
+      map.set(it.category_snapshot, cur);
+    }
+  }
+  const total = [...map.values()].reduce((s, v) => s + v.qty, 0) || 1;
+  return [...map.entries()]
+    .map(([name, v]) => ({ name, ...v, pct: Math.round((v.qty / total) * 100) }))
+    .sort((a, b) => b.qty - a.qty);
+}
+
+export interface DayPortions { date: string; label: string; portions: number }
+/** 近 7 天每日拯救份數（由訂單計算，含今天） */
+export function last7DayPortions(orders: Order[]): DayPortions[] {
+  const days: DayPortions[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000);
+    const date = taipeiDateStr(d);
+    days.push({ date, label: date.slice(5).replace('-', '/'), portions: 0 });
+  }
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    const day = byDate.get(orderTaipeiDate(o));
+    if (day) day.portions += (o.order_items ?? []).reduce((s, it) => s + it.qty, 0);
+  }
+  return days;
+}
+
+export interface LevelInfo { level: number; title: string; nextAt: number | null; progressPct: number; toNext: number }
+/** 惜食等級：依累計拯救份數 */
+export function levelFromPortions(portions: number): LevelInfo {
+  const tiers = [
+    { at: 0, title: '惜食新手' },
+    { at: 5, title: '惜食新星' },
+    { at: 20, title: '惜食達人' },
+    { at: 50, title: '惜食大師' },
+  ];
+  let idx = 0;
+  tiers.forEach((t, i) => { if (portions >= t.at) idx = i; });
+  const cur = tiers[idx];
+  const next = tiers[idx + 1] ?? null;
+  const progressPct = next
+    ? Math.min(100, Math.round(((portions - cur.at) / (next.at - cur.at)) * 100))
+    : 100;
+  return {
+    level: idx + 1, title: cur.title,
+    nextAt: next?.at ?? null, progressPct,
+    toNext: next ? Math.max(0, next.at - portions) : 0,
+  };
+}

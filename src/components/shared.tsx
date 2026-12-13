@@ -1,12 +1,70 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { PlatformStats } from '../lib/types';
-import { oneDecimal, validateTaiwanMobile } from '../lib/logic';
+import { CATEGORIES, DailyListing, Order, PlatformStats } from '../lib/types';
+import { categoryBreakdown, last7DayPortions, oneDecimal, validateTaiwanMobile } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
-import { BoltIcon, CloudIcon, DocIcon, ScaleIcon } from './illustrations';
+import { BoltIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
+
+const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a'];
+
+/** 分類佔比橫條（少字多圖） */
+export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
+  const rows = categoryBreakdown(orders, CATEGORIES);
+  const max = Math.max(1, ...rows.map((r) => r.qty));
+  return (
+    <div>
+      <h3 className="report-sec">{title}</h3>
+      {rows.map((r, i) => (
+        <div key={r.name} className="cat-bar-row">
+          <span className="cat-bar-name">{r.name}</span>
+          <span className="cat-bar-track">
+            <span className="cat-bar-fill" style={{ width: `${(r.qty / max) * 100}%`, background: CAT_COLORS[i % 4] }} />
+          </span>
+          <span className="cat-bar-num">{r.qty} 份・{r.pct}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 近 7 天小趨勢圖（直條） */
+export function MiniTrend({ points, title }: { points: { label: string; value: number }[]; title: string }) {
+  const max = Math.max(1, ...points.map((x) => x.value));
+  return (
+    <div>
+      <h3 className="report-sec">{title}</h3>
+      <div className="mini-trend">
+        {points.map((x) => (
+          <div key={x.label} className="mini-trend-day">
+            <span className="mini-trend-num">{x.value}</span>
+            <span className="mini-trend-bar" style={{ height: `${Math.max(6, (x.value / max) * 72)}px` }} />
+            <span className="mini-trend-label">{x.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 大數字磚 */
+export function StatTiles({ tiles }: { tiles: { label: string; value: string; sub?: string; tone?: string }[] }) {
+  return (
+    <div className="stat-tiles">
+      {tiles.map((t) => (
+        <div key={t.label} className={`stat-tile ${t.tone ?? ''}`}>
+          <div className="stat-tile-label">{t.label}</div>
+          <div className="stat-tile-value">{t.value}</div>
+          {t.sub && <div className="stat-tile-sub">{t.sub}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** 本月惜食計劃永續成果卡：大數字 + 圖示為主，詳細報表點開彈窗看 */
-export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
+export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
+  stats: PlatformStats | null; daily?: DailyListing[]; orders?: Order[]; categoryTitle?: string;
+}) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -41,16 +99,36 @@ export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
             <button className="close-x" aria-label="關閉報表" onClick={() => setOpen(false)}>✕</button>
             <h2>惜食成果報表</h2>
             <h3 className="report-sec">本月成果</h3>
-            <div className="report-rows">
-              <div className="report-row"><span>拯救餐點</span><strong>{stats.month_portions} 份</strong></div>
-              <div className="report-row"><span>減少食物浪費</span><strong>{oneDecimal(stats.month_food_kg)} kg</strong></div>
-              <div className="report-row"><span>減少碳排放</span><strong>{oneDecimal(stats.month_co2_kg)} kg CO₂e</strong></div>
-              <div className="report-row"><span>約等同種樹</span><strong>{oneDecimal(trees)} 棵</strong></div>
+            <StatTiles tiles={[
+              { label: '拯救餐點', value: `${stats.month_portions} 份`, tone: 'leaf' },
+              { label: '減少浪費', value: `${oneDecimal(stats.month_food_kg)} kg` },
+              { label: '減少碳排', value: `${oneDecimal(stats.month_co2_kg)} kg`, sub: 'CO₂e' },
+              { label: '約等同種樹', value: `${oneDecimal(trees)} 棵`, tone: 'sun' },
+            ]} />
+            <div className="tree-row" aria-hidden="true">
+              {Array.from({ length: Math.min(10, Math.max(1, Math.round(trees))) }).map((_, i) => (
+                <TreeIcon key={i} size={22} />
+              ))}
             </div>
             <h3 className="report-sec">累計成果</h3>
-            <div className="report-rows">
-              <div className="report-row"><span>累計拯救餐點</span><strong>{stats.total_portions} 份</strong></div>
-            </div>
+            <StatTiles tiles={[
+              { label: '累計拯救', value: `${stats.total_portions} 份`, tone: 'leaf' },
+              { label: '本月佔累計', value: `${stats.total_portions ? Math.round((stats.month_portions / stats.total_portions) * 100) : 0}%` },
+            ]} />
+            {orders && orders.length > 0 && (
+              <CategoryBars orders={orders} title={categoryTitle ?? '分類佔比'} />
+            )}
+            {daily && daily.length > 0 ? (
+              <MiniTrend title="近 7 天拯救趨勢（份）" points={(() => {
+                const map = new Map<string, number>();
+                for (const d of daily) map.set(d.listing_date, (map.get(d.listing_date) ?? 0) + d.sold_count);
+                return [...map.entries()].sort().slice(-7)
+                  .map(([date, value]) => ({ label: date.slice(5).replace('-', '/'), value }));
+              })()} />
+            ) : orders && orders.length > 0 ? (
+              <MiniTrend title="近 7 天拯救趨勢（份）"
+                points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
+            ) : null}
             <h3 className="report-sec">換算係數（估算）</h3>
             <div className="report-rows">
               <div className="report-row"><span>麵包糕點</span><strong>0.18 kg／0.45 kg CO₂e</strong></div>
@@ -59,7 +137,7 @@ export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
               <div className="report-row"><span>咖啡飲品</span><strong>0.35 kg／0.30 kg CO₂e</strong></div>
               <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg CO₂</strong></div>
             </div>
-            <p className="muted" style={{ marginTop: 12 }}>每份餐點 × 分類係數估算，報告引用請附來源。</p>
+            <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 每份 × 分類係數估算</p>
             <button style={{ width: '100%', marginTop: 16, minHeight: 50 }} onClick={() => setOpen(false)}>關閉</button>
           </div>
         </div>
