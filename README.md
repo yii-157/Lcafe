@@ -97,7 +97,7 @@
 每份惜食依分類乘係數：麵包糕點 0.18 kg／0.45 kg CO₂e、輕食三明治 0.25 kg／0.65 kg CO₂e、甜點蛋糕 0.15 kg／0.40 kg CO₂e、咖啡飲品 0.35 kg／0.30 kg CO₂e；一棵樹一年約吸收 12 kg CO₂。係數定義在 `src/lib/types.ts` 與 `supabase/schema.sql` 的 `platform_stats`，兩處需一致。**寫報告時請標註為估算值並附上係數來源**（可查環境部碳足跡資料庫、FAO 食物浪費報告等公開資料後替換係數）。
 
 ## 重置示範資料
-Demo 前想回到乾淨狀態：SQL Editor 執行 `supabase/reset-demo.sql` 後再執行 `supabase/seed.sql`。真實註冊消費者的訂單會保留。
+Demo 前想回到乾淨狀態：SQL Editor 執行 `supabase/reset-demo.sql` 後再執行 `supabase/seed.sql`。真實註冊消費者的訂單會保留。處理中示範訂單會以重新執行 seed 的當下時間建立（等待約 10～52 分鐘），所以後台看板等待時間若顯示異常久，重跑 reset + seed 即可刷新。
 
 ## 未來展望（報告可寫）
 - 店家帳號審核流程（申請表單 + 平台核准後開通），正式上線移除示範一鍵登入與示範帳號，或至少更改／停用預設密碼。

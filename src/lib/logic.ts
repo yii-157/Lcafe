@@ -62,3 +62,16 @@ export function validateTaiwanMobile(phone: string): boolean {
 
 export const nt = (n: number) => `NT$ ${n.toLocaleString('zh-TW')}`;
 export const oneDecimal = (n: number) => n.toFixed(1);
+
+/** 等待時間顯示：分鐘→小時→天，避免出現上千分鐘 */
+export function formatWait(createdAt: string): string {
+  const min = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000));
+  if (min < 1) return '剛剛';
+  if (min < 60) return `${min} 分鐘`;
+  if (min < 60 * 24) {
+    const h = Math.floor(min / 60); const m = min % 60;
+    return m ? `${h} 小時 ${m} 分` : `${h} 小時`;
+  }
+  const d = Math.floor(min / (60 * 24)); const h = Math.floor((min % (60 * 24)) / 60);
+  return h ? `${d} 天 ${h} 小時` : `${d} 天`;
+}

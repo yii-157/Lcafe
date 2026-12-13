@@ -54,7 +54,9 @@ begin
       case when i <= 4 then 'pending' when i <= 6 then 'preparing' when i <= 8 then 'ready' else 'completed' end,
       v_product.rescue_price * (1 + (i % 2)),
       lpad((1000 + i * 37 % 9000)::text, 4, '0'),
-      now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval,
+      -- 處理中示範訂單（i<=8）用相對現在的時間，等待時間才合理；歷史完成訂單保留過去日期供圖表
+      case when i <= 8 then now() - ((4 + i * 6) || ' minutes')::interval
+           else now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval end,
       case when i > 8 then now() - ((i % 28) || ' days')::interval else null end
     ) returning id into v_order_id;
     insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty)

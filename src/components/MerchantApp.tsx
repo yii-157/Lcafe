@@ -2,17 +2,17 @@ import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
-import { impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
-import { SustainabilityCard } from './shared';
-import { BoltIcon } from './illustrations';
+import { formatWait, impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
+import { ConfirmModal, SustainabilityCard } from './shared';
+import { BagIcon, BoltIcon, ChartIcon, ClockIcon, HomeIcon, PeopleIcon, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'overview', label: '總覽' },
-  { id: 'orders', label: '訂單管理' },
-  { id: 'products', label: '商品管理' },
-  { id: 'reports', label: '數據報表' },
-  { id: 'consumers', label: '消費者惜食' },
+const TABS: { id: Tab; label: string; short: string; icon: () => JSX.Element }[] = [
+  { id: 'overview', label: '總覽', short: '總覽', icon: () => <HomeIcon /> },
+  { id: 'orders', label: '訂單管理', short: '訂單', icon: () => <ReceiptIcon /> },
+  { id: 'products', label: '商品管理', short: '商品', icon: () => <BagIcon /> },
+  { id: 'reports', label: '數據報表', short: '報表', icon: () => <ChartIcon /> },
+  { id: 'consumers', label: '消費者惜食', short: '惜食', icon: () => <PeopleIcon /> },
 ];
 
 export default function MerchantApp() {
@@ -21,6 +21,8 @@ export default function MerchantApp() {
   const { profile, stores, products, orders, daily, stats } = data;
   const [tab, setTab] = useState<Tab>('overview');
   const [notice, setNotice] = useState('');
+  const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
@@ -48,25 +50,25 @@ export default function MerchantApp() {
   const orderCard = (o: Order) => {
     const store = storeById[o.store_id];
     const pk = store ? pickupInfo(store.closing_time) : null;
-    const waitMin = Math.max(0, Math.floor((Date.now() - new Date(o.created_at).getTime()) / 60000));
+    const waitLabel = formatWait(o.created_at);
     return (
       <div key={o.id} className={`order-card ${pk?.urgent && o.status !== 'completed' ? 'urgent' : ''}`}>
         <div className="spread"><strong>{o.order_no}</strong><span className="badge">{STATUS_LABEL[o.status]}</span></div>
-        <p className="muted">{store?.name}・{o.customer_name}・等待 {waitMin} 分鐘</p>
+        <p className="muted">{store?.name}・{o.customer_name}・等待 {waitLabel}</p>
         {(o.order_items ?? []).map((it) => (
           <div key={it.id} className="spread"><span>{it.name_snapshot} × {it.qty}</span><span>{nt(it.price * it.qty)}</span></div>
         ))}
         <div className="spread" style={{ marginTop: 6 }}>
-          <span>合計 <strong>{nt(o.total)}</strong></span>
+          <span>合計 <span className="amount">{nt(o.total)}</span></span>
           <span className="muted">取貨碼 {o.pickup_code}</span>
         </div>
         {pk && <p className={`pickup ${pk.urgent ? 'urgent' : ''}`}>取餐時段 {pk.windowLabel}・{pk.countdownLabel}</p>}
-        <div className="row" style={{ marginTop: 10 }}>
+        <div className="row order-actions" style={{ marginTop: 12 }}>
           {o.status === 'pending' && <button className="brown" onClick={() => advance(o, 'preparing')}>確認訂單</button>}
           {o.status === 'preparing' && <button className="brown" onClick={() => advance(o, 'ready')}>完成準備</button>}
           {o.status === 'ready' && <VerifyPickup order={o} onDone={async (msg) => { setNotice(msg); await data.refresh(); }} />}
           {['pending', 'preparing'].includes(o.status) && (
-            <button className="ghost" onClick={() => cancel(o)}>取消</button>
+            <button className="ghost" onClick={() => setCancelTarget(o)}>取消</button>
           )}
         </div>
       </div>
@@ -74,30 +76,52 @@ export default function MerchantApp() {
   };
 
   return (
-    <div className="admin-shell">
-      <aside className="admin-side">
-        <div className="brand">
-          <span className="brand-mark coffee">L</span>
-          <div>
-            <h1>L咖啡廳</h1>
-            <div style={{ color: '#dcc3a5', fontSize: 14 }}>惜食店家後台</div>
+    <div>
+      <header className="admin-topbar">
+        <div className="inner">
+          <div className="brand">
+            <span className="brand-mark cream">L</span>
+            <div>
+              <div className="brand-name">L咖啡廳門市後台</div>
+              <div className="brand-sub">惜食上架・訂單・數據</div>
+            </div>
+          </div>
+          <div className="row">
+            <span className="user-pill" style={{ background: 'rgba(255,255,255,.15)', color: '#fff8ec' }}>{profile.name}</span>
+            <button className="topbar-btn" style={{ background: '#fff8ec', color: '#4a2c1a', fontWeight: 900 }}
+              onClick={() => supabase?.auth.signOut()}>登出</button>
           </div>
         </div>
-        <nav>
-          {TABS.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => { setTab(t.id); data.clearNewOrderAlert(); }}>
-              {t.label}{t.id === 'orders' && processing.length > 0 ? `（${processing.length}）` : ''}
-            </button>
-          ))}
-        </nav>
-        <div style={{ marginTop: 24, fontSize: 14, color: '#dcc3a5' }}>
-          {profile.name}
-          <button className="ghost" style={{ display: 'block', marginTop: 8 }}
-            onClick={() => supabase?.auth.signOut()}>登出</button>
-        </div>
-      </aside>
+      </header>
 
-      <main className="admin-main">
+      <div className="admin-layout">
+        <aside className="admin-side">
+          <nav className="admin-nav" aria-label="店家後台分頁">
+            {TABS.map((t) => (
+              <button key={t.id} className={tab === t.id ? 'on' : ''}
+                onClick={() => { setTab(t.id); data.clearNewOrderAlert(); }}>
+                {t.icon()}
+                <span className="nav-full">{t.label}</span><span className="nav-short">{t.short}</span>
+                {t.id === 'orders' && processing.length > 0 && <span className="nav-badge">{processing.length}</span>}
+              </button>
+            ))}
+          </nav>
+          <section className="card side-card">
+            <h3 style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 7 }}>
+              <ClockIcon size={16} />今日取餐時段
+            </h3>
+            {stores.map((st) => (
+              <div key={st.id} className="spread" style={{ marginTop: 10 }}>
+                <span className="muted">{st.name.replace('L咖啡廳 ', '')}</span>
+                <strong className="serif" style={{ color: '#c96f4a' }}>{pickupInfo(st.closing_time).windowLabel}</strong>
+              </div>
+            ))}
+            <p className="muted" style={{ marginTop: 10 }}>打烊前 1 小時，記得提醒客人準時來拿。</p>
+            <button style={{ width: '100%', marginTop: 12 }} onClick={() => setTab('products')}>＋ 新增惜食商品</button>
+          </section>
+        </aside>
+
+        <main className="admin-main">
         {data.newOrderAlert > 0 && (
           <div className="alert-banner">有 {data.newOrderAlert} 筆新訂單進來，請至訂單管理確認。
             <button className="ghost" style={{ marginLeft: 10 }} onClick={() => { setTab('orders'); data.clearNewOrderAlert(); }}>查看</button>
@@ -107,34 +131,39 @@ export default function MerchantApp() {
 
         {tab === 'overview' && (
           <>
-            <h2>門市營運總覽</h2>
+            <h2 className="admin-title">店家後台 · 門市營運</h2>
+            <p className="muted" style={{ marginTop: 4 }}>今天也辛苦了，先看看待處理的訂單和今日成果。</p>
+            <h3 style={{ marginTop: 20, fontSize: 20 }}>今日總覽</h3>
             <div className="kpis">
-              <div className="card kpi"><div className="muted">今日惜食營收</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
-              <div className="card kpi"><div className="muted">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
-              <div className="card kpi"><div className="muted">處理中訂單</div><div className="num">{processing.length} 筆</div></div>
-              <div className="card kpi"><div className="muted">上架中商品</div><div className="num">{products.filter((p) => p.is_on_shelf).length} 項</div></div>
-              <div className="card kpi"><div className="muted">累計拯救</div><div className="num">{impact.portions} 份</div></div>
-              <div className="card kpi"><div className="muted">減少碳排放（估算）</div><div className="num">{oneDecimal(impact.co2Kg)} kg</div></div>
+              <div className="card kpi"><div className="kpi-label">今日惜食營收</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
+              <div className="card kpi"><div className="kpi-label">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
+              <div className="card kpi"><div className="kpi-label">處理中訂單</div><div className="num">{processing.length} 筆</div></div>
+              <div className="card kpi"><div className="kpi-label">上架中商品</div><div className="num">{products.filter((p) => p.is_on_shelf).length} 項</div></div>
+              <div className="card kpi"><div className="kpi-label">累計拯救</div><div className="num">{impact.portions} 份</div></div>
+              <div className="card kpi"><div className="kpi-label">減少碳排放（估算）</div><div className="num">{oneDecimal(impact.co2Kg)} kg</div></div>
             </div>
 
             {processing.some((o) => o.status === 'pending') && (
-              <div className="alert-banner">
+              <div className="remind terra" style={{ marginTop: 4 }}>
                 提醒：目前有 {processing.filter((o) => o.status === 'pending').length} 筆待確認訂單
-                （含各門市），請盡快處理。
+                （含各門市），請盡快處理，客人都在等你確認。
               </div>
             )}
 
-            <h3 style={{ margin: '18px 0 10px' }}>目前處理中的訂單</h3>
+            <section className="card" style={{ marginTop: 16 }}>
+            <h3 style={{ fontSize: 18 }}>目前處理中的訂單</h3>
             <div className="board">
               {(['pending', 'preparing', 'ready'] as OrderStatus[]).map((st) => (
-                <section key={st} className="card">
-                  <h3>{STATUS_LABEL[st]}（{processing.filter((o) => o.status === st).length}）</h3>
+                <section key={st} className="board-col">
+                  <h3><span className={`badge ${st === 'pending' ? 'warn' : st === 'preparing' ? 'amber' : ''}`}>{STATUS_LABEL[st]}</span>
+                    <span className="muted">{processing.filter((o) => o.status === st).length} 筆</span></h3>
                   {processing.filter((o) => o.status === st).length === 0
                     ? <p className="muted">目前沒有</p>
                     : processing.filter((o) => o.status === st).map(orderCard)}
                 </section>
               ))}
             </div>
+            </section>
 
             <details className="card" style={{ marginTop: 16 }}>
               <summary>最新訂單（點開查看）</summary>
@@ -152,7 +181,23 @@ export default function MerchantApp() {
           <ReportsTab orders={orders} products={products} daily={daily} stats={stats} />
         )}
         {tab === 'consumers' && <ConsumersTab orders={orders} />}
-      </main>
+        </main>
+      </div>
+      {cancelTarget && (
+        <ConfirmModal
+          title="取消這筆訂單？"
+          message={`確定要取消訂單 ${cancelTarget.order_no}（${cancelTarget.customer_name}）嗎？取消後商品庫存會自動加回。`}
+          confirmLabel="確定取消訂單"
+          busy={cancelBusy}
+          onCancel={() => setCancelTarget(null)}
+          onConfirm={async () => {
+            setCancelBusy(true);
+            await cancel(cancelTarget);
+            setCancelBusy(false);
+            setCancelTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -200,9 +245,10 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="setup">
-      <div className="card">
-        <h1 style={{ fontSize: 24 }}>L咖啡廳惜食・店家後台</h1>
-        <p className="muted" style={{ marginTop: 6 }}>店家帳號由平台審核開通，不開放自行註冊。</p>
+      <div className="card login-card">
+        <div className="brand" style={{ marginBottom: 14 }}><span className="brand-mark">L</span><span className="brand-name">L咖啡廳門市後台</span></div>
+        <h1>歡迎回來，今天也一起惜食。</h1>
+        <p className="muted" style={{ marginTop: 8 }}>店家帳號由平台審核開通，不開放自行註冊。</p>
         <button
           type="button"
           className="demo-btn"
@@ -245,7 +291,7 @@ function OrdersTab({ orders, storeById, renderCard }: {
       : b.created_at.localeCompare(a.created_at));
   return (
     <>
-      <h2>訂單管理</h2>
+      <h2 className="admin-title">訂單管理</h2>
       <div className="chips" style={{ margin: '12px 0' }}>
         {(['all', 'pending', 'preparing', 'ready', 'completed', 'cancelled'] as const).map((s) => (
           <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>
@@ -275,6 +321,8 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     id: '', store_id: profileStoreId ?? stores[0]?.id ?? '', name: '', category: CATEGORIES[0] as string,
     description: '', original_price: 110, rescue_price: 65, stock: 5,
   });
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const filtered = products
     .filter((p) => filter === 'all' || (filter === 'on') === p.is_on_shelf)
     .filter((p) => p.name.includes(query));
@@ -297,7 +345,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
 
   return (
     <>
-      <h2>商品管理</h2>
+      <h2 className="admin-title">商品管理</h2>
       <section className="card" style={{ margin: '14px 0' }}>
         <h3>{form.id ? '編輯惜食商品' : '新增惜食商品'}</h3>
         <div className="row">
@@ -337,7 +385,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
         </div>
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
+      <div className="table-wrap">
         <table>
           <thead><tr><th>商品</th><th>門市</th><th>惜食價／原價</th><th>已售</th><th>剩餘庫存</th><th>狀態</th><th>操作</th></tr></thead>
           <tbody>
@@ -369,10 +417,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
                     <button className="ghost" onClick={async () => {
                       await supabase?.from('products').update({ is_on_shelf: !p.is_on_shelf }).eq('id', p.id); refresh();
                     }}>{p.is_on_shelf ? '下架' : '上架'}</button>
-                    <button className="danger" onClick={async () => {
-                      if (!confirm(`確定刪除「${p.name}」？過去訂單紀錄會保留。`)) return;
-                      await supabase?.from('products').delete().eq('id', p.id); refresh();
-                    }}>刪除</button>
+                    <button className="danger" onClick={() => setDeleteTarget(p)}>刪除</button>
                   </span>
                 </td>
               </tr>
@@ -380,6 +425,24 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
           </tbody>
         </table>
       </div>
+      {deleteTarget && (
+        <ConfirmModal
+          title="刪除這個商品？"
+          message={`確定要刪除「${deleteTarget.name}」嗎？刪除後消費者端就看不到這個商品，過去訂單紀錄會保留。此操作無法復原。`}
+          confirmLabel="確定刪除"
+          busy={deleteBusy}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={async () => {
+            if (!supabase) return;
+            setDeleteBusy(true);
+            const { error } = await supabase.from('products').delete().eq('id', deleteTarget.id);
+            setDeleteBusy(false);
+            setDeleteTarget(null);
+            setNotice(error ? `刪除失敗：${error.message}` : `已刪除「${deleteTarget.name}」`);
+            await refresh();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -418,7 +481,7 @@ function ReportsTab({ orders, products, daily, stats }: {
 
   return (
     <>
-      <h2>數據報表</h2>
+      <h2 className="admin-title">數據報表</h2>
       <SustainabilityCard stats={stats} />
 
       <section className="card" style={{ marginTop: 16 }}>
@@ -426,7 +489,7 @@ function ReportsTab({ orders, products, daily, stats }: {
         <p className="muted">協助掌握每日晚間惜食需求波動與去化效率</p>
         <div className="legend">
           <span><i style={{ background: '#ddc096' }} />上架總份數</span>
-          <span><i style={{ background: '#2f6b33' }} />成功售出份數</span>
+          <span><i style={{ background: '#5b7a4e' }} />成功售出份數</span>
         </div>
         <div className="bars">
           {days.map((d) => (
@@ -453,8 +516,8 @@ function ReportsTab({ orders, products, daily, stats }: {
           {categoryShare.map((c) => (
             <div key={c.name} style={{ marginTop: 10 }}>
               <div className="spread"><span>{c.name}</span><span>{c.qty} 份・{c.pct}%</span></div>
-              <div style={{ background: '#ecd9b8', borderRadius: 6, height: 10, marginTop: 4 }}>
-                <div style={{ background: '#2f6b33', height: 10, borderRadius: 6, width: `${c.pct}%` }} />
+              <div className="share-track">
+                <div className="share-fill" style={{ width: `${c.pct}%` }} />
               </div>
             </div>
           ))}
@@ -495,16 +558,16 @@ function ConsumersTab({ orders }: { orders: Order[] }) {
 
   return (
     <>
-      <h2>消費者惜食狀況</h2>
+      <h2 className="admin-title">消費者惜食狀況</h2>
       <div className="kpis">
-        <div className="card kpi"><div className="muted">參與消費者</div><div className="num">{ranking.length} 人</div></div>
-        <div className="card kpi"><div className="muted">累計拯救</div><div className="num">{total.portions} 份</div></div>
-        <div className="card kpi"><div className="muted">減少碳排放（估算）</div><div className="num">{oneDecimal(total.co2Kg)} kg</div></div>
-        <div className="card kpi"><div className="muted">取貨完成率</div>
+        <div className="card kpi"><div className="kpi-label">參與消費者</div><div className="num">{ranking.length} 人</div></div>
+        <div className="card kpi"><div className="kpi-label">累計拯救</div><div className="num">{total.portions} 份</div></div>
+        <div className="card kpi"><div className="kpi-label">減少碳排放（估算）</div><div className="num">{oneDecimal(total.co2Kg)} kg</div></div>
+        <div className="card kpi"><div className="kpi-label">取貨完成率</div>
           <div className="num">{orders.length ? Math.round((completed / orders.length) * 100) : 0}%</div></div>
       </div>
       <input placeholder="搜尋消費者" value={query} onChange={(e) => setQuery(e.target.value)} style={{ marginBottom: 12 }} />
-      <div style={{ overflowX: 'auto' }}>
+      <div className="table-wrap">
         <table>
           <thead><tr><th>排名</th><th>消費者</th><th>訂單</th><th>拯救份數</th><th>減少浪費</th><th>減碳</th><th>完成率</th></tr></thead>
           <tbody>

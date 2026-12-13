@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { PlatformStats } from '../lib/types';
 import { oneDecimal, validateTaiwanMobile } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
-import { BoltIcon, GlobeIcon, LeafIcon, TreeIcon } from './illustrations';
+import { BoltIcon, CloudIcon, DocIcon, ScaleIcon } from './illustrations';
 
 /** 本月惜食計劃永續成果卡（數字來自資料庫實際訂單換算，為估算值） */
 export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
@@ -11,34 +11,62 @@ export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
   if (!stats) return null;
   const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
   return (
-    <section className="card" style={{ marginTop: 18 }}>
-      <div className="spread">
+    <section className="card sustain-card">
+      <div className="sustain-head">
         <div>
           <h2>本月惜食計劃永續成果</h2>
           <p className="muted">累計環境效益（依實際訂單份數 × 分類係數估算）</p>
         </div>
-        <button className="ghost" onClick={() => setOpen(!open)}>{open ? '收起' : '查看報表'}</button>
+        <button className="report-btn" onClick={() => setOpen(!open)}><DocIcon />{open ? '收起' : '查看報表'}</button>
       </div>
       <div className="sustain">
         <div className="box green">
-          <div><LeafIcon /> 減少食物浪費</div>
-          <div className="big">{oneDecimal(stats.month_food_kg)} kg</div>
-          <div>相當於拯救 {stats.month_portions} 份餐點</div>
+          <div className="box-label"><ScaleIcon />減少食物浪費</div>
+          <div className="big">{oneDecimal(stats.month_food_kg)} <span className="unit">kg</span></div>
+          <div className="box-note">相當於拯救 {stats.month_portions} 份餐點</div>
         </div>
         <div className="box yellow">
-          <div><GlobeIcon /> 減少碳排放量</div>
-          <div className="big">{oneDecimal(stats.month_co2_kg)} kg CO₂e</div>
-          <div><TreeIcon size={16} /> 約等同種植 {oneDecimal(trees)} 棵樹木</div>
+          <div className="box-label"><CloudIcon />減少碳排放量</div>
+          <div className="big">{oneDecimal(stats.month_co2_kg)} <span className="unit">kg CO₂e</span></div>
+          <div className="box-note">約等同種植 {oneDecimal(trees)} 棵樹木</div>
         </div>
       </div>
       {open && (
-        <p className="muted">
+        <p className="muted" style={{ marginTop: 14, lineHeight: 1.7 }}>
           累計拯救 {stats.total_portions} 份。換算係數（每份估算）：麵包糕點 0.18kg／0.45kg CO₂e、
           輕食三明治 0.25kg／0.65kg CO₂e、甜點蛋糕 0.15kg／0.40kg CO₂e、咖啡飲品 0.35kg／0.30kg CO₂e；
           一棵樹一年約吸收 {CO2_PER_TREE_YEAR} kg CO₂。以上為估算值，報告引用請附來源說明。
         </p>
       )}
     </section>
+  );
+}
+
+/** 站內確認視窗（取代 window.confirm，避免瀏覽器封鎖時按了沒反應） */
+export function ConfirmModal({ title, message, confirmLabel, busy, onCancel, onConfirm }: {
+  title: string; message: string; confirmLabel: string; busy?: boolean;
+  onCancel: () => void; onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onCancel]);
+  return (
+    <div className="modal-back" onClick={() => { if (!busy) onCancel(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title}
+        onClick={(e) => e.stopPropagation()}>
+        <button className="close-x" aria-label="關閉" disabled={busy} onClick={onCancel}>✕</button>
+        <h2>{title}</h2>
+        <p style={{ marginTop: 10, lineHeight: 1.6 }}>{message}</p>
+        <div className="row" style={{ marginTop: 20, justifyContent: 'flex-end' }}>
+          <button className="ghost" disabled={busy} onClick={onCancel}>取消</button>
+          <button className="danger" disabled={busy} onClick={onConfirm}>
+            {busy ? '處理中…' : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -113,7 +141,7 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>{mode === 'login' ? '會員登入' : '註冊會員'}</h2>
-        <p className="muted">下單前需先登入，訂單與惜食成果會綁定你的帳號。</p>
+        <p className="muted" style={{ marginTop: 6 }}>登入後即可下單，取餐時出示取貨碼就好。</p>
         <button type="button" className="demo-btn" disabled={busy} onClick={demoLogin}>
           {busy ? '登入中…' : <><BoltIcon />示範帳號一鍵登入</>}
         </button>
