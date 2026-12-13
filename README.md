@@ -123,4 +123,3 @@ supabase/
   seed.sql                 示範門市、商品、近7日數據、歷史訂單
   reset-demo.sql           重置示範訂單（保留真實訂單）
 ```
-

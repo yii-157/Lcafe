@@ -4,6 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, OrderStatus, Product, STATUS_LABEL } from '../lib/types';
 import { impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
 import { SustainabilityCard } from './shared';
+import { BoltIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
 const TABS: { id: Tab; label: string }[] = [
@@ -75,8 +76,13 @@ export default function MerchantApp() {
   return (
     <div className="admin-shell">
       <aside className="admin-side">
-        <h1>L咖啡廳</h1>
-        <div style={{ color: '#bcaaa4', fontSize: 14 }}>惜食店家後台</div>
+        <div className="brand">
+          <span className="brand-mark coffee">L</span>
+          <div>
+            <h1>L咖啡廳</h1>
+            <div style={{ color: '#dcc3a5', fontSize: 14 }}>惜食店家後台</div>
+          </div>
+        </div>
         <nav>
           {TABS.map((t) => (
             <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => { setTab(t.id); data.clearNewOrderAlert(); }}>
@@ -84,7 +90,7 @@ export default function MerchantApp() {
             </button>
           ))}
         </nav>
-        <div style={{ marginTop: 24, fontSize: 14, color: '#bcaaa4' }}>
+        <div style={{ marginTop: 24, fontSize: 14, color: '#dcc3a5' }}>
           {profile.name}
           <button className="ghost" style={{ display: 'block', marginTop: 8 }}
             onClick={() => supabase?.auth.signOut()}>登出</button>
@@ -199,18 +205,15 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
         <p className="muted" style={{ marginTop: 6 }}>店家帳號由平台審核開通，不開放自行註冊。</p>
         <button
           type="button"
+          className="demo-btn"
           disabled={busy}
           onClick={() => login(
             import.meta.env.VITE_DEMO_MERCHANT_EMAIL || 'merchant@lcafe.example',
             import.meta.env.VITE_DEMO_MERCHANT_PASSWORD || 'demo1234',
             true,
           )}
-          style={{
-            width: '100%', marginTop: 16, padding: '12px 14px', fontWeight: 700,
-            background: '#fff4e0', color: '#7a4a00', border: '1px solid #e6a23c',
-          }}
         >
-          {busy ? '登入中…' : '示範店家一鍵登入'}
+          {busy ? '登入中…' : <><BoltIcon />示範店家一鍵登入</>}
         </button>
         <p className="muted" style={{ textAlign: 'center', marginTop: 8 }}>課堂示範用，點一下即可進入後台。</p>
         <label>Email</label>
@@ -422,8 +425,8 @@ function ReportsTab({ orders, products, daily, stats }: {
         <h3>近 7 日惜食上架與售出趨勢</h3>
         <p className="muted">協助掌握每日晚間惜食需求波動與去化效率</p>
         <div className="legend">
-          <span><i style={{ background: '#e3d5c3' }} />上架總份數</span>
-          <span><i style={{ background: '#2e7d32' }} />成功售出份數</span>
+          <span><i style={{ background: '#ddc096' }} />上架總份數</span>
+          <span><i style={{ background: '#2f6b33' }} />成功售出份數</span>
         </div>
         <div className="bars">
           {days.map((d) => (
@@ -450,8 +453,8 @@ function ReportsTab({ orders, products, daily, stats }: {
           {categoryShare.map((c) => (
             <div key={c.name} style={{ marginTop: 10 }}>
               <div className="spread"><span>{c.name}</span><span>{c.qty} 份・{c.pct}%</span></div>
-              <div style={{ background: '#f3e9dc', borderRadius: 6, height: 10, marginTop: 4 }}>
-                <div style={{ background: '#2e7d32', height: 10, borderRadius: 6, width: `${c.pct}%` }} />
+              <div style={{ background: '#ecd9b8', borderRadius: 6, height: 10, marginTop: 4 }}>
+                <div style={{ background: '#2f6b33', height: 10, borderRadius: 6, width: `${c.pct}%` }} />
               </div>
             </div>
           ))}

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { PlatformStats } from '../lib/types';
 import { oneDecimal, validateTaiwanMobile } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
+import { BoltIcon, GlobeIcon, LeafIcon, TreeIcon } from './illustrations';
 
 /** 本月惜食計劃永續成果卡（數字來自資料庫實際訂單換算，為估算值） */
 export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
@@ -20,14 +21,14 @@ export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
       </div>
       <div className="sustain">
         <div className="box green">
-          <div>減少食物浪費</div>
+          <div><LeafIcon /> 減少食物浪費</div>
           <div className="big">{oneDecimal(stats.month_food_kg)} kg</div>
           <div>相當於拯救 {stats.month_portions} 份餐點</div>
         </div>
         <div className="box yellow">
-          <div>減少碳排放量</div>
+          <div><GlobeIcon /> 減少碳排放量</div>
           <div className="big">{oneDecimal(stats.month_co2_kg)} kg CO₂e</div>
-          <div>約等同種植 {oneDecimal(trees)} 棵樹木</div>
+          <div><TreeIcon size={16} /> 約等同種植 {oneDecimal(trees)} 棵樹木</div>
         </div>
       </div>
       {open && (
@@ -50,6 +51,12 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   async function demoLogin() {
     if (!supabase || busy) return;
@@ -104,18 +111,11 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>{mode === 'login' ? '會員登入' : '註冊會員'}</h2>
         <p className="muted">下單前需先登入，訂單與惜食成果會綁定你的帳號。</p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={demoLogin}
-          style={{
-            width: '100%', marginTop: 16, padding: '12px 14px', fontWeight: 700,
-            background: '#fff4e0', color: '#7a4a00', border: '1px solid #e6a23c',
-          }}
-        >
-          {busy ? '登入中…' : '示範帳號一鍵登入'}
+        <button type="button" className="demo-btn" disabled={busy} onClick={demoLogin}>
+          {busy ? '登入中…' : <><BoltIcon />示範帳號一鍵登入</>}
         </button>
         <p className="muted" style={{ textAlign: 'center', marginTop: 8 }}>課堂示範用，不需註冊即可體驗下單。</p>
         {error && <p className="error">{error}</p>}

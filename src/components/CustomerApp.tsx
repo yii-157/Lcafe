@@ -4,10 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, Product, STATUS_LABEL } from '../lib/types';
 import { impactFromOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
 import { CustomerAuthModal, SustainabilityCard } from './shared';
-
-const THUMB: Record<string, string> = {
-  '麵包糕點': '🥐', '輕食三明治': '🥪', '甜點蛋糕': '🍰', '咖啡飲品': '☕',
-};
+import { LeafIcon, ProductIllustration } from './illustrations';
 
 type Tab = 'shop' | 'orders' | 'impact';
 
@@ -81,9 +78,12 @@ export default function CustomerApp() {
   return (
     <div>
       <header className="cust-header">
-        <div>
-          <h1>L咖啡廳惜食</h1>
-          <div className="sub">打烊前，把它們帶回家</div>
+        <div className="brand">
+          <span className="brand-mark"><LeafIcon size={22} /></span>
+          <div>
+            <h1>L咖啡廳惜食</h1>
+            <div className="sub">打烊前，把它們帶回家</div>
+          </div>
         </div>
         {profile ? (
           <div className="row">
@@ -120,36 +120,45 @@ export default function CustomerApp() {
             {data.loading ? <p className="muted">載入中…</p> : visible.length === 0 ? (
               <p className="muted" style={{ marginTop: 20 }}>目前沒有符合的惜食商品，晚點再來看看。</p>
             ) : (
-              <div className="grid" style={{ marginTop: 14 }}>
+              <>
+              <div className="spread section-title">
+                <h2>今日惜食精選</h2>
+                <span className="muted">共 {visible.length} 項・{visible.reduce((n, x) => n + x.stock, 0)} 份</span>
+              </div>
+              <div className="grid">
                 {visible.map((p) => {
                   const store = storeById[p.store_id];
                   const pk = store ? pickupInfo(store.closing_time) : null;
                   return (
                     <article key={p.id} className="card product">
-                      <div className="thumb">{THUMB[p.category] ?? '🥐'}</div>
+                      <div className="thumb"><ProductIllustration name={p.name} category={p.category} /></div>
                       <div className="spread">
                         <strong>{p.name}</strong>
                         <span className="badge">{p.category}</span>
                       </div>
-                      <p className="muted">{store?.name}・{p.description}</p>
+                      <p className="muted desc">{store?.name}・{p.description}</p>
                       <div style={{ marginTop: 6 }}>
                         <span className="price">{nt(p.rescue_price)}</span>
                         <span className="was">{nt(p.original_price)}</span>
                       </div>
-                      <p className="muted">剩餘 {p.stock} 份</p>
+                      {p.stock <= 3 && p.stock > 0
+                        ? <p className="stock-low">只剩 {p.stock} 份</p>
+                        : <p className="muted">剩餘 {p.stock} 份</p>}
                       {pk && (
                         <p className={`pickup ${pk.urgent ? 'urgent' : ''}`}>
                           取餐時段 {pk.windowLabel}（打烊前 1 小時）・{pk.countdownLabel}
                         </p>
                       )}
-                      <button style={{ width: '100%', marginTop: 10 }} disabled={p.stock <= 0}
-                        onClick={() => addToCart(p)}>
-                        {p.stock <= 0 ? '已售完' : `加入購物車${cart[p.id] ? `（${cart[p.id]}）` : ''}`}
-                      </button>
+                      <div className="add-btn">
+                        <button disabled={p.stock <= 0} onClick={() => addToCart(p)}>
+                          {p.stock <= 0 ? '已售完' : `加入購物車${cart[p.id] ? `（${cart[p.id]}）` : ''}`}
+                        </button>
+                      </div>
                     </article>
                   );
                 })}
               </div>
+              </>
             )}
 
             {cartItems.length > 0 && (
@@ -242,9 +251,18 @@ export default function CustomerApp() {
       )}
 
       <nav className="bottom-nav">
-        <button className={tab === 'shop' ? 'on' : ''} onClick={() => setTab('shop')}>今日惜食</button>
-        <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders')}>我的訂單</button>
-        <button className={tab === 'impact' ? 'on' : ''} onClick={() => setTab('impact')}>我的惜食</button>
+        <button className={tab === 'shop' ? 'on' : ''} onClick={() => setTab('shop')}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 11a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Z" fill="none" stroke="currentColor" strokeWidth="1.9"/><path d="M8.5 10V6.5a3.5 3.5 0 0 1 7 0V10" fill="none" stroke="currentColor" strokeWidth="1.9"/></svg>
+          今日惜食
+        </button>
+        <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders')}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2" fill="none" stroke="currentColor" strokeWidth="1.9"/><path d="M9 9h6M9 13h6M9 17h4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>
+          我的訂單
+        </button>
+        <button className={tab === 'impact' ? 'on' : ''} onClick={() => setTab('impact')}>
+          <LeafIcon size={20} />
+          我的惜食
+        </button>
       </nav>
 
       {showAuth && <CustomerAuthModal onClose={() => setShowAuth(false)} onDone={() => data.refresh()} />}
