@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, Order, Product, STATUS_LABEL } from '../lib/types';
 import { impactFromOrders, last7DayPortions, levelFromPortions, monthOrders, nt, oneDecimal, pickupInfo } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, MiniTrend, StatTiles, SustainabilityCard } from './shared';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, MiniTrend, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
 import { CartIcon, ClockIcon, HeroIllustration, LeafIcon, ProductIllustration, SearchIcon, StoreIcon, TreeIcon } from './illustrations';
 
 type Tab = 'shop' | 'orders' | 'impact';
@@ -72,7 +72,7 @@ export default function CustomerApp() {
   async function cancelOrder(o: Order) {
     if (!supabase) return;
     const { error } = await supabase.rpc('cancel_order', { p_order_id: o.id });
-    setNotice(error ? `取消失敗：${error.message}` : '訂單已取消，庫存已加回。');
+    setNotice(error ? `取消失敗：${error.message}` : '訂單已取消，份數已加回。');
     await data.refresh();
   }
 
@@ -90,8 +90,8 @@ export default function CustomerApp() {
           <div className="brand">
             <span className="brand-mark">L</span>
             <div>
-              <div className="brand-name">L咖啡廳惜食前台</div>
-              <div className="brand-sub">消費者前台網頁 · 訂購惜食餐點</div>
+              <div className="brand-name">L咖啡廳惜食</div>
+              <div className="brand-sub">訂購惜食餐點</div>
             </div>
           </div>
           {profile ? (
@@ -135,8 +135,8 @@ export default function CustomerApp() {
               <div className="search-row">
                 <div className="search-box">
                   <SearchIcon size={16} />
-                  <input placeholder="搜尋惜食商品…" value={query}
-                    onChange={(e) => setQuery(e.target.value)} aria-label="搜尋惜食商品" />
+                  <input placeholder="搜尋商品…" value={query}
+                    onChange={(e) => setQuery(e.target.value)} aria-label="搜尋商品" />
                 </div>
                 <select className="store-select" value={storeFilter} onChange={(e) => setStoreFilter(e.target.value)} aria-label="選擇門市">
                   <option value="all">全部門市</option>
@@ -155,13 +155,13 @@ export default function CustomerApp() {
             {notice && <div className="alert-banner">{notice}</div>}
             {data.loading ? <p className="muted" style={{ marginTop: 20 }}>載入中…</p> : visible.length === 0 ? (
               <div className="empty-note">
-                <div className="big">目前沒有符合的惜食商品</div>
+                <div className="big">目前沒有符合的商品</div>
                 <p>晚一點再來看看，打烊前通常會上架更多。</p>
               </div>
             ) : (
               <>
                 <div className="spread section-title">
-                  <h2>今日惜食精選</h2>
+                  <h2>今天的惜食</h2>
                   <span className="muted">共 {visible.length} 項・{visible.reduce((n, x) => n + x.stock, 0)} 份</span>
                 </div>
                 <div className="grid">
@@ -177,7 +177,7 @@ export default function CustomerApp() {
                           <ProductIllustration name={p.name} category={p.category} />
                           {discount > 0 && <span className="discount-badge">-{discount}%</span>}
                           {p.stock > 0 && p.stock <= 3 && <span className="left-badge">只剩 {p.stock} 份</span>}
-                          {p.stock <= 0 && <div className="soldout-veil">已售完</div>}
+                          {p.stock <= 0 && <div className="soldout-veil">已賣完</div>}
                         </div>
                         <div className="product-body">
                           <div className="spread" style={{ alignItems: 'flex-start' }}>
@@ -197,7 +197,7 @@ export default function CustomerApp() {
                           </div>
                           <div className="add-btn">
                             {p.stock <= 0 ? (
-                              <button className="soldout" disabled>已售完</button>
+                              <button className="soldout" disabled>已賣完</button>
                             ) : inCart > 0 ? (
                               <div className="qty-stepper">
                                 <button className="minus" aria-label="減少數量" onClick={() => decCart(p)}>−</button>
@@ -293,6 +293,7 @@ export default function CustomerApp() {
                   <span>合計 <strong>{nt(o.total)}</strong></span>
                   <span>取貨碼 <strong className="serif" style={{ fontSize: 22 }}>{o.pickup_code}</strong></span>
                 </div>
+                <OrderTimeline order={o} />
                 {pk && o.status !== 'completed' && o.status !== 'cancelled' && (
                   <p className={`pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : ''}`} style={{ marginTop: 6 }}>
                     {pk.shortLabel}・{pk.countdownLabel}
@@ -344,7 +345,7 @@ export default function CustomerApp() {
                   { label: '拯救', value: `${monthImpact.portions} 份`, tone: 'leaf' },
                   { label: '減少浪費', value: `${oneDecimal(monthImpact.foodKg)} kg` },
                   { label: '減少碳排', value: `${oneDecimal(monthImpact.co2Kg)} kg`, sub: 'CO₂e' },
-                  { label: '約種樹', value: `${oneDecimal(monthImpact.trees)} 棵`, tone: 'sun' },
+                  { label: '等於種樹', value: `${oneDecimal(monthImpact.trees)} 棵`, tone: 'sun' },
                 ]} />
 
                 <h3 className="report-sec">累計</h3>
@@ -354,7 +355,7 @@ export default function CustomerApp() {
                   { label: '減少浪費', value: `${oneDecimal(impact.foodKg)} kg` },
                   { label: '減少碳排', value: `${oneDecimal(impact.co2Kg)} kg`, sub: 'CO₂e' },
                   { label: '完成訂單', value: `${doneCount} 筆` },
-                  { label: '約種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
+                  { label: '等於種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
                 ]} />
 
                 <section className="card" style={{ marginTop: 16 }}>
@@ -363,7 +364,7 @@ export default function CustomerApp() {
                     points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
                 </section>
 
-                <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="我的分類佔比" />
+                <SustainabilityCard stats={stats} daily={daily} orders={orders} categoryTitle="我拯救的分類" />
               </>
             );
           })()}
@@ -374,7 +375,7 @@ export default function CustomerApp() {
       {cancelTarget && (
         <ConfirmModal
           title="取消這筆訂單？"
-          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品庫存會自動加回，取貨碼也會失效。`}
+          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品份數會自動加回，取貨碼也會失效。`}
           confirmLabel="確定取消訂單"
           busy={cancelBusy}
           onCancel={() => setCancelTarget(null)}

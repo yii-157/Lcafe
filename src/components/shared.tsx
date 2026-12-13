@@ -7,7 +7,7 @@ import { BoltIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './i
 
 const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a'];
 
-/** 分類佔比橫條（少字多圖） */
+/** 各分類份數橫條（少字多圖） */
 export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
   const rows = categoryBreakdown(orders, CATEGORIES);
   const max = Math.max(1, ...rows.map((r) => r.qty));
@@ -103,7 +103,7 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
               { label: '拯救餐點', value: `${stats.month_portions} 份`, tone: 'leaf' },
               { label: '減少浪費', value: `${oneDecimal(stats.month_food_kg)} kg` },
               { label: '減少碳排', value: `${oneDecimal(stats.month_co2_kg)} kg`, sub: 'CO₂e' },
-              { label: '約等同種樹', value: `${oneDecimal(trees)} 棵`, tone: 'sun' },
+              { label: '等於種樹', value: `${oneDecimal(trees)} 棵`, tone: 'sun' },
             ]} />
             <div className="tree-row" aria-hidden="true">
               {Array.from({ length: Math.min(10, Math.max(1, Math.round(trees))) }).map((_, i) => (
@@ -113,10 +113,10 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
             <h3 className="report-sec">累計成果</h3>
             <StatTiles tiles={[
               { label: '累計拯救', value: `${stats.total_portions} 份`, tone: 'leaf' },
-              { label: '本月佔累計', value: `${stats.total_portions ? Math.round((stats.month_portions / stats.total_portions) * 100) : 0}%` },
+              { label: '本月占全部', value: `${stats.total_portions ? Math.round((stats.month_portions / stats.total_portions) * 100) : 0}%` },
             ]} />
             {orders && orders.length > 0 && (
-              <CategoryBars orders={orders} title={categoryTitle ?? '分類佔比'} />
+              <CategoryBars orders={orders} title={categoryTitle ?? '各分類份數'} />
             )}
             {daily && daily.length > 0 ? (
               <MiniTrend title="近 7 天拯救趨勢（份）" points={(() => {
@@ -129,20 +129,67 @@ export function SustainabilityCard({ stats, daily, orders, categoryTitle }: {
               <MiniTrend title="近 7 天拯救趨勢（份）"
                 points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
             ) : null}
-            <h3 className="report-sec">換算係數（估算）</h3>
+            <h3 className="report-sec">每份怎麼算（估算）</h3>
             <div className="report-rows">
-              <div className="report-row"><span>麵包糕點</span><strong>0.18 kg／0.45 kg CO₂e</strong></div>
-              <div className="report-row"><span>輕食三明治</span><strong>0.25 kg／0.65 kg CO₂e</strong></div>
-              <div className="report-row"><span>甜點蛋糕</span><strong>0.15 kg／0.40 kg CO₂e</strong></div>
-              <div className="report-row"><span>咖啡飲品</span><strong>0.35 kg／0.30 kg CO₂e</strong></div>
-              <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg CO₂</strong></div>
+              <div className="report-row"><span>麵包糕點</span><strong>浪費 0.18 kg／碳排 0.45 kg</strong></div>
+              <div className="report-row"><span>輕食三明治</span><strong>浪費 0.25 kg／碳排 0.65 kg</strong></div>
+              <div className="report-row"><span>甜點蛋糕</span><strong>浪費 0.15 kg／碳排 0.40 kg</strong></div>
+              <div className="report-row"><span>咖啡飲品</span><strong>浪費 0.35 kg／碳排 0.30 kg</strong></div>
+              <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg 碳排</strong></div>
             </div>
-            <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 每份 × 分類係數估算</p>
+            <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 用每份的估算值計算</p>
             <button style={{ width: '100%', marginTop: 16, minHeight: 50 }} onClick={() => setOpen(false)}>關閉</button>
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+
+/** 訂單狀態時間軸：已下單 → 店家確認 → 準備中 → 可取貨 → 已取貨；取消顯示已取消 */
+export function OrderTimeline({ order, compact }: { order: Order; compact?: boolean }) {
+  const fmt = (iso: string | null) => iso
+    ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+    : '';
+  if (order.status === 'cancelled') {
+    return (
+      <ol className={`order-timeline cancelled ${compact ? 'compact' : ''}`} aria-label="訂單狀態：已取消">
+        <li className="done"><span className="tl-dot">✓</span><span className="tl-label">已下單</span>
+          {!compact && <span className="tl-time">{fmt(order.created_at)}</span>}</li>
+        <li className="cancelled"><span className="tl-dot">✕</span><span className="tl-label">已取消</span></li>
+      </ol>
+    );
+  }
+  const steps = [
+    { label: '已下單', time: fmt(order.created_at) },
+    { label: '店家確認', time: '' },
+    { label: '準備中', time: '' },
+    { label: '可取貨', time: '' },
+    { label: '已取貨', time: fmt(order.completed_at) },
+  ];
+  // doneCount = 已完成步驟數；current = 目前進行中的步驟（-1 = 全部完成）
+  const progress: Record<string, { done: number; current: number }> = {
+    pending: { done: 1, current: 1 },
+    preparing: { done: 2, current: 2 },
+    ready: { done: 3, current: 3 },
+    completed: { done: 5, current: -1 },
+  };
+  const { done, current } = progress[order.status] ?? { done: 1, current: 1 };
+  return (
+    <ol className={`order-timeline ${compact ? 'compact' : ''}`}
+      aria-label={`訂單狀態：${steps[Math.min(current < 0 ? 4 : current, 4)].label}`}>
+      {steps.map((st, i) => {
+        const state = i < done ? 'done' : i === current ? 'current' : 'todo';
+        return (
+          <li key={st.label} className={state}>
+            <span className="tl-dot">{state === 'done' ? '✓' : ''}</span>
+            <span className="tl-label">{st.label}</span>
+            {!compact && st.time && i < done && <span className="tl-time">{st.time}</span>}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -259,7 +306,7 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
             <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0912345678" inputMode="tel" />
           </>
         )}
-        <label>Email</label>
+        <label>電子信箱</label>
         <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" type="email" />
         <label>密碼</label>
         <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" />

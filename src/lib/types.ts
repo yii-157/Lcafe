@@ -72,7 +72,7 @@ export interface PlatformStats {
 
 export const CATEGORIES = ['麵包糕點', '輕食三明治', '甜點蛋糕', '咖啡飲品'] as const;
 
-// 每個分類一份惜食的估算係數（報告中請標註為估算值並附來源）
+// 每個分類一份惜食的估算值（報告中請標註為估算值並附來源）
 export const COEFFICIENTS: Record<string, { foodKg: number; co2Kg: number }> = {
   '麵包糕點': { foodKg: 0.18, co2Kg: 0.45 },
   '輕食三明治': { foodKg: 0.25, co2Kg: 0.65 },

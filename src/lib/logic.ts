@@ -44,7 +44,7 @@ export function pickupInfo(closingTime: string): PickupInfo {
 
 export interface Impact { portions: number; moneySaved: number; foodKg: number; co2Kg: number; trees: number }
 
-/** 由訂單明細 × 分類係數換算惜食成果（估算值） */
+/** 由訂單明細 × 分類估算值換算惜食成果（估算值） */
 export function impactFromOrders(orders: Order[]): Impact {
   let portions = 0, foodKg = 0, co2Kg = 0;
   for (const o of orders) {
@@ -93,7 +93,7 @@ export function monthOrders(orders: Order[]): Order[] {
 }
 
 export interface CategoryShare { name: string; qty: number; pct: number; foodKg: number; co2Kg: number }
-/** 分類佔比（份數/浪費/碳排），四分類都列出 */
+/** 各分類份數（份數/浪費/碳排），四分類都列出 */
 export function categoryBreakdown(orders: Order[], categories: readonly string[]): CategoryShare[] {
   const map = new Map<string, { qty: number; foodKg: number; co2Kg: number }>();
   for (const c of categories) map.set(c, { qty: 0, foodKg: 0, co2Kg: 0 });
