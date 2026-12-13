@@ -1,0 +1,144 @@
+import { useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { PlatformStats } from '../lib/types';
+import { oneDecimal, validateTaiwanMobile } from '../lib/logic';
+import { CO2_PER_TREE_YEAR } from '../lib/types';
+
+/** 本月惜食計劃永續成果卡（數字來自資料庫實際訂單換算，為估算值） */
+export function SustainabilityCard({ stats }: { stats: PlatformStats | null }) {
+  const [open, setOpen] = useState(false);
+  if (!stats) return null;
+  const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
+  return (
+    <section className="card" style={{ marginTop: 18 }}>
+      <div className="spread">
+        <div>
+          <h2>本月惜食計劃永續成果</h2>
+          <p className="muted">累計環境效益（依實際訂單份數 × 分類係數估算）</p>
+        </div>
+        <button className="ghost" onClick={() => setOpen(!open)}>{open ? '收起' : '查看報表'}</button>
+      </div>
+      <div className="sustain">
+        <div className="box green">
+          <div>減少食物浪費</div>
+          <div className="big">{oneDecimal(stats.month_food_kg)} kg</div>
+          <div>相當於拯救 {stats.month_portions} 份餐點</div>
+        </div>
+        <div className="box yellow">
+          <div>減少碳排放量</div>
+          <div className="big">{oneDecimal(stats.month_co2_kg)} kg CO₂e</div>
+          <div>約等同種植 {oneDecimal(trees)} 棵樹木</div>
+        </div>
+      </div>
+      {open && (
+        <p className="muted">
+          累計拯救 {stats.total_portions} 份。換算係數（每份估算）：麵包糕點 0.18kg／0.45kg CO₂e、
+          輕食三明治 0.25kg／0.65kg CO₂e、甜點蛋糕 0.15kg／0.40kg CO₂e、咖啡飲品 0.35kg／0.30kg CO₂e；
+          一棵樹一年約吸收 {CO2_PER_TREE_YEAR} kg CO₂。以上為估算值，報告引用請附來源說明。
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** 消費者登入／註冊。註冊必填姓名、手機（09 格式）、Email、密碼。 */
+export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function demoLogin() {
+    if (!supabase || busy) return;
+    setError('');
+    setBusy(true);
+    try {
+      const email = import.meta.env.VITE_DEMO_CUSTOMER_EMAIL || 'demo@lcafe.example';
+      const password = import.meta.env.VITE_DEMO_CUSTOMER_PASSWORD || 'demo1234';
+      const { error: e } = await supabase.auth.signInWithPassword({ email, password });
+      if (e) throw e;
+      onDone();
+      onClose();
+    } catch {
+      setError('示範帳號登入失敗，請確認已依 README 建立 demo@lcafe.example 示範消費者帳號，並完成 profiles 設定後再試一次。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit() {
+    if (!supabase) return;
+    setError('');
+    if (mode === 'register') {
+      if (!name.trim()) return setError('請填寫姓名');
+      if (!validateTaiwanMobile(phone)) return setError('手機號碼格式不正確（需為 09 開頭共 10 碼）');
+      if (password.length < 6) return setError('密碼至少 6 個字元');
+    }
+    setBusy(true);
+    try {
+      if (mode === 'register') {
+        const { data, error: e1 } = await supabase.auth.signUp({ email, password });
+        if (e1) throw e1;
+        if (!data.user) throw new Error('註冊失敗，請稍後再試');
+        const { error: e2 } = await supabase.from('profiles').insert({
+          id: data.user.id, role: 'customer', name: name.trim(),
+          phone: phone.replace(/[\s-]/g, ''), store_id: null,
+        });
+        if (e2) throw e2;
+      } else {
+        const { error: e } = await supabase.auth.signInWithPassword({ email, password });
+        if (e) throw e;
+      }
+      onDone();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '發生錯誤，請稍後再試');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>{mode === 'login' ? '會員登入' : '註冊會員'}</h2>
+        <p className="muted">下單前需先登入，訂單與惜食成果會綁定你的帳號。</p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={demoLogin}
+          style={{
+            width: '100%', marginTop: 16, padding: '12px 14px', fontWeight: 700,
+            background: '#fff4e0', color: '#7a4a00', border: '1px solid #e6a23c',
+          }}
+        >
+          {busy ? '登入中…' : '示範帳號一鍵登入'}
+        </button>
+        <p className="muted" style={{ textAlign: 'center', marginTop: 8 }}>課堂示範用，不需註冊即可體驗下單。</p>
+        {error && <p className="error">{error}</p>}
+        {mode === 'register' && (
+          <>
+            <label>姓名（必填）</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="王小明" />
+            <label>手機號碼（必填）</label>
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0912345678" inputMode="tel" />
+          </>
+        )}
+        <label>Email</label>
+        <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" type="email" />
+        <label>密碼</label>
+        <input value={password} onChange={(e) => setPassword(e.target.value)} type="password" />
+        <button style={{ width: '100%', marginTop: 16 }} disabled={busy} onClick={submit}>
+          {busy ? '處理中…' : mode === 'login' ? '登入' : '註冊並登入'}
+        </button>
+        <button className="ghost" style={{ width: '100%', marginTop: 8 }}
+          onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+          {mode === 'login' ? '還沒有帳號？註冊' : '已有帳號？登入'}
+        </button>
+      </div>
+    </div>
+  );
+}

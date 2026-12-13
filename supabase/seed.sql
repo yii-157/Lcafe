@@ -1,0 +1,64 @@
+-- ============================================================
+-- L咖啡廳惜食平台 示範資料（schema.sql 執行完再跑這份）
+-- 含 3 家門市、11 項咖啡廳惜食品項、近 7 日上架/售出、歷史訂單
+-- 可重複執行：門市與商品以固定 id upsert，歷史訂單只在沒有示範訂單時建立
+-- ============================================================
+
+insert into public.stores (id, name, address, closing_time) values
+  ('11111111-1111-1111-1111-111111111111', 'L咖啡廳 三民店', '台中市北區三民路三段', '22:00'),
+  ('22222222-2222-2222-2222-222222222222', 'L咖啡廳 一中店', '台中市北區一中街', '22:30'),
+  ('33333333-3333-3333-3333-333333333333', 'L咖啡廳 中科大店', '台中市北區三民路三段129號旁', '21:30')
+on conflict (id) do update set name = excluded.name, closing_time = excluded.closing_time;
+
+insert into public.products (id, store_id, name, category, description, original_price, rescue_price, stock, sold_count, is_on_shelf) values
+  ('a0000000-0000-4000-8000-000000000001', '11111111-1111-1111-1111-111111111111', '經典可頌組合', '麵包糕點', '今日現烤可頌，售完為止', 110, 65, 8, 42, true),
+  ('a0000000-0000-4000-8000-000000000002', '11111111-1111-1111-1111-111111111111', '火腿起司三明治', '輕食三明治', '打烊前惜食價', 125, 75, 6, 38, true),
+  ('a0000000-0000-4000-8000-000000000003', '11111111-1111-1111-1111-111111111111', '焦糖千層蛋糕', '甜點蛋糕', '冷藏保存，當日食用', 135, 80, 4, 27, true),
+  ('a0000000-0000-4000-8000-000000000004', '11111111-1111-1111-1111-111111111111', '冰美式咖啡', '咖啡飲品', '大杯，取餐時現做', 75, 45, 10, 51, true),
+  ('a0000000-0000-4000-8000-000000000005', '22222222-2222-2222-2222-222222222222', '燻雞起司貝果', '輕食三明治', '貝果夾燻雞與起司', 120, 70, 7, 33, true),
+  ('a0000000-0000-4000-8000-000000000006', '22222222-2222-2222-2222-222222222222', '丹麥菠蘿麵包', '麵包糕點', '酥皮菠蘿，今日出爐', 80, 48, 9, 29, true),
+  ('a0000000-0000-4000-8000-000000000007', '22222222-2222-2222-2222-222222222222', '提拉米蘇', '甜點蛋糕', '冷藏甜點，當日食用', 140, 85, 3, 22, true),
+  ('a0000000-0000-4000-8000-000000000008', '22222222-2222-2222-2222-222222222222', '拿鐵咖啡', '咖啡飲品', '中杯，取餐時現做', 95, 55, 12, 47, true),
+  ('a0000000-0000-4000-8000-000000000009', '33333333-3333-3333-3333-333333333333', '香烤雞腿三明治', '輕食三明治', '雞腿排與生菜', 130, 78, 5, 31, true),
+  ('a0000000-0000-4000-8000-000000000010', '33333333-3333-3333-3333-333333333333', '田園蔬食三明治', '輕食三明治', '蔬食輕食，清爽無負擔', 115, 68, 6, 24, true),
+  ('a0000000-0000-4000-8000-000000000011', '33333333-3333-3333-3333-333333333333', '肉桂捲', '麵包糕點', '肉桂香氣，今日出爐', 90, 52, 0, 36, false)
+on conflict (id) do update set
+  name = excluded.name, category = excluded.category, description = excluded.description,
+  original_price = excluded.original_price, rescue_price = excluded.rescue_price,
+  stock = excluded.stock, is_on_shelf = excluded.is_on_shelf;
+
+-- 近 7 日每家門市上架/售出（趨勢圖用）
+insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
+select s.id, current_date - d, 18 + ((d * 7 + length(s.name)) % 9), 13 + ((d * 5 + length(s.name)) % 8)
+from public.stores s, generate_series(0, 6) as d
+on conflict (store_id, listing_date) do nothing;
+
+-- 歷史示範訂單（customer_id 為 null，重置時可辨識；真實消費者訂單不會被刪）
+do $$
+declare
+  v_names text[] := array['林小慧','張家豪','陳怡君','王志明','劉佳穎','黃建宏','吳佩珊','蔡宗翰'];
+  v_order_id uuid;
+  v_product record;
+  i int;
+begin
+  if exists (select 1 from public.orders where customer_id is null) then
+    return; -- 已有示範訂單，不重複建立
+  end if;
+  for i in 1..56 loop
+    select * into v_product from public.products order by random() limit 1;
+    insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, created_at, completed_at)
+    values (
+      'L-DEMO-' || lpad(i::text, 4, '0'), null,
+      v_names[1 + (i % array_length(v_names, 1))],
+      v_product.store_id,
+      case when i <= 4 then 'pending' when i <= 6 then 'preparing' when i <= 8 then 'ready' else 'completed' end,
+      v_product.rescue_price * (1 + (i % 2)),
+      lpad((1000 + i * 37 % 9000)::text, 4, '0'),
+      now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval,
+      case when i > 8 then now() - ((i % 28) || ' days')::interval else null end
+    ) returning id into v_order_id;
+    insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty)
+    values (v_order_id, v_product.id, v_product.name, v_product.category,
+            v_product.rescue_price, 1 + (i % 2));
+  end loop;
+end $$;

@@ -1,0 +1,88 @@
+* { box-sizing: border-box; margin: 0; }
+body { font-family: "Noto Sans TC", system-ui, -apple-system, sans-serif; background: #faf6f0; color: #3b2a20; }
+button { font: inherit; cursor: pointer; border: none; border-radius: 10px; padding: 8px 14px; background: #2e7d32; color: #fff; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.ghost { background: #fff; color: #3b2a20; border: 1px solid #ddd0c2; }
+button.brown { background: #5d4037; }
+button.danger { background: #b3261e; }
+input, select, textarea { font: inherit; padding: 9px 12px; border: 1px solid #ddd0c2; border-radius: 10px; background: #fff; width: 100%; }
+label { display: block; font-size: 14px; margin: 10px 0 4px; color: #6d5546; }
+.card { background: #fff; border: 1px solid #eee2d4; border-radius: 16px; padding: 16px; }
+.muted { color: #8a7466; font-size: 14px; }
+.price { color: #2e7d32; font-weight: 700; font-size: 20px; }
+.was { color: #a08b7c; text-decoration: line-through; font-size: 14px; margin-left: 6px; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: #e8f3e8; color: #2e7d32; }
+.badge.warn { background: #fdecea; color: #b3261e; }
+.badge.amber { background: #fff4e0; color: #b26a00; }
+.badge.gray { background: #efe9e2; color: #6d5546; }
+.container { max-width: 1100px; margin: 0 auto; padding: 0 16px 96px; }
+
+/* 消費者前台：小標題、商品首屏可見 */
+.cust-header { padding: 14px 16px 6px; max-width: 1100px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cust-header h1 { font-size: 22px; }
+.cust-header .sub { font-size: 13px; color: #8a7466; }
+.sticky-bar { position: sticky; top: 0; z-index: 20; background: rgba(250,246,240,.96); backdrop-filter: blur(6px); padding: 10px 16px; }
+.sticky-bar .inner { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.chip { flex: 0 0 auto; background: #fff; color: #3b2a20; border: 1px solid #ddd0c2; border-radius: 999px; padding: 6px 14px; }
+.chip.on { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.product .thumb { font-size: 54px; text-align: center; background: #fdf3e3; border-radius: 12px; padding: 18px 0; margin-bottom: 10px; }
+.pickup { font-size: 13px; margin-top: 6px; color: #6d5546; }
+.pickup.urgent { color: #b3261e; font-weight: 700; }
+.bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #eee2d4; display: flex; z-index: 30; }
+.bottom-nav button { flex: 1; background: none; color: #8a7466; border-radius: 0; padding: 12px 0; font-size: 15px; }
+.bottom-nav button.on { color: #2e7d32; font-weight: 700; }
+
+/* 永續成果卡 */
+.sustain { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0; }
+.sustain .box { border-radius: 16px; padding: 16px; }
+.sustain .green { background: #e6f4ea; }
+.sustain .yellow { background: #fff8e1; }
+.sustain .big { font-size: 32px; font-weight: 800; margin: 6px 0; }
+@media (max-width: 560px) { .sustain { grid-template-columns: 1fr; } }
+
+/* 店家後台 */
+.admin-shell { display: flex; min-height: 100vh; }
+.admin-side { width: 210px; background: #3e2723; color: #efebe9; padding: 20px 14px; flex: 0 0 auto; }
+.admin-side h1 { font-size: 19px; margin-bottom: 4px; }
+.admin-side nav { display: flex; flex-direction: column; gap: 6px; margin-top: 18px; }
+.admin-side nav button { background: none; color: #d7ccc8; text-align: left; border-radius: 10px; }
+.admin-side nav button.on { background: #5d4037; color: #fff; font-weight: 700; }
+.admin-main { flex: 1; padding: 22px; min-width: 0; }
+@media (max-width: 760px) {
+  .admin-shell { flex-direction: column; }
+  .admin-side { width: 100%; padding: 14px; }
+  .admin-side nav { flex-direction: row; overflow-x: auto; }
+  .admin-side nav button { flex: 0 0 auto; }
+  .admin-main { padding: 16px 14px 40px; }
+}
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 14px 0; }
+.kpi .num { font-size: 28px; font-weight: 800; margin-top: 4px; }
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.board h3 { margin-bottom: 10px; }
+.order-card { border: 1px solid #eee2d4; border-radius: 12px; padding: 12px; margin-bottom: 10px; background: #fffdf9; }
+.order-card.urgent { border-color: #b3261e; background: #fff5f4; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.spread { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #f3e9dc; font-size: 15px; }
+th { background: #faf1e6; }
+.alert-banner { background: #fff4e0; border: 1px solid #ffcc80; border-radius: 12px; padding: 12px 16px; margin: 12px 0; font-weight: 600; }
+
+/* 分組長條圖 */
+.bars { display: flex; align-items: flex-end; gap: 14px; height: 190px; padding-top: 10px; }
+.bar-day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+.bar-pair { display: flex; align-items: flex-end; gap: 4px; height: 150px; }
+.bar { width: 22px; border-radius: 8px 8px 0 0; min-height: 3px; }
+.bar.listed { background: #e3d5c3; }
+.bar.sold { background: #2e7d32; }
+.legend { display: flex; gap: 18px; font-size: 14px; color: #6d5546; margin: 8px 0; }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; vertical-align: -2px; }
+
+.modal-back { position: fixed; inset: 0; background: rgba(40,25,15,.5); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.modal { background: #fff; border-radius: 18px; padding: 24px; width: 100%; max-width: 430px; max-height: 90vh; overflow-y: auto; }
+.error { color: #b3261e; font-size: 14px; margin-top: 8px; }
+.setup { max-width: 640px; margin: 60px auto; padding: 0 16px; }
+.setup code { background: #f3e9dc; padding: 2px 6px; border-radius: 6px; }
+details.card summary { cursor: pointer; font-weight: 700; }

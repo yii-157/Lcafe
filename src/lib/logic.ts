@@ -1,0 +1,64 @@
+import { COEFFICIENTS, DEFAULT_COEF, CO2_PER_TREE_YEAR, Order } from './types';
+
+/** 取得 Asia/Taipei 目前時間（時、分） */
+export function taipeiNow(): { h: number; m: number; label: string } {
+  const parts = new Intl.DateTimeFormat('zh-TW', {
+    timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date());
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24;
+  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+  return { h, m, label: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` };
+}
+
+export interface PickupInfo {
+  windowLabel: string; // 21:00–22:00
+  state: 'before' | 'during' | 'after';
+  countdownLabel: string;
+  urgent: boolean; // 取餐中且剩不到 15 分鐘
+}
+
+/** 取餐時段 = 打烊前 1 小時 */
+export function pickupInfo(closingTime: string): PickupInfo {
+  const [ch, cm] = closingTime.split(':').map(Number);
+  const closeMin = ch * 60 + (cm || 0);
+  const startMin = closeMin - 60;
+  const fmt = (t: number) => `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  const { h, m } = taipeiNow();
+  const nowMin = h * 60 + m;
+  const windowLabel = `${fmt(startMin)}–${fmt(closeMin)}`;
+  if (nowMin < startMin) {
+    const diff = startMin - nowMin;
+    return { windowLabel, state: 'before', urgent: false,
+      countdownLabel: `距離取餐開始還有 ${Math.floor(diff / 60)} 小時 ${diff % 60} 分` };
+  }
+  if (nowMin < closeMin) {
+    const diff = closeMin - nowMin;
+    return { windowLabel, state: 'during', urgent: diff <= 15,
+      countdownLabel: `取餐中，剩 ${diff} 分鐘` };
+  }
+  return { windowLabel, state: 'after', urgent: false, countdownLabel: '今日取餐已結束' };
+}
+
+export interface Impact { portions: number; moneySaved: number; foodKg: number; co2Kg: number; trees: number }
+
+/** 由訂單明細 × 分類係數換算惜食成果（估算值） */
+export function impactFromOrders(orders: Order[]): Impact {
+  let portions = 0, foodKg = 0, co2Kg = 0;
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    for (const it of o.order_items ?? []) {
+      const c = COEFFICIENTS[it.category_snapshot] ?? DEFAULT_COEF;
+      portions += it.qty;
+      foodKg += c.foodKg * it.qty;
+      co2Kg += c.co2Kg * it.qty;
+    }
+  }
+  return { portions, moneySaved: 0, foodKg, co2Kg, trees: co2Kg / CO2_PER_TREE_YEAR };
+}
+
+export function validateTaiwanMobile(phone: string): boolean {
+  return /^09\d{8}$/.test(phone.replace(/[\s-]/g, ''));
+}
+
+export const nt = (n: number) => `NT$ ${n.toLocaleString('zh-TW')}`;
+export const oneDecimal = (n: number) => n.toFixed(1);
