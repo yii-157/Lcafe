@@ -552,3 +552,37 @@ td button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
   .product-thumb.lg { width: 64px; height: 52px; }
   .product-side .row button { padding: 6px 10px; }
 }
+
+/* 商品管理：大分類分店 → 小分類（該分店分類） */
+.category-chips { gap: 8px; margin: 10px 0 12px; }
+.category-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 42px; padding: 8px 14px; font-size: 14px; font-weight: 800; color: var(--text);
+}
+.category-chip.on { background: var(--leaf); border-color: var(--leaf); color: #fff; }
+.chip-badge.small { min-width: 21px; height: 21px; font-size: 12px; padding: 0 6px; }
+.category-chip.on .chip-badge { background: rgba(255, 248, 236, .28); color: #fff; }
+.category-chip.on .chip-badge.zero { background: rgba(255, 248, 236, .18); }
+
+/* 近 7 天剩食：上架/賣出/剩下 + 下次建議上架（數字＋橫條，少字） */
+.surplus-note { font-size: 12px; margin-top: 4px; }
+.surplus-sub { font-size: 15px; margin: 18px 0 2px; }
+.surplus-row {
+  display: grid; grid-template-columns: 76px 1fr auto; align-items: center;
+  gap: 6px 10px; margin-top: 12px;
+}
+.surplus-name { font-size: 14px; font-weight: 800; }
+.surplus-track {
+  display: block; height: 18px; border-radius: 999px; overflow: hidden;
+  background: #e0a37e;
+}
+.surplus-fill { display: block; height: 100%; background: var(--leaf); border-radius: 999px; min-width: 4px; }
+.surplus-nums { font-size: 13px; font-weight: 900; white-space: nowrap; }
+.surplus-suggest {
+  grid-column: 2 / -1; font-size: 13px; color: var(--dim); font-weight: 700;
+}
+.surplus-suggest strong { font-family: var(--serif); font-size: 17px; color: var(--terra); }
+@media (min-width: 768px) {
+  .surplus-row { grid-template-columns: 96px 1fr auto auto; }
+  .surplus-suggest { grid-column: auto; white-space: nowrap; }
+}
