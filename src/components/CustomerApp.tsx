@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, COUPON_AMOUNT, Order, POINTS_PER_COUPON, POINTS_PER_PORTION, Product, STATUS_LABEL, Store } from '../lib/types';
+import { CATEGORIES, COUPON_AMOUNT, Order, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   expiryInfo, foodInfo, impactFromOrders, last7DayPortions, levelFromPortions,
   minutesUntilPickup, monthOrders, nt, oneDecimal, pickupInfo, taipeiDateLabel, taipeiDateStr,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles } from './shared';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles, useBodyScrollLock } from './shared';
 import {
   BellIcon, CartIcon, ClockIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
@@ -54,8 +54,12 @@ export default function CustomerApp() {
   const cartDateRef = useRef(taipeiDateStr());
   const [showCheckout, setShowCheckout] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
-  const [successOrder, setSuccessOrder] = useState<{ orderNo: string; pickupCode: string; discount: number; points: number } | null>(null);
+  const [successOrder, setSuccessOrder] = useState<{ orderNo: string; pickupCode: string; discount: number; points: number; paymentMethod: PaymentMethod; paymentSaved: boolean } | null>(null);
   const [couponId, setCouponId] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pay_at_store');
+  // 模擬線上付款畫面（課堂示範，不收集帳密、不真的扣款）；付款成功後才建立訂單
+  const [paying, setPaying] = useState<null | { method: PaymentMethod; amount: number; count: number; storeName: string; pickupLabel: string; itemsLabel: string; phase: 'confirm' | 'processing' }>(null);
+  const [couponMsg, setCouponMsg] = useState('');
   const [detail, setDetail] = useState<Product | null>(null);
   const [showAuth, setShowAuth] = useState(false);
   const [notice, setNotice] = useState('');
@@ -105,15 +109,11 @@ export default function CustomerApp() {
     });
     setCouponId('');
     setShowCheckout(false);
+    setPaying(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
-  // 彈窗開啟時鎖住背景捲動，背景商品不可點（遮罩攔截）
-  useEffect(() => {
-    if (!showCheckout && !detail && !showAuth && !successOrder) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [showCheckout, detail, showAuth, successOrder]);
+  // 彈窗開啟時鎖住背景捲動（iOS 有效、關閉還原位置）；登入/確認彈窗在 shared 內各自鎖定
+  useBodyScrollLock(showCheckout || !!detail || !!successOrder || !!paying);
   const [busy, setBusy] = useState(false);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
@@ -229,48 +229,94 @@ export default function CustomerApp() {
       return;
     }
     if (!profile) { setShowAuth(true); return; }
+    if (isOnlinePayment(paymentMethod)) {
+      // 線上付款：先進模擬付款畫面，確認付款成功後才建立訂單（避免未付款佔庫存）
+      const store = cartStore ? storeById[cartStore] : undefined;
+      setCheckoutError('');
+      setPaying({
+        method: paymentMethod, amount: payable, count: cartCount,
+        storeName: store?.name ?? 'L咖啡廳',
+        pickupLabel: store ? pickupInfo(store.closing_time).shortLabel : '',
+        itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
+        phase: 'confirm',
+      });
+      return;
+    }
+    await placeOrder(false);
+  }
+
+  async function confirmOnlinePay() {
+    if (!paying || paying.phase === 'processing') return;
+    setPaying({ ...paying, phase: 'processing' });
+    await new Promise((r) => window.setTimeout(r, 1000)); // 模擬付款處理中
+    await placeOrder(true);
+  }
+
+  async function placeOrder(fromOnlinePay: boolean) {
+    if (!supabase || cartItems.length === 0) return;
     setBusy(true);
     setNotice('');
     setCheckoutError('');
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
+    let paymentSaved = true;
     let { data: result, error } = await supabase.rpc('place_order', {
       p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
+      p_payment_method: paymentMethod,
     });
-    if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)) {
-      // 資料庫還沒跑 add-points.sql：退回舊版下單（無折價券）
+    if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)) {
+      // 資料庫還沒跑 add-payment.sql：退回上一版下單（付款方式不會存入，成功畫面會提示）
+      paymentSaved = false;
       ({ data: result, error } = await supabase.rpc('place_order', {
-        p_store_id: cartStore, p_items: items,
+        p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
       }));
+      if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)) {
+        // 資料庫還沒跑 add-points.sql：退回舊版下單（無折價券）
+        ({ data: result, error } = await supabase.rpc('place_order', {
+          p_store_id: cartStore, p_items: items,
+        }));
+      }
     }
     setBusy(false);
-    if (error) { setCheckoutError(`下單失敗：${error.message}`); return; }
+    if (error) {
+      setPaying(null); // 回到結帳視窗，購物車保留
+      setCheckoutError(fromOnlinePay
+        ? `下單失敗：${error.message}。這是課堂示範模擬付款，不會真的扣款，請調整購物車後再試。`
+        : `下單失敗：${error.message}`);
+      return;
+    }
     const order = Array.isArray(result) ? result[0] : result;
     const earned = cartCount * POINTS_PER_PORTION;
     setCart({});
     setCouponId('');
     setDetail(null);
     setShowCheckout(false);
+    setPaying(null);
     await data.refresh();
     setSuccessOrder({
       orderNo: order?.order_no ?? '', pickupCode: order?.pickup_code ?? '',
-      discount, points: earned,
+      discount, points: earned, paymentMethod, paymentSaved,
     });
   }
 
-  async function redeemCoupon() {
+  async function redeemCoupon(fromCheckout = false) {
     if (!supabase || redeemBusy) return;
     if (!profile) { setShowAuth(true); return; }
     setRedeemBusy(true);
-    const { error } = await supabase.rpc('redeem_coupon');
+    const { data: redeemed, error } = await supabase.rpc('redeem_coupon');
     setRedeemBusy(false);
+    const say = (msg: string) => { if (fromCheckout) setCouponMsg(msg); else setNotice(msg); };
     if (error) {
-      setNotice(/redeem_coupon|function|schema cache/i.test(error.message)
+      say(/redeem_coupon|function|schema cache/i.test(error.message)
         ? '集點功能尚未開通：請先在 Supabase 執行 supabase/add-points.sql。'
         : `兌換失敗：${error.message}`);
       return;
     }
     await data.refresh();
-    setNotice(`兌換成功！已用 ${POINTS_PER_COUPON} 點換到 NT$${COUPON_AMOUNT} 折價券，結帳時可選用。`);
+    const newId = (Array.isArray(redeemed) ? redeemed[0] : redeemed)?.id as string | undefined;
+    if (fromCheckout && newId) setCouponId(newId);
+    say(fromCheckout
+      ? `兌換成功！已用 ${POINTS_PER_COUPON} 點換到 NT$${COUPON_AMOUNT} 折價券並自動套用。`
+      : `兌換成功！已用 ${POINTS_PER_COUPON} 點換到 NT$${COUPON_AMOUNT} 折價券，結帳時可選用。`);
   }
 
   async function cancelOrder(o: Order) {
@@ -519,6 +565,9 @@ export default function CustomerApp() {
                     <span>合計 <strong>{nt(o.total)}</strong></span>
                     <span>取貨碼 <strong className="serif" style={{ fontSize: 22 }}>{o.pickup_code}</strong></span>
                   </div>
+                  <p className="muted" style={{ marginTop: 4 }}>
+                    付款：{paymentLabel(o.payment_method)}・{paymentStatusLabel(o.payment_method, o.payment_status)}
+                  </p>
                   {(o.points_earned ?? 0) > 0 && (
                     <p className="muted" style={{ marginTop: 4 }}>完成取貨已得 {o.points_earned} 點</p>
                   )}
@@ -577,7 +626,7 @@ export default function CustomerApp() {
                     </div>
                     <div className="spread" style={{ marginTop: 12 }}>
                       <span className="muted">{toCoupon > 0 ? `再 ${toCoupon} 點就能換券` : '可以換券了！'}</span>
-                      <button disabled={redeemBusy || points < POINTS_PER_COUPON} onClick={redeemCoupon}>
+                      <button disabled={redeemBusy || points < POINTS_PER_COUPON} onClick={() => redeemCoupon()}>
                         {redeemBusy ? '兌換中…' : `${POINTS_PER_COUPON} 點換 NT$${COUPON_AMOUNT} 券`}
                       </button>
                     </div>
@@ -738,19 +787,81 @@ export default function CustomerApp() {
                     </div>
                   ))}
                 </div>
-                {profile && availableCoupons.length > 0 && (
-                  <div style={{ marginTop: 14 }}>
-                    <label htmlFor="coupon-select">折價券</label>
-                    <select id="coupon-select" value={couponId} onChange={(e) => setCouponId(e.target.value)}>
-                      <option value="">不使用折價券</option>
-                      {availableCoupons.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.title}（折 {nt(c.amount)}{c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : ''}）
-                        </option>
-                      ))}
-                    </select>
+                <section className="checkout-sec" aria-label="付款方式">
+                  <h3 className="checkout-sec-title">付款方式</h3>
+                  <div className="pay-grid" role="radiogroup" aria-label="選擇付款方式">
+                    {([
+                      { id: 'line_pay', label: 'LINE Pay', sub: '線上付款', cls: 'pay-line' },
+                      { id: 'pxpay_plus', label: '全支付', sub: '線上付款', cls: 'pay-px' },
+                      { id: 'jkopay', label: '街口支付', sub: '線上付款', cls: 'pay-jko' },
+                      { id: 'pay_at_store', label: '現場支付', sub: '現金／感應・取餐時付款', cls: 'pay-onsite' },
+                    ] as { id: PaymentMethod; label: string; sub: string; cls: string }[]).map((m) => (
+                      <button key={m.id} type="button" role="radio" aria-checked={paymentMethod === m.id}
+                        className={`pay-card ${paymentMethod === m.id ? 'on' : ''}`}
+                        onClick={() => setPaymentMethod(m.id)}>
+                        <span className={`pay-badge ${m.cls}`}>{m.id === 'pay_at_store' ? <StoreIcon /> : m.label}</span>
+                        <span className="pay-name">{m.label}</span>
+                        <span className="pay-sub">{m.sub}</span>
+                        {paymentMethod === m.id && <span className="pay-check">✓</span>}
+                      </button>
+                    ))}
                   </div>
-                )}
+                  <p className="muted" style={{ marginTop: 8 }}>
+                    {paymentMethod === 'pay_at_store'
+                      ? '到店取餐時用現金或感應支付（Apple Pay 等）付款就好。'
+                      : '按下確認結帳會進入線上付款畫面，付款完成才建立訂單。課堂示範模擬付款，不會真的扣款。'}
+                  </p>
+                </section>
+                <section className="checkout-sec" aria-label="優惠券兌換">
+                  <div className="spread">
+                    <h3 className="checkout-sec-title"><TicketIcon size={18} /> 優惠券</h3>
+                    {profile && <span className="points-balance">{points} 點</span>}
+                  </div>
+                  {couponMsg && <div className="alert-banner" role="status" style={{ marginTop: 10 }}>{couponMsg}</div>}
+                  {!profile ? (
+                    <div className="coupon-empty">
+                      <span>登入後可用點數換券、套用折價券。</span>
+                      <button className="ghost" onClick={() => setShowAuth(true)}>登入</button>
+                    </div>
+                  ) : (
+                    <>
+                      {availableCoupons.length > 0 ? (
+                        <div className="coupon-pick" role="radiogroup" aria-label="選擇折價券">
+                          <button type="button" role="radio" aria-checked={couponId === ''}
+                            className={`coupon-card ${couponId === '' ? 'on' : ''}`}
+                            onClick={() => setCouponId('')}>
+                            <span>不使用折價券</span>
+                            {couponId === '' && <span className="pay-check">✓</span>}
+                          </button>
+                          {availableCoupons.map((c) => (
+                            <button key={c.id} type="button" role="radio" aria-checked={couponId === c.id}
+                              className={`coupon-card ${couponId === c.id ? 'on' : ''}`}
+                              onClick={() => setCouponId(c.id)}>
+                              <span><TicketIcon size={16} /> {c.title}・折 {nt(c.amount)}</span>
+                              <span className="muted">
+                                {c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : '可使用'}
+                              </span>
+                              {couponId === c.id && <span className="pay-check">✓</span>}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="muted" style={{ marginTop: 8 }}>目前沒有可用的折價券。</p>
+                      )}
+                      <div className="spread" style={{ marginTop: 12 }}>
+                        <span className="muted">
+                          {points >= POINTS_PER_COUPON
+                            ? `可用 ${POINTS_PER_COUPON} 點換 NT$${COUPON_AMOUNT} 券`
+                            : `再 ${POINTS_PER_COUPON - points} 點可換 NT$${COUPON_AMOUNT} 券`}
+                        </span>
+                        <button className="ghost" disabled={redeemBusy || points < POINTS_PER_COUPON}
+                          onClick={() => redeemCoupon(true)}>
+                          {redeemBusy ? '兌換中…' : '點數換券'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </section>
                 <div className="checkout-totals">
                   <div className="spread"><span>小計</span><span>{nt(cartTotal)}</span></div>
                   {discount > 0 && (
@@ -766,12 +877,45 @@ export default function CustomerApp() {
                   <button className="ghost" onClick={() => setShowCheckout(false)}>繼續逛逛</button>
                   <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0}
                     onClick={(e) => { e.stopPropagation(); checkout(); }}>
-                    {busy ? '下單中…' : profile ? `確認結帳・${nt(payable)}` : '登入後結帳'}
+                    {busy ? '下單中…' : !profile ? '登入後結帳' : isOnlinePayment(paymentMethod) ? `前往付款・${nt(payable)}` : `確認結帳・${nt(payable)}`}
                   </button>
                 </div>
                 {!profile && <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>登入後購物車會保留，不用重選。</p>}
               </>
             )}
+          </div>
+        </div>
+      )}
+      {paying && (
+        <div className="pay-screen" role="dialog" aria-modal="true" aria-label={`${paymentLabel(paying.method)} 線上付款`}>
+          <div className={`pay-screen-head pay-head-${paying.method}`}>
+            <span className="pay-screen-brand">{paymentLabel(paying.method)}</span>
+            <span className="pay-screen-sub">線上付款</span>
+          </div>
+          <div className="pay-screen-body">
+            <p className="muted">付款金額</p>
+            <div className="pay-screen-amount">{nt(paying.amount)}</div>
+            <div className="pay-screen-info">
+              <div className="spread"><span>店家</span><strong>{paying.storeName}</strong></div>
+              <div className="spread"><span>商品</span><strong>{paying.itemsLabel}</strong></div>
+              <div className="spread"><span>共</span><strong>{paying.count} 份</strong></div>
+              {paying.pickupLabel && <div className="spread"><span>取餐</span><strong>{paying.pickupLabel}</strong></div>}
+            </div>
+            {paying.phase === 'processing' ? (
+              <div className="pay-processing" role="status">
+                <span className="pay-spinner" aria-hidden="true" />
+                <p>付款處理中…</p>
+              </div>
+            ) : (
+              <>
+                <button className={`pay-confirm-btn pay-head-${paying.method}`} disabled={busy} onClick={confirmOnlinePay}>
+                  確認付款・{nt(paying.amount)}
+                </button>
+                <button className="ghost pay-cancel-btn" disabled={busy}
+                  onClick={() => setPaying(null)}>取消付款，回到結帳</button>
+              </>
+            )}
+            <p className="pay-demo-note">課堂示範模擬付款，不會真的扣款，也不會收集帳號密碼或卡號。</p>
           </div>
         </div>
       )}
@@ -786,6 +930,15 @@ export default function CustomerApp() {
               <span>取貨碼</span>
               <strong>{successOrder.pickupCode}</strong>
             </div>
+            <p style={{ textAlign: 'center', marginTop: 6, fontWeight: 800 }}>
+              付款方式：{paymentLabel(successOrder.paymentMethod)}・
+              {successOrder.paymentMethod === 'pay_at_store' ? '取餐時付款（現金／感應）' : '已線上付款（示範）'}
+            </p>
+            {!successOrder.paymentSaved && (
+              <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>
+                提醒：資料庫尚未執行 supabase/add-payment.sql，這筆訂單的付款方式沒有存入店家後台。
+              </p>
+            )}
             {successOrder.discount > 0 && <p className="coupon-off" style={{ textAlign: 'center' }}>已折抵 {nt(successOrder.discount)}</p>}
             <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨可得 {successOrder.points} 點。</p>
             <div className="checkout-actions">

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store } from '../lib/types';
+import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   expiryFromChoice, expiryInfo, impactFromOrders, monthOrders, nt, oneDecimal,
   orderTaipeiDate, pickupInfo, ShelfLifeChoice, taipeiDateLabel, taipeiDateStr,
@@ -68,6 +68,12 @@ export default function MerchantApp() {
         {(o.discount_amount ?? 0) > 0 && (
           <div className="spread"><span>折價券</span><span className="coupon-off">−{nt(o.discount_amount ?? 0)}</span></div>
         )}
+        <div className="spread" style={{ marginTop: 6 }}>
+          <span>付款</span>
+          <span className={`badge ${o.payment_method && o.payment_method !== 'pay_at_store' && o.payment_method !== 'onsite' ? '' : 'amber'}`}>
+            {paymentLabel(o.payment_method)}・{paymentStatusLabel(o.payment_method, o.payment_status)}
+          </span>
+        </div>
         <div className="spread" style={{ marginTop: 6 }}>
           <span>合計 <span className="amount">{nt(o.total)}</span></span>
           {(o.points_earned ?? 0) > 0 && <span className="muted">已發 {o.points_earned} 點</span>}

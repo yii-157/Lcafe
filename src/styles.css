@@ -871,3 +871,89 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 }
 .success-code span { display: block; font-weight: 800; color: #415c36; }
 .success-code strong { display: block; font-family: var(--serif); font-size: 48px; letter-spacing: 6px; line-height: 1.2; }
+
+/* 彈窗滑動不帶動背景：內部捲動到頂/底不穿透 */
+.modal-back { overscroll-behavior: contain; }
+.modal { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* 結帳付款方式 + 優惠券區（少字多圖、卡片式） */
+.checkout-sec { margin-top: 18px; }
+.checkout-sec-title { font-size: 17px; display: flex; align-items: center; gap: 6px; }
+.pay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.pay-card {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  min-height: 92px; padding: 14px; text-align: left; border-radius: 18px;
+  background: var(--surface); color: var(--ink); border: 2px solid var(--border);
+  box-shadow: none; font-family: var(--sans);
+}
+.pay-card.on { border-color: var(--leaf, #5b7a4e); background: #f3f7ec; }
+.pay-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 44px; height: 28px; padding: 0 10px; border-radius: 999px;
+  font-weight: 900; font-size: 13px; color: #fff; background: #8a6a4a;
+}
+.pay-badge.pay-line { background: #06c755; }
+.pay-badge.pay-jko { background: #e4572e; }
+.pay-badge.pay-apple { background: #111; }
+.pay-badge.pay-onsite { background: #b7791f; }
+.pay-name { font-weight: 900; font-size: 16px; }
+.pay-sub { color: var(--dim); font-size: 13px; font-weight: 700; }
+.pay-check {
+  position: absolute; top: 10px; right: 10px; width: 24px; height: 24px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--leaf, #5b7a4e); color: #fff; font-weight: 900; font-size: 14px;
+}
+.coupon-pick { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.coupon-card {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 52px; padding: 12px 44px 12px 14px; text-align: left; border-radius: 16px;
+  background: var(--surface); color: var(--ink); border: 2px dashed var(--border);
+  box-shadow: none; font-family: var(--sans); font-weight: 800;
+}
+.coupon-card.on { border-style: solid; border-color: var(--leaf, #5b7a4e); background: #f3f7ec; }
+.coupon-empty {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 10px; padding: 12px 14px; border-radius: 16px;
+  background: var(--bg); border: 1px solid var(--border); font-weight: 700;
+}
+
+/* 模擬線上付款畫面（課堂示範）：全屏、品牌色、不收集帳密 */
+.pay-badge.pay-px { background: #005bac; }
+.pay-screen {
+  position: fixed; inset: 0; z-index: 90; background: var(--bg);
+  display: flex; flex-direction: column; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+.pay-screen-head {
+  padding: calc(28px + env(safe-area-inset-top)) 24px 24px; color: #fff;
+  display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center;
+}
+.pay-head-line_pay { background: #06c755; }
+.pay-head-pxpay_plus { background: #005bac; }
+.pay-head-jkopay { background: #e4572e; }
+.pay-screen-brand { font-size: 30px; font-weight: 900; letter-spacing: .5px; }
+.pay-screen-sub { font-size: 15px; font-weight: 800; opacity: .92; }
+.pay-screen-body {
+  width: min(480px, 100%); margin: 0 auto; padding: 28px 24px calc(28px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: stretch; text-align: center;
+}
+.pay-screen-amount { font-family: var(--serif); font-size: 52px; font-weight: 900; line-height: 1.15; margin: 4px 0 20px; }
+.pay-screen-info {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  padding: 16px; display: flex; flex-direction: column; gap: 10px; text-align: left; margin-bottom: 24px;
+}
+.pay-screen-info strong { text-align: right; }
+.pay-confirm-btn {
+  min-height: 58px; border-radius: 16px; color: #fff; font-size: 18px; font-weight: 900;
+  border: none; width: 100%;
+}
+.pay-confirm-btn:disabled { opacity: .55; }
+.pay-cancel-btn { min-height: 52px; margin-top: 12px; width: 100%; }
+.pay-demo-note { margin-top: 18px; color: var(--dim); font-size: 13px; font-weight: 700; }
+.pay-processing { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0 8px; font-weight: 900; }
+.pay-spinner {
+  width: 46px; height: 46px; border-radius: 50%;
+  border: 5px solid var(--border); border-top-color: var(--leaf, #5b7a4e);
+  animation: pay-spin .8s linear infinite;
+}
+@keyframes pay-spin { to { transform: rotate(360deg); } }

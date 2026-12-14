@@ -10,6 +10,49 @@ import { BoltIcon, ClockIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon 
 
 const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a', '#8a5aa8'];
 
+/**
+ * 彈窗開啟時鎖定背景捲動（iOS Safari 有效版）：
+ * body 改 position:fixed 並以負 top 保留捲動位置，關閉後還原、不跳回頂部。
+ * 模組層級計數支援彈窗疊彈窗（例如結帳上再開登入），全部關閉才解鎖。
+ */
+let scrollLockCount = 0;
+let savedScrollY = 0;
+let savedBodyStyle: Record<string, string> = {};
+export function useBodyScrollLock(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    if (scrollLockCount === 0) {
+      savedScrollY = window.scrollY;
+      const s = document.body.style;
+      savedBodyStyle = {
+        position: s.position, top: s.top, left: s.left, right: s.right,
+        width: s.width, overflow: s.overflow, overscrollBehavior: s.overscrollBehavior,
+      };
+      s.position = 'fixed';
+      s.top = `-${savedScrollY}px`;
+      s.left = '0';
+      s.right = '0';
+      s.width = '100%';
+      s.overflow = 'hidden';
+      s.overscrollBehavior = 'none';
+    }
+    scrollLockCount += 1;
+    return () => {
+      scrollLockCount -= 1;
+      if (scrollLockCount > 0) return;
+      const s = document.body.style;
+      s.position = savedBodyStyle.position ?? '';
+      s.top = savedBodyStyle.top ?? '';
+      s.left = savedBodyStyle.left ?? '';
+      s.right = savedBodyStyle.right ?? '';
+      s.width = savedBodyStyle.width ?? '';
+      s.overflow = savedBodyStyle.overflow ?? '';
+      s.overscrollBehavior = savedBodyStyle.overscrollBehavior ?? '';
+      window.scrollTo(0, savedScrollY);
+    };
+  }, [active]);
+}
+
 /** 各分類份數橫條（少字多圖） */
 export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
   const rows = categoryBreakdown(orders, CATEGORIES);
@@ -127,6 +170,7 @@ export function SustainabilityCard({ stats, daily, orders, products, categoryTit
   products?: Product[]; categoryTitle?: string;
 }) {
   const [open, setOpen] = useState(false);
+  useBodyScrollLock(open);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
@@ -288,6 +332,7 @@ export function ConfirmModal({ title, message, confirmLabel, busy, onCancel, onC
   title: string; message: string; confirmLabel: string; busy?: boolean;
   onCancel: () => void; onConfirm: () => void;
 }) {
+  useBodyScrollLock(true);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onCancel(); };
     window.addEventListener('keydown', onKey);
@@ -320,6 +365,7 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useBodyScrollLock(true);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

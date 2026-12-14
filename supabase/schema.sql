@@ -58,6 +58,8 @@ create table if not exists public.orders (
   discount_amount int not null default 0,
   coupon_id uuid,  -- FK 在 coupons 建表後補（見下方）
   points_earned int not null default 0,
+  payment_method text not null default 'pay_at_store',  -- line_pay/pxpay_plus/jkopay/pay_at_store（行動支付為示範）
+  payment_status text not null default 'pay_at_store',  -- demo_paid/pay_at_store
   pickup_code text not null,
   created_at timestamptz not null default now(),
   completed_at timestamptz
@@ -104,6 +106,8 @@ create table if not exists public.coupons (
 alter table public.orders add column if not exists discount_amount int not null default 0;
 alter table public.orders add column if not exists points_earned int not null default 0;
 alter table public.orders add column if not exists coupon_id uuid;
+alter table public.orders add column if not exists payment_method text not null default 'pay_at_store';
+alter table public.orders add column if not exists payment_status text not null default 'pay_at_store';
 do $$ begin
   alter table public.orders add constraint orders_coupon_fk
     foreign key (coupon_id) references public.coupons(id) on delete set null;
@@ -204,7 +208,8 @@ end $$;
 
 -- ---------- RPC：下單（原子扣庫存＋可套用折價券，防重複使用） ----------
 drop function if exists public.place_order(uuid, jsonb);
-create or replace function public.place_order(p_store_id uuid, p_items jsonb, p_coupon_id uuid default null)
+drop function if exists public.place_order(uuid, jsonb, uuid);
+create or replace function public.place_order(p_store_id uuid, p_items jsonb, p_coupon_id uuid default null, p_payment_method text default 'pay_at_store')
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_customer public.profiles;
@@ -219,6 +224,9 @@ begin
   select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
   if not found then raise exception '請先以消費者帳號登入再下單'; end if;
   if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
+  if p_payment_method is null or p_payment_method not in ('line_pay', 'pxpay_plus', 'jkopay', 'pay_at_store') then
+    p_payment_method := 'pay_at_store';
+  end if;
 
   if p_coupon_id is not null then
     select * into v_coupon from public.coupons where id = p_coupon_id for update;
@@ -231,10 +239,12 @@ begin
     end if;
   end if;
 
-  insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
+  insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, payment_method, payment_status)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'))
+          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          p_payment_method,
+          case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end)
   returning * into v_order;
 
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -271,7 +281,8 @@ begin
    where id = v_order.id returning * into v_order;
   return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
                             'pickup_code', v_order.pickup_code, 'total', v_order.total,
-                            'discount_amount', v_discount);
+                            'discount_amount', v_discount, 'payment_method', v_order.payment_method,
+                            'payment_status', v_order.payment_status);
 end $$;
 
 -- ---------- RPC：取消訂單（庫存加回；折價券退回） ----------

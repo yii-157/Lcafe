@@ -36,6 +36,32 @@ export interface Product {
 
 export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'completed' | 'cancelled';
 
+/** 付款方式（行動支付為課堂示範，未串接真實金流扣款） */
+export type PaymentMethod = 'line_pay' | 'pxpay_plus' | 'jkopay' | 'pay_at_store';
+/** 含舊訂單的歷史值（apple_pay/jko_pay/onsite）容錯顯示，不會壞掉 */
+export const PAYMENT_LABEL: Record<string, string> = {
+  line_pay: 'LINE Pay',
+  pxpay_plus: '全支付',
+  jkopay: '街口支付',
+  pay_at_store: '現場支付',
+  apple_pay: 'Apple Pay',
+  jko_pay: '街口支付',
+  onsite: '現場支付',
+};
+export function paymentLabel(method?: string | null): string {
+  return (method && PAYMENT_LABEL[method]) || '現場支付';
+}
+export function isOnlinePayment(method?: string | null): boolean {
+  return method === 'line_pay' || method === 'pxpay_plus' || method === 'jkopay';
+}
+/** 付款狀態文字：行動支付線上完成（示範）；現場支付取餐時付款 */
+export function paymentStatusLabel(method?: string | null, status?: string | null): string {
+  if (status === 'demo_paid') return '已線上付款（示範）';
+  if (status === 'pay_at_store') return '取餐時付款';
+  if (!method || method === 'pay_at_store' || method === 'onsite') return '取餐時付款';
+  return '已線上付款（示範）';
+}
+
 export interface OrderItem {
   id: string;
   order_id: string;
@@ -57,6 +83,8 @@ export interface Order {
   discount_amount?: number | null; // 折價券折抵金額
   coupon_id?: string | null;
   points_earned?: number | null; // 完成取貨後獲得的點數
+  payment_method?: string | null; // 付款方式（舊訂單可能沒有）
+  payment_status?: string | null; // demo_paid=示範付款 / pay_at_store=取餐時付款
   pickup_code: string;
   created_at: string;
   completed_at: string | null;
