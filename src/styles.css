@@ -792,3 +792,18 @@ td button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
   background: var(--terra); color: #fff8ec; font-size: 12px; font-weight: 900; white-space: nowrap;
 }
 .product-row.unavailable-row { border-color: rgba(201, 111, 74, .65); background: #fdf1e4; }
+
+/* 商品卡整張可點進詳情（外面不直接加入購物車） */
+.product-clickable { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .12s ease-out; }
+.product-clickable:active { transform: scale(.985); }
+.product-clickable:focus-visible { outline: 3px solid var(--terra); outline-offset: 2px; }
+.in-cart-badge {
+  position: absolute; bottom: 12px; left: 12px; background: var(--leaf); color: #fff;
+  font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 999px;
+  box-shadow: 0 6px 14px rgba(61, 39, 22, .25);
+}
+.detail-hint {
+  margin-top: auto; padding-top: 14px; display: flex; justify-content: space-between; align-items: center;
+  font-size: 13px; font-weight: 800; color: var(--dim);
+}
+.detail-hint-go { color: var(--terra); font-weight: 900; }
