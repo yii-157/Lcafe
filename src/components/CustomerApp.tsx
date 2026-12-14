@@ -40,6 +40,13 @@ export default function CustomerApp() {
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
+  const productListRef = useRef<HTMLDivElement | null>(null);
+  // 切換分店/分類後捲到第一項商品（等列表重繪後再捲，初次載入不觸發）
+  function scrollToFirstProduct() {
+    window.setTimeout(() => {
+      productListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
   function showToast(msg: string) {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
@@ -243,7 +250,7 @@ export default function CustomerApp() {
             <section className="hero">
               <div>
                 <h1>今天的好食物，別讓它被丟掉。</h1>
-                <p>打烊前 1 小時取餐，惜食價帶回家。</p>
+                <p>打烊前 1 小時取餐。</p>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
@@ -264,14 +271,14 @@ export default function CustomerApp() {
                   <input placeholder="搜尋商品…" value={query}
                     onChange={(e) => setQuery(e.target.value)} aria-label="搜尋商品" />
                 </div>
-                <select className="store-select" value={storeFilter} onChange={(e) => setStoreFilter(e.target.value)} aria-label="選擇門市">
+                <select className="store-select" value={storeFilter} onChange={(e) => { setStoreFilter(e.target.value); scrollToFirstProduct(); }} aria-label="選擇門市">
                   <option value="all">全部門市</option>
                   {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </div>
               <div className="chips">
                 {['全部', ...CATEGORIES].map((c) => (
-                  <button key={c} className={`chip ${category === c ? 'on' : ''}`} onClick={() => setCategory(c)}>{c}</button>
+                  <button key={c} className={`chip ${category === c ? 'on' : ''}`} onClick={() => { setCategory(c); scrollToFirstProduct(); }}>{c}</button>
                 ))}
               </div>
             </div>
@@ -292,13 +299,13 @@ export default function CustomerApp() {
               </div>
             )}
             {data.loading ? <p className="muted" style={{ marginTop: 20 }}>載入中…</p> : visible.length === 0 ? (
-              <div className="empty-note">
+              <div className="empty-note product-list-anchor" ref={productListRef}>
                 <div className="big">目前沒有符合的商品</div>
                 <p>可購買的惜食都賣完或過保存時限了，晚一點再來看看。</p>
               </div>
             ) : (
               <>
-                <div className="spread section-title">
+                <div className="spread section-title product-list-anchor" ref={productListRef}>
                   <h2>今天的惜食</h2>
                   <span className="muted">共 {visible.length} 項・{visible.reduce((n, x) => n + x.stock, 0)} 份</span>
                 </div>
@@ -440,7 +447,7 @@ export default function CustomerApp() {
                   <p className="store-line"><ClockIcon size={16} />打烊 {s.closing_time.slice(0, 5)}・{pk.shortLabel}</p>
                   <p className="store-line"><LeafIcon size={16} />今日惜食 {storeProducts.length} 項・{portions} 份</p>
                   <div className="row" style={{ marginTop: 12 }}>
-                    <button onClick={() => { setStoreFilter(s.id); setTab('home'); }}>看這家商品</button>
+                    <button onClick={() => { setStoreFilter(s.id); setTab('home'); scrollToFirstProduct(); }}>看這家商品</button>
                     <a className="btn-link ghost-link" href={mapsUrl} target="_blank" rel="noreferrer">
                       <MapPinIcon size={16} />導航
                     </a>
@@ -772,7 +779,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
             <span className="was">{nt(product.original_price)}</span>
           </span>
         </div>
-        {product.description && <p style={{ marginTop: 8 }}>{product.description}</p>}
+        {product.description && product.description !== '打烊前惜食價' && <p style={{ marginTop: 8 }}>{product.description}</p>}
         <div className="product-meta" style={{ marginTop: 12 }}>
           {pk && (
             <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>

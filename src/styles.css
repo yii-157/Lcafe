@@ -175,6 +175,8 @@ label { display: block; font-size: 14px; font-weight: 700; margin: 14px 0 6px; c
 .store-chip.on .chip-badge.zero { background: rgba(255, 248, 236, .18); }
 
 .section-title { margin: 14px 2px 12px; }
+/* 切換分店/分類捲到第一項商品：留出頂欄＋搜尋列高度，不被遮住 */
+.product-list-anchor { scroll-margin-top: 176px; }
 .section-title h2 { font-size: 20px; }
 .grid { display: grid; grid-template-columns: 1fr; gap: 18px; align-items: stretch; }
 @media (min-width: 640px) { .grid { grid-template-columns: repeat(2, 1fr); gap: 16px; } }
