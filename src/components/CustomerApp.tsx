@@ -4,7 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, COUPON_AMOUNT, Order, POINTS_PER_COUPON, POINTS_PER_PORTION, Product, STATUS_LABEL, Store } from '../lib/types';
 import {
   expiryInfo, foodInfo, impactFromOrders, last7DayPortions, levelFromPortions,
-  minutesUntilPickup, monthOrders, nt, oneDecimal, pickupInfo, taipeiDateLabel,
+  minutesUntilPickup, monthOrders, nt, oneDecimal, pickupInfo, taipeiDateLabel, taipeiDateStr,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles } from './shared';
 import {
@@ -22,7 +22,23 @@ const NAV: { id: Tab; label: string; icon: (size: number) => JSX.Element }[] = [
   { id: 'me', label: '我的', icon: (s) => <UserIcon size={s} /> },
 ];
 
+const CART_KEY = 'lcafe-cart';
 const NOTIFY_KEY = 'lcafe-notify-pickup';
+
+/** 購物車只保留當天（台北日期）：載入時若是隔日的舊購物車就清空 */
+function loadCart(): { items: Record<string, number>; cleared: boolean } {
+  try {
+    const raw = localStorage.getItem(CART_KEY);
+    if (!raw) return { items: {}, cleared: false };
+    const saved = JSON.parse(raw) as { date?: string; items?: Record<string, number> };
+    const items = saved.items ?? {};
+    if (saved.date !== taipeiDateStr()) {
+      localStorage.removeItem(CART_KEY);
+      return { items: {}, cleared: Object.keys(items).length > 0 };
+    }
+    return { items, cleared: false };
+  } catch { return { items: {}, cleared: false }; }
+}
 const NOTIFIED_KEY = 'lcafe-notified-orders';
 
 export default function CustomerApp() {
@@ -33,13 +49,24 @@ export default function CustomerApp() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
   const [storeFilter, setStoreFilter] = useState('all');
-  const [cart, setCart] = useState<Record<string, number>>({});
+  const [initialCart] = useState(loadCart);
+  const [cart, setCart] = useState<Record<string, number>>(initialCart.items);
+  const cartDateRef = useRef(taipeiDateStr());
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [successOrder, setSuccessOrder] = useState<{ orderNo: string; pickupCode: string; discount: number; points: number } | null>(null);
   const [couponId, setCouponId] = useState('');
   const [detail, setDetail] = useState<Product | null>(null);
   const [showAuth, setShowAuth] = useState(false);
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
+  // 彈窗關閉瞬間的幽靈點擊防護：關閉後 400ms 內不讓後方商品卡被誤觸
+  const suppressCardClickUntil = useRef(0);
+  function closeDetail() {
+    suppressCardClickUntil.current = Date.now() + 400;
+    setDetail(null);
+  }
   const productListRef = useRef<HTMLDivElement | null>(null);
   // 切換分店/分類後捲到第一項商品（等列表重繪後再捲，初次載入不觸發）
   function scrollToFirstProduct() {
@@ -52,6 +79,41 @@ export default function CustomerApp() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(''), 2200);
   }
+  // 載入時清掉隔日購物車要告知使用者
+  useEffect(() => {
+    if (initialCart.cleared) showToast('購物車已清空（隔日自動清除）');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // 購物車存 localStorage（附台北日期），重新整理/登入後保留
+  useEffect(() => {
+    try {
+      const items = Object.fromEntries(Object.entries(cart).filter(([, q]) => q > 0));
+      if (Object.keys(items).length === 0) localStorage.removeItem(CART_KEY);
+      else localStorage.setItem(CART_KEY, JSON.stringify({ date: cartDateRef.current, items }));
+    } catch { /* ignore */ }
+  }, [cart]);
+  // 頁面開著跨午夜（台北日期變更）也要清空購物車
+  useEffect(() => {
+    const today = taipeiDateStr();
+    if (today === cartDateRef.current) return;
+    cartDateRef.current = today;
+    setCart((c) => {
+      if (Object.values(c).some((q) => q > 0)) {
+        window.setTimeout(() => showToast('購物車已清空（隔日自動清除）'), 0);
+      }
+      return {};
+    });
+    setCouponId('');
+    setShowCheckout(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick]);
+  // 彈窗開啟時鎖住背景捲動，背景商品不可點（遮罩攔截）
+  useEffect(() => {
+    if (!showCheckout && !detail && !showAuth && !successOrder) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [showCheckout, detail, showAuth, successOrder]);
   const [busy, setBusy] = useState(false);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
@@ -163,12 +225,13 @@ export default function CustomerApp() {
   async function checkout() {
     if (!supabase || cartItems.length === 0) return;
     if (cartUnavailable.length > 0) {
-      setNotice(`「${cartUnavailable[0].product.name}」已賣完或已過保存時限，請先從購物車移除再結帳。`);
+      setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完或已過保存時限，請先移除再結帳。`);
       return;
     }
     if (!profile) { setShowAuth(true); return; }
     setBusy(true);
     setNotice('');
+    setCheckoutError('');
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
     let { data: result, error } = await supabase.rpc('place_order', {
       p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
@@ -180,15 +243,18 @@ export default function CustomerApp() {
       }));
     }
     setBusy(false);
-    if (error) { setNotice(`下單失敗：${error.message}`); return; }
+    if (error) { setCheckoutError(`下單失敗：${error.message}`); return; }
     const order = Array.isArray(result) ? result[0] : result;
+    const earned = cartCount * POINTS_PER_PORTION;
     setCart({});
     setCouponId('');
     setDetail(null);
+    setShowCheckout(false);
     await data.refresh();
-    setTab('orders');
-    setNotice(`下單成功！訂單 ${order?.order_no ?? ''}，取貨碼 ${order?.pickup_code ?? ''}`
-      + `${discount > 0 ? `，已折抵 ${nt(discount)}` : ''}，請於取餐時段到店取貨。完成取貨可得 ${cartCount * POINTS_PER_PORTION} 點。`);
+    setSuccessOrder({
+      orderNo: order?.order_no ?? '', pickupCode: order?.pickup_code ?? '',
+      discount, points: earned,
+    });
   }
 
   async function redeemCoupon() {
@@ -319,7 +385,11 @@ export default function CustomerApp() {
                     return (
                       <article key={p.id} className="product product-clickable" role="button" tabIndex={0}
                         aria-label={`看 ${p.name} 詳情，點進去加入購物車`}
-                        onClick={() => setDetail(p)}
+                        onClick={(e) => {
+                          if (Date.now() < suppressCardClickUntil.current) return;
+                          if ((e.target as HTMLElement).closest('button, a, select, input')) return;
+                          setDetail(p);
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetail(p); }
                         }}>
@@ -356,67 +426,6 @@ export default function CustomerApp() {
                   })}
                 </div>
               </>
-            )}
-
-            {cartItems.length > 0 && (
-              <section className="card cart-card" id="cart">
-                <h2 style={{ fontSize: 20 }}>購物車（{storeById[cartStore!]?.name}）</h2>
-                {cartUnavailable.length > 0 && (
-                  <div className="alert-banner" role="alert" style={{ marginTop: 10 }}>
-                    有商品已賣完或已過保存時限，請先移除：
-                    {cartUnavailable.map((x) => x.product.name).join('、')}
-                    <button className="ghost" style={{ marginLeft: 10 }} onClick={() =>
-                      setCart((c) => {
-                        const next = { ...c };
-                        cartUnavailable.forEach((x) => { next[x.product.id] = 0; });
-                        return next;
-                      })}>一鍵移除</button>
-                  </div>
-                )}
-                {cartItems.map(({ product, qty }) => (
-                  <div key={product.id} className="spread" style={{ marginTop: 10 }}>
-                    <span>{product.name} × {qty}{!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}</span>
-                    <span className="row">
-                      <span>{nt(product.rescue_price * qty)}</span>
-                      <button className="ghost" style={{ minHeight: 40, padding: '7px 14px' }}
-                        onClick={() => setCart((c) => ({ ...c, [product.id]: 0 }))}>移除</button>
-                    </span>
-                  </div>
-                ))}
-                {cartStore && storeById[cartStore] && (
-                  <p className="pickup" style={{ marginTop: 10 }}>
-                    {pickupInfo(storeById[cartStore].closing_time).shortLabel}・{pickupInfo(storeById[cartStore].closing_time).countdownLabel}（打烊前 1 小時）
-                  </p>
-                )}
-                {profile && availableCoupons.length > 0 && (
-                  <div style={{ marginTop: 12 }}>
-                    <label htmlFor="coupon-select">折價券</label>
-                    <select id="coupon-select" value={couponId} onChange={(e) => setCouponId(e.target.value)}>
-                      <option value="">不使用折價券</option>
-                      {availableCoupons.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.title}（折 {nt(c.amount)}{c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : ''}）
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {discount > 0 && (
-                  <div className="spread" style={{ marginTop: 10 }}>
-                    <span>小計 {nt(cartTotal)}</span>
-                    <span className="coupon-off">折價券 −{nt(discount)}</span>
-                  </div>
-                )}
-                <div className="spread" style={{ marginTop: 14 }}>
-                  <strong>合計 {nt(payable)}</strong>
-                  <button disabled={busy} onClick={checkout} style={{ minHeight: 50, padding: '12px 26px' }}>
-                    {busy ? '下單中…' : profile ? '確認下單' : '登入後下單'}
-                  </button>
-                </div>
-                <p className="muted" style={{ marginTop: 8 }}>
-                  完成取貨每 1 份得 {POINTS_PER_PORTION} 點，{POINTS_PER_COUPON} 點可換 NT${COUPON_AMOUNT} 折價券。
-                </p>
-              </section>
             )}
 
             <PersonalImpactCard profile={profile} monthImpact={monthImpact} impact={impact}
@@ -649,12 +658,9 @@ export default function CustomerApp() {
         </main>
       )}
 
-      {cartItems.length > 0 && (
-        <button key={`${cartCount}-${payable}`} className="cart-bar cart-bar-pop" onClick={() => {
-          setTab('home');
-          window.setTimeout(() =>
-            document.getElementById('cart')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
-        }}>
+      {cartItems.length > 0 && !showCheckout && !successOrder && (
+        <button key={`${cartCount}-${payable}`} className="cart-bar cart-bar-pop"
+          onClick={(e) => { e.stopPropagation(); setCheckoutError(''); setShowCheckout(true); }}>
           <span><CartIcon size={18} /> {cartCount} 份・{nt(payable)}</span>
           <span>查看購物車・結帳 →</span>
         </button>
@@ -674,11 +680,128 @@ export default function CustomerApp() {
         ))}
       </nav>
 
+      {showCheckout && (
+        <div className="modal-back checkout-back" onClick={() => { suppressCardClickUntil.current = Date.now() + 400; setShowCheckout(false); }}>
+          <div className="modal checkout-modal" role="dialog" aria-modal="true" aria-label="結帳"
+            onClick={(e) => e.stopPropagation()}>
+            <button className="close-x" aria-label="關閉結帳"
+              onClick={() => { suppressCardClickUntil.current = Date.now() + 400; setShowCheckout(false); }}>✕</button>
+            <h2>結帳</h2>
+            {cartStore && storeById[cartStore] && (
+              <p className="checkout-store">
+                <StoreIcon />{storeById[cartStore].name}・
+                {pickupInfo(storeById[cartStore].closing_time).shortLabel}・
+                {pickupInfo(storeById[cartStore].closing_time).countdownLabel}
+              </p>
+            )}
+            {checkoutError && <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>{checkoutError}</div>}
+            {cartUnavailable.length > 0 && (
+              <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>
+                有商品已賣完或已過保存時限，請先移除：
+                {cartUnavailable.map((x) => x.product.name).join('、')}
+                <button className="ghost" style={{ marginLeft: 10 }} onClick={() =>
+                  setCart((c) => {
+                    const next = { ...c };
+                    cartUnavailable.forEach((x) => { next[x.product.id] = 0; });
+                    return next;
+                  })}>一鍵移除</button>
+              </div>
+            )}
+            {cartItems.length === 0 ? (
+              <div className="empty-note">
+                <div className="big">購物車是空的</div>
+                <p>去逛逛今日惜食，把好食物帶回家。</p>
+                <button style={{ marginTop: 14 }} onClick={() => setShowCheckout(false)}>繼續逛逛</button>
+              </div>
+            ) : (
+              <>
+                <div className="checkout-items">
+                  {cartItems.map(({ product, qty }) => (
+                    <div key={product.id} className="checkout-item">
+                      <div className="checkout-item-main">
+                        <span className="checkout-item-name">{product.name}
+                          {!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}
+                        </span>
+                        <span className="muted">{nt(product.rescue_price)} / 份</span>
+                      </div>
+                      <div className="qty-stepper checkout-qty">
+                        <button className="minus" aria-label={`減少 ${product.name}`}
+                          onClick={() => setCart((c) => ({ ...c, [product.id]: Math.max(0, qty - 1) }))}>−</button>
+                        <span className="qty-label">{qty}</span>
+                        <button className="plus" aria-label={`增加 ${product.name}`}
+                          disabled={!purchasable(product) || qty >= product.stock}
+                          onClick={() => setCart((c) => ({ ...c, [product.id]: Math.min(product.stock, qty + 1) }))}>＋</button>
+                      </div>
+                      <span className="checkout-item-total">{nt(product.rescue_price * qty)}</span>
+                      <button className="ghost checkout-remove" aria-label={`移除 ${product.name}`}
+                        onClick={() => setCart((c) => ({ ...c, [product.id]: 0 }))}>移除</button>
+                    </div>
+                  ))}
+                </div>
+                {profile && availableCoupons.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <label htmlFor="coupon-select">折價券</label>
+                    <select id="coupon-select" value={couponId} onChange={(e) => setCouponId(e.target.value)}>
+                      <option value="">不使用折價券</option>
+                      {availableCoupons.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}（折 {nt(c.amount)}{c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : ''}）
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="checkout-totals">
+                  <div className="spread"><span>小計</span><span>{nt(cartTotal)}</span></div>
+                  {discount > 0 && (
+                    <div className="spread"><span>折價券折抵</span><span className="coupon-off">−{nt(discount)}</span></div>
+                  )}
+                  <div className="spread checkout-payable"><span>實付</span><strong>{nt(payable)}</strong></div>
+                </div>
+                <p className="muted" style={{ marginTop: 8 }}>
+                  完成取貨每 1 份得 {POINTS_PER_PORTION} 點，{POINTS_PER_COUPON} 點可換 NT${COUPON_AMOUNT} 折價券。
+                  購物車只保留當天，隔日自動清空。
+                </p>
+                <div className="checkout-actions">
+                  <button className="ghost" onClick={() => setShowCheckout(false)}>繼續逛逛</button>
+                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0}
+                    onClick={(e) => { e.stopPropagation(); checkout(); }}>
+                    {busy ? '下單中…' : profile ? `確認結帳・${nt(payable)}` : '登入後結帳'}
+                  </button>
+                </div>
+                {!profile && <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>登入後購物車會保留，不用重選。</p>}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {successOrder && (
+        <div className="modal-back" onClick={() => setSuccessOrder(null)}>
+          <div className="modal success-modal" role="dialog" aria-modal="true" aria-label="下單成功"
+            onClick={(e) => e.stopPropagation()}>
+            <button className="close-x" aria-label="關閉" onClick={() => setSuccessOrder(null)}>✕</button>
+            <h2>下單成功！</h2>
+            <p className="muted" style={{ marginTop: 6 }}>訂單 {successOrder.orderNo}，請於取餐時段到店取貨。</p>
+            <div className="success-code">
+              <span>取貨碼</span>
+              <strong>{successOrder.pickupCode}</strong>
+            </div>
+            {successOrder.discount > 0 && <p className="coupon-off" style={{ textAlign: 'center' }}>已折抵 {nt(successOrder.discount)}</p>}
+            <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨可得 {successOrder.points} 點。</p>
+            <div className="checkout-actions">
+              <button className="ghost" onClick={() => setSuccessOrder(null)}>繼續逛逛</button>
+              <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setTab('orders'); window.scrollTo({ top: 0 }); }}>
+                看我的訂單
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {detail && (
         <ProductDetail product={detail} store={storeById[detail.store_id]}
           inCart={cart[detail.id] ?? 0}
-          onClose={() => setDetail(null)}
-          onAdd={(qty) => { if (addToCart(detail, qty)) setDetail(null); }} />
+          onClose={closeDetail}
+          onAdd={(qty) => { if (addToCart(detail, qty)) closeDetail(); }} />
       )}
       {showAuth && <CustomerAuthModal onClose={() => setShowAuth(false)} onDone={() => data.refresh()} />}
       {cancelTarget && (
