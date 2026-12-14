@@ -62,8 +62,12 @@ export default function MerchantApp() {
         {(o.order_items ?? []).map((it) => (
           <div key={it.id} className="spread"><span>{it.name_snapshot} × {it.qty}</span><span>{nt(it.price * it.qty)}</span></div>
         ))}
+        {(o.discount_amount ?? 0) > 0 && (
+          <div className="spread"><span>折價券</span><span className="coupon-off">−{nt(o.discount_amount ?? 0)}</span></div>
+        )}
         <div className="spread" style={{ marginTop: 6 }}>
           <span>合計 <span className="amount">{nt(o.total)}</span></span>
+          {(o.points_earned ?? 0) > 0 && <span className="muted">已發 {o.points_earned} 點</span>}
         </div>
         <OrderTimeline order={o} compact />
         {pk?.urgent && o.status !== 'completed' && o.status !== 'cancelled' && (
@@ -434,6 +438,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   const [form, setForm] = useState({
     id: '', store_id: profileStoreId ?? stores[0]?.id ?? '', name: '', category: CATEGORIES[0] as string,
     description: '', original_price: 110, rescue_price: 65, stock: 5,
+    ingredients: '', allergens: '', serving: '', calories: '' as string,
     shelfLife: 'closing' as ShelfLifeChoice | 'keep',
   });
   const [showForm, setShowForm] = useState(false);
@@ -471,6 +476,9 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       store_id: form.store_id, name: form.name.trim(), category: form.category,
       description: form.description, original_price: Number(form.original_price),
       rescue_price: Number(form.rescue_price), stock: Number(form.stock),
+      ingredients: form.ingredients.trim(), allergens: form.allergens.trim(),
+      serving: form.serving.trim(),
+      calories: form.calories === '' ? null : Number(form.calories),
     };
     if (form.shelfLife !== 'keep') {
       payload.expires_at = expiryFromChoice(form.shelfLife, closing);
@@ -479,17 +487,17 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       ? await supabase.from('products').update(payload).eq('id', form.id)
       : await supabase.from('products').insert({ ...payload, is_on_shelf: true });
     let expiryNote = '';
-    if (error && /expires_at/.test(error.message)) {
-      // 資料庫還沒跑 add-blindbag.sql：先存其他欄位，保存時限之後補
-      const { expires_at: _drop, ...rest } = payload;
+    if (error && /expires_at|ingredients|allergens|serving|calories/.test(error.message)) {
+      // 資料庫還沒跑升級 SQL：先存其他欄位，保存時限/成分之後補
+      const { expires_at: _drop, ingredients: _i, allergens: _a, serving: _s, calories: _c, ...rest } = payload;
       ({ error } = form.id
         ? await supabase.from('products').update(rest).eq('id', form.id)
         : await supabase.from('products').insert({ ...rest, is_on_shelf: true }));
-      if (!error) expiryNote = '（保存時限未存：請先在 Supabase 執行 add-blindbag.sql）';
+      if (!error) expiryNote = '（保存時限/成分未存：請先在 Supabase 執行 add-blindbag.sql 與 add-points.sql）';
     }
     setNotice(error ? `儲存失敗：${error.message}`
       : `${form.id ? '商品已更新' : '商品已開始販售'}${expiryNote}`);
-    setForm({ ...form, id: '', name: '', description: '', stock: 5, shelfLife: 'closing' });
+    setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', serving: '', calories: '', shelfLife: 'closing' });
     if (!error) setShowForm(false);
     await refresh();
   }
@@ -499,7 +507,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       <div className="spread">
         <h2 className="admin-title">商品管理</h2>
         <button className="brown" onClick={() => {
-          setForm({ ...form, id: '', name: '', description: '', stock: 5, shelfLife: 'closing',
+          setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', serving: '', calories: '', shelfLife: 'closing',
             store_id: storeFilter !== 'all' ? storeFilter : (profileStoreId ?? stores[0]?.id ?? ''),
             category: category !== 'all' ? category : form.category });
           setShowForm(!showForm);
@@ -548,10 +556,21 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
         </div>
         <label>商品說明</label>
         <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="今日現烤，售完為止" />
+        <label>成分（消費者詳情頁顯示）</label>
+        <input value={form.ingredients} onChange={(e) => setForm({ ...form, ingredients: e.target.value })} placeholder="麵粉、奶油、雞蛋、牛奶、糖" />
+        <label>過敏原</label>
+        <input value={form.allergens} onChange={(e) => setForm({ ...form, allergens: e.target.value })} placeholder="麩質、蛋、奶" />
+        <div className="row">
+          <div style={{ flex: 1, minWidth: 140 }}><label>份量</label>
+            <input value={form.serving} onChange={(e) => setForm({ ...form, serving: e.target.value })} placeholder="1 份・約 120g" /></div>
+          <div style={{ flex: 1, minWidth: 140 }}><label>熱量（kcal，估算）</label>
+            <input type="number" value={form.calories} onChange={(e) => setForm({ ...form, calories: e.target.value })} placeholder="320" /></div>
+        </div>
+        <p className="muted" style={{ marginTop: 6 }}>成分/過敏原沒填時，消費者端會先顯示該分類的常見內容提示。</p>
         
         <button className="brown" style={{ marginTop: 12 }} onClick={save}>{form.id ? '儲存修改' : '開始販售'}</button>
         {form.id && <button className="ghost" style={{ marginLeft: 8 }}
-          onClick={() => { setForm({ ...form, id: '', name: '', description: '' }); setShowForm(false); }}>取消編輯</button>}
+          onClick={() => { setForm({ ...form, id: '', name: '', description: '', ingredients: '', allergens: '', serving: '', calories: '' }); setShowForm(false); }}>取消編輯</button>}
       </section>
       )}
 
@@ -617,6 +636,8 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
                     id: p.id, store_id: p.store_id, name: p.name, category: p.category,
                     description: p.description, original_price: p.original_price,
                     rescue_price: p.rescue_price, stock: p.stock, shelfLife: 'keep',
+                    ingredients: p.ingredients ?? '', allergens: p.allergens ?? '',
+                    serving: p.serving ?? '', calories: p.calories != null ? String(p.calories) : '',
                   });
                   setShowForm(true);
                   window.scrollTo({ top: 0, behavior: 'smooth' });

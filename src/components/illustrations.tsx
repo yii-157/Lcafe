@@ -1,6 +1,6 @@
 /**
- * 商品圖片：每一分類一張統一的 AI 插畫（public/images/），同分類商品共用同一張圖，
- * 店家上架選分類即可預覽消費者看到的圖。全站無 emoji、無像素感 SVG 食物圖。
+ * 商品圖片：每一分類一張統一的寫實食物攝影風格圖片（public/images/），同分類商品共用同一張圖，
+ * 店家上架選分類即可預覽消費者看到的圖。全站無 emoji 當食物圖。
  */
 const CATEGORY_IMAGE: Record<string, string> = {
   '麵包糕點': '/images/category-bakery.webp',
@@ -27,13 +27,13 @@ export function ProductIllustration({ category, name }: { category: string; name
   );
 }
 
-/** 頁首小插圖（麵包糕點分類插畫） */
+/** 頁首小圖（麵包糕點分類照片） */
 export function HeroIllustration() {
   return (
     <img
       className="category-img"
       src={CATEGORY_IMAGE['麵包糕點']}
-      alt="烘焙惜食插圖"
+      alt="烘焙惜食餐點"
       loading="lazy"
       decoding="async"
     />
@@ -178,6 +178,42 @@ export function DocIcon({ size = 16 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 5 }}>
       <path d="M7 3.5h7L19 8v12.5H7Z" {...line} />
       <path d="M14 3.5V8h5M10 13h5M10 16.5h5" {...line} />
+    </svg>
+  );
+}
+
+export function MapPinIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11Z" {...line} />
+      <circle cx="12" cy="10" r="2.8" {...line} />
+    </svg>
+  );
+}
+
+export function UserIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.6" {...line} />
+      <path d="M5 20a7 7 0 0 1 14 0" {...line} />
+    </svg>
+  );
+}
+
+export function BellIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" {...line} />
+      <path d="M10 21a2.2 2.2 0 0 0 4 0" {...line} />
+    </svg>
+  );
+}
+
+export function TicketIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2.5 2.5 0 0 0 0 5v1a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1a2.5 2.5 0 0 0 0-5Z" {...line} />
+      <path d="M14 6v2M14 11v2M14 16v2" {...line} />
     </svg>
   );
 }

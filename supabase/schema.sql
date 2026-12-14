@@ -33,10 +33,18 @@ create table if not exists public.products (
   sold_count int not null default 0,
   is_on_shelf boolean not null default true,
   expires_at timestamptz,  -- 保存時限；null = 今日打烊前
+  ingredients text not null default '',  -- 成分（消費者詳情頁）
+  allergens text not null default '',    -- 過敏原
+  serving text not null default '',      -- 份量
+  calories int,                          -- 熱量 kcal（估算）
   created_at timestamptz not null default now()
 );
 -- 已有資料庫補欄位（重跑 schema 也安全）
 alter table public.products add column if not exists expires_at timestamptz;
+alter table public.products add column if not exists ingredients text not null default '';
+alter table public.products add column if not exists allergens text not null default '';
+alter table public.products add column if not exists serving text not null default '';
+alter table public.products add column if not exists calories int;
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -46,7 +54,10 @@ create table if not exists public.orders (
   store_id uuid not null references public.stores(id),
   status text not null default 'pending'
     check (status in ('pending','preparing','ready','completed','cancelled')),
-  total int not null default 0,
+  total int not null default 0,  -- 折價後實付
+  discount_amount int not null default 0,
+  coupon_id uuid,  -- FK 在 coupons 建表後補（見下方）
+  points_earned int not null default 0,
   pickup_code text not null,
   created_at timestamptz not null default now(),
   completed_at timestamptz
@@ -71,6 +82,33 @@ create table if not exists public.daily_listings (
   unique (store_id, listing_date)
 );
 
+-- 集點餘額（消費者只能讀自己的，寫入走 RPC；完成取貨每 1 份 10 點）
+create table if not exists public.customer_points (
+  customer_id uuid primary key references public.profiles(id) on delete cascade,
+  balance int not null default 0 check (balance >= 0),
+  updated_at timestamptz not null default now()
+);
+
+-- 折價券（50 點兌換 NT$20，效期 30 天）
+create table if not exists public.coupons (
+  id uuid primary key default gen_random_uuid(),
+  customer_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null default '惜食折價券',
+  amount int not null check (amount > 0),
+  status text not null default 'available' check (status in ('available', 'used', 'expired')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  used_at timestamptz,
+  used_order_id uuid references public.orders(id) on delete set null
+);
+alter table public.orders add column if not exists discount_amount int not null default 0;
+alter table public.orders add column if not exists points_earned int not null default 0;
+alter table public.orders add column if not exists coupon_id uuid;
+do $$ begin
+  alter table public.orders add constraint orders_coupon_fk
+    foreign key (coupon_id) references public.coupons(id) on delete set null;
+exception when duplicate_object then null; end $$;
+
 -- ---------- 輔助函式（RLS 用） ----------
 create or replace function public.my_role() returns text
 language sql stable security definer set search_path = public as
@@ -92,6 +130,8 @@ alter table public.products enable row level security;
 alter table public.orders enable row level security;
 alter table public.order_items enable row level security;
 alter table public.daily_listings enable row level security;
+alter table public.customer_points enable row level security;
+alter table public.coupons enable row level security;
 
 drop policy if exists stores_read on public.stores;
 create policy stores_read on public.stores for select using (true);
@@ -125,25 +165,71 @@ create policy order_items_read on public.order_items for select
 
 drop policy if exists daily_read on public.daily_listings;
 create policy daily_read on public.daily_listings for select using (true);
+drop policy if exists points_read on public.customer_points;
+create policy points_read on public.customer_points for select using (customer_id = auth.uid());
+drop policy if exists coupons_read on public.coupons;
+create policy coupons_read on public.coupons for select using (customer_id = auth.uid());
+
 drop policy if exists daily_write on public.daily_listings;
 create policy daily_write on public.daily_listings for all
   using (public.can_manage_store(store_id))
   with check (public.can_manage_store(store_id));
 
--- ---------- RPC：下單（原子扣庫存，避免最後一份被重複賣出） ----------
-create or replace function public.place_order(p_store_id uuid, p_items jsonb)
+-- ---------- RPC：50 點兌換 NT$20 折價券 ----------
+create or replace function public.redeem_coupon()
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_balance int;
+  v_coupon public.coupons;
+begin
+  if not exists (select 1 from public.profiles where id = auth.uid() and role = 'customer') then
+    raise exception '請先以消費者帳號登入';
+  end if;
+  insert into public.customer_points (customer_id, balance) values (auth.uid(), 0)
+  on conflict (customer_id) do nothing;
+  select balance into v_balance from public.customer_points
+   where customer_id = auth.uid() for update;
+  if v_balance < 50 then
+    raise exception '點數不足：目前 % 點，50 點才能換 NT$20 折價券', v_balance;
+  end if;
+  update public.customer_points
+     set balance = balance - 50, updated_at = now()
+   where customer_id = auth.uid();
+  insert into public.coupons (customer_id, title, amount, status, expires_at)
+  values (auth.uid(), '惜食折價券', 20, 'available', now() + interval '30 days')
+  returning * into v_coupon;
+  return jsonb_build_object('id', v_coupon.id, 'amount', v_coupon.amount,
+                            'balance', v_balance - 50, 'expires_at', v_coupon.expires_at);
+end $$;
+
+-- ---------- RPC：下單（原子扣庫存＋可套用折價券，防重複使用） ----------
+drop function if exists public.place_order(uuid, jsonb);
+create or replace function public.place_order(p_store_id uuid, p_items jsonb, p_coupon_id uuid default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_customer public.profiles;
   v_order public.orders;
   v_item jsonb;
   v_product public.products;
+  v_coupon public.coupons;
   v_total int := 0;
+  v_discount int := 0;
   v_qty int;
 begin
   select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
   if not found then raise exception '請先以消費者帳號登入再下單'; end if;
   if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
+
+  if p_coupon_id is not null then
+    select * into v_coupon from public.coupons where id = p_coupon_id for update;
+    if not found or v_coupon.customer_id <> v_customer.id then
+      raise exception '找不到這張折價券';
+    end if;
+    if v_coupon.status <> 'available' then raise exception '這張折價券已使用或已過期'; end if;
+    if v_coupon.expires_at is not null and v_coupon.expires_at <= now() then
+      raise exception '這張折價券已過期';
+    end if;
+  end if;
 
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
@@ -154,12 +240,11 @@ begin
   for v_item in select * from jsonb_array_elements(p_items) loop
     v_qty := (v_item->>'qty')::int;
     if v_qty is null or v_qty <= 0 then raise exception '數量不正確'; end if;
-    -- 條件式更新：庫存足夠才扣，扣不到就整筆 rollback
     update public.products
        set stock = stock - v_qty, sold_count = sold_count + v_qty
      where id = (v_item->>'product_id')::uuid
        and store_id = p_store_id and is_on_shelf and stock >= v_qty
-       and (expires_at is null or expires_at > now())  -- 已過保存時限不可下單
+       and (expires_at is null or expires_at > now())
     returning * into v_product;
     if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
 
@@ -173,12 +258,23 @@ begin
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
 
-  update public.orders set total = v_total where id = v_order.id returning * into v_order;
+  if p_coupon_id is not null then
+    v_discount := least(v_coupon.amount, v_total);
+    update public.coupons
+       set status = 'used', used_at = now(), used_order_id = v_order.id
+     where id = v_coupon.id and status = 'available';
+    if not found then raise exception '這張折價券已使用或已過期'; end if;
+  end if;
+
+  update public.orders
+     set total = v_total - v_discount, discount_amount = v_discount, coupon_id = p_coupon_id
+   where id = v_order.id returning * into v_order;
   return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
-                            'pickup_code', v_order.pickup_code, 'total', v_order.total);
+                            'pickup_code', v_order.pickup_code, 'total', v_order.total,
+                            'discount_amount', v_discount);
 end $$;
 
--- ---------- RPC：取消訂單（庫存加回） ----------
+-- ---------- RPC：取消訂單（庫存加回；折價券退回） ----------
 create or replace function public.cancel_order(p_order_id uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare v_order public.orders; v_item record;
@@ -198,6 +294,11 @@ begin
        set sold_count = greatest(0, sold_count - v_item.qty)
      where store_id = v_order.store_id and listing_date = v_order.created_at::date;
   end loop;
+  if v_order.coupon_id is not null then
+    update public.coupons
+       set status = 'available', used_at = null, used_order_id = null
+     where id = v_order.coupon_id and used_order_id = p_order_id;
+  end if;
   update public.orders set status = 'cancelled' where id = p_order_id;
 end $$;
 
@@ -213,10 +314,13 @@ begin
   update public.orders set status = p_status where id = p_order_id;
 end $$;
 
--- ---------- RPC：取貨碼核銷 ----------
+-- ---------- RPC：取貨碼核銷（完成取貨發點：每 1 份 10 點，只發一次） ----------
 create or replace function public.verify_pickup(p_order_id uuid, p_code text)
 returns void language plpgsql security definer set search_path = public as $$
-declare v_order public.orders;
+declare
+  v_order public.orders;
+  v_portions int;
+  v_points int;
 begin
   select * into v_order from public.orders where id = p_order_id;
   if not found then raise exception '找不到訂單'; end if;
@@ -224,7 +328,23 @@ begin
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
   if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
   if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
-  update public.orders set status = 'completed', completed_at = now() where id = p_order_id;
+
+  select coalesce(sum(qty), 0) into v_portions
+    from public.order_items where order_id = p_order_id;
+  v_points := case when v_order.customer_id is null then 0 else v_portions * 10 end;
+
+  -- 條件式更新搶完成狀態，兩邊同時核銷也只會發一次點
+  update public.orders
+     set status = 'completed', completed_at = now(), points_earned = v_points
+   where id = p_order_id and status not in ('completed', 'cancelled');
+  if not found then raise exception '訂單已完成'; end if;
+
+  if v_points > 0 then
+    insert into public.customer_points (customer_id, balance)
+    values (v_order.customer_id, v_points)
+    on conflict (customer_id) do update
+      set balance = public.customer_points.balance + v_points, updated_at = now();
+  end if;
 end $$;
 
 -- ---------- RPC：平台永續統計（不含個人資料，公開可讀） ----------
@@ -255,4 +375,10 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.stores;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.coupons;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.customer_points;
 exception when duplicate_object then null; end $$;

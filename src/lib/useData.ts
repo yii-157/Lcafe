@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase';
-import { DailyListing, Order, PlatformStats, Product, Profile, Store } from './types';
+import { Coupon, DailyListing, Order, PlatformStats, Product, Profile, Store } from './types';
 
 export interface AppData {
   profile: Profile | null;
@@ -9,6 +9,8 @@ export interface AppData {
   orders: Order[];
   daily: DailyListing[];
   stats: PlatformStats | null;
+  points: number; // 消費者集點餘額（未跑 add-points.sql 時為 0）
+  coupons: Coupon[]; // 消費者折價券
   loading: boolean;
   refresh: () => Promise<void>;
   newOrderAlert: number; // 店家端：新待確認訂單提示計數
@@ -26,6 +28,8 @@ export function useData(): AppData {
   const [orders, setOrders] = useState<Order[]>([]);
   const [daily, setDaily] = useState<DailyListing[]>([]);
   const [stats, setStats] = useState<PlatformStats | null>(null);
+  const [points, setPoints] = useState(0);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [loading, setLoading] = useState(true);
   const [newOrderAlert, setNewOrderAlert] = useState(0);
   const prevPending = useRef<number | null>(null);
@@ -67,8 +71,20 @@ export function useData(): AppData {
         }
         prevPending.current = pending;
       }
+      if (prof.role === 'customer') {
+        // 集點/折價券（資料表還沒建時查詢會失敗，容錯顯示 0，不影響其他功能）
+        const [pt, cp] = await Promise.all([
+          supabase.from('customer_points').select('balance').eq('customer_id', prof.id).maybeSingle(),
+          supabase.from('coupons').select('*').eq('customer_id', prof.id).order('created_at', { ascending: false }),
+        ]);
+        setPoints((pt.data as { balance: number } | null)?.balance ?? 0);
+        setCoupons(((cp.data as Coupon[]) ?? []).filter(
+          (c) => c.status !== 'available' || !c.expires_at || new Date(c.expires_at) > new Date()));
+      } else { setPoints(0); setCoupons([]); }
     } else {
       setOrders([]);
+      setPoints(0);
+      setCoupons([]);
     }
     setLoading(false);
   }, []);
@@ -82,6 +98,8 @@ export function useData(): AppData {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, () => refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'coupons' }, () => refresh())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_points' }, () => refresh())
       .subscribe();
     const onFocus = () => refresh();
     window.addEventListener('focus', onFocus);
@@ -94,7 +112,7 @@ export function useData(): AppData {
   }, [refresh]);
 
   return {
-    profile, stores, products, orders, daily, stats, loading, refresh,
+    profile, stores, products, orders, daily, stats, points, coupons, loading, refresh,
     newOrderAlert, clearNewOrderAlert: () => setNewOrderAlert(0),
   };
 }

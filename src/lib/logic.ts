@@ -1,4 +1,4 @@
-import { COEFFICIENTS, DEFAULT_COEF, CO2_PER_TREE_YEAR, DailyListing, Order, Product, Store } from './types';
+import { CATEGORY_FOOD_INFO, COEFFICIENTS, DEFAULT_COEF, DEFAULT_FOOD_INFO, CO2_PER_TREE_YEAR, DailyListing, Order, Product, Store } from './types';
 
 /** 取得 Asia/Taipei 目前時間（時、分） */
 export function taipeiNow(): { h: number; m: number; label: string } {
@@ -284,4 +284,27 @@ export function categoryAdvice(products: Product[], categories: readonly string[
     if (stock >= 4) return { name, stock, sold, advice: '下次少進一點', tone: 'cut' as const };
     return { name, stock, sold, advice: '維持進貨', tone: 'keep' as const };
   }).sort((a, b) => b.stock - a.stock);
+}
+
+/** 今日取餐時段開始時刻（打烊前 1 小時，台北時間） */
+export function pickupStartInstant(closingTime: string): Date {
+  return new Date(taipeiClosingInstant(closingTime, 0).getTime() - 60 * 60000);
+}
+/** 距離取餐開始還有幾分鐘（負數 = 已開始） */
+export function minutesUntilPickup(closingTime: string): number {
+  return Math.floor((pickupStartInstant(closingTime).getTime() - Date.now()) / 60000);
+}
+
+export interface FoodInfo { ingredients: string; allergens: string; serving: string; calories: number | null; isDefault: boolean }
+/** 商品成分/過敏原/份量/熱量：店家有填用填的，沒填依分類給預設提示 */
+export function foodInfo(product: Product): FoodInfo {
+  const d = CATEGORY_FOOD_INFO[product.category] ?? DEFAULT_FOOD_INFO;
+  const has = Boolean(product.ingredients?.trim() || product.allergens?.trim());
+  return {
+    ingredients: product.ingredients?.trim() || d.ingredients,
+    allergens: product.allergens?.trim() || d.allergens,
+    serving: product.serving?.trim() || d.serving,
+    calories: product.calories ?? d.calories,
+    isDefault: !has,
+  };
 }

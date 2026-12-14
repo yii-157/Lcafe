@@ -27,6 +27,10 @@ export interface Product {
   sold_count: number;
   is_on_shelf: boolean;
   expires_at: string | null; // 保存時限；null = 今日打烊前（舊資料預設）
+  ingredients?: string | null; // 成分（舊資料可能沒有，前端依分類給預設提示）
+  allergens?: string | null; // 過敏原
+  serving?: string | null; // 份量，例如「1 份・約 120g」
+  calories?: number | null; // 熱量 kcal（估算）
   created_at: string;
 }
 
@@ -49,7 +53,10 @@ export interface Order {
   customer_name: string;
   store_id: string;
   status: OrderStatus;
-  total: number;
+  total: number; // 折價後實付金額
+  discount_amount?: number | null; // 折價券折抵金額
+  coupon_id?: string | null;
+  points_earned?: number | null; // 完成取貨後獲得的點數
   pickup_code: string;
   created_at: string;
   completed_at: string | null;
@@ -92,3 +99,30 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   completed: '已完成',
   cancelled: '已取消',
 };
+
+export interface Coupon {
+  id: string;
+  customer_id: string;
+  title: string;
+  amount: number;
+  status: 'available' | 'used' | 'expired';
+  created_at: string;
+  expires_at: string | null;
+  used_at: string | null;
+  used_order_id: string | null;
+}
+
+/** 集點規則：完成取貨每 1 份得 10 點，50 點兌換 NT$20 折價券（後端 RPC 需一致） */
+export const POINTS_PER_PORTION = 10;
+export const POINTS_PER_COUPON = 50;
+export const COUPON_AMOUNT = 20;
+
+/** 商品沒填成分/過敏原時的分類預設提示（避免詳情空白；正式標示以店家填寫為準） */
+export const CATEGORY_FOOD_INFO: Record<string, { ingredients: string; allergens: string; serving: string; calories: number }> = {
+  '麵包糕點': { ingredients: '麵粉、奶油、雞蛋、牛奶、糖、酵母', allergens: '麩質、蛋、奶', serving: '1 份・約 100g', calories: 320 },
+  '輕食三明治': { ingredients: '吐司或貝果、火腿或雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', serving: '1 份・約 180g', calories: 420 },
+  '甜點蛋糕': { ingredients: '麵粉、雞蛋、奶油、牛奶、糖、可可或焦糖', allergens: '麩質、蛋、奶', serving: '1 片・約 90g', calories: 350 },
+  '咖啡飲品': { ingredients: '咖啡豆、水（拿鐵另含牛奶）', allergens: '奶（拿鐵）；美式無常見過敏原', serving: '1 杯・約 360ml', calories: 120 },
+  '盲包': { ingredients: '隨機組合當日剩餘麵包、甜點或飲品，內容以取餐時為準', allergens: '可能含麩質、蛋、奶、堅果，過敏者請先詢問店員', serving: '1 袋・約 2–3 項', calories: 550 },
+};
+export const DEFAULT_FOOD_INFO = { ingredients: '成分請洽店員確認', allergens: '過敏原請洽店員確認', serving: '1 份', calories: 300 };
