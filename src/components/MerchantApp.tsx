@@ -33,6 +33,9 @@ export default function MerchantApp() {
   const todayOrders = orders.filter((o) => orderTaipeiDate(o) === today && o.status !== 'cancelled');
   const processing = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
   const boardProcessing = storeFilter === 'all' ? processing : processing.filter((o) => o.store_id === storeFilter);
+  // 販售中但消費者買不到（已賣完/已過保存時限）：消費者端不顯示，後台要提醒店家處理
+  const unavailable = products.filter((x) => x.is_on_shelf &&
+    (x.stock <= 0 || expiryInfo(x, storeById[x.store_id]).state === 'expired'));
 
   if (!profile || profile.role !== 'merchant') {
     return <MerchantLogin onDone={() => data.refresh()} />;
@@ -112,6 +115,7 @@ export default function MerchantApp() {
                 {t.icon()}
                 <span className="nav-full">{t.label}</span><span className="nav-short">{t.short}</span>
                 {t.id === 'orders' && processing.length > 0 && <span className="nav-badge">{processing.length}</span>}
+                {t.id === 'products' && unavailable.length > 0 && <span className="nav-badge">{unavailable.length}</span>}
               </button>
             ))}
           </nav>
@@ -128,6 +132,16 @@ export default function MerchantApp() {
         {tab === 'overview' && (
           <>
             <h2 className="admin-title">總覽</h2>
+            {unavailable.length > 0 && (
+              <div className="alert-banner unavailable-banner" role="alert">
+                有 {unavailable.length} 項商品已賣完或已過保存時限，消費者端看不到：
+                {unavailable.slice(0, 4).map((x) =>
+                  `${x.name}（${x.stock <= 0 ? '已賣完' : '已過保存時限'}）`).join('、')}
+                {unavailable.length > 4 ? ` 等 ${unavailable.length} 項` : ''}。
+                請到商品管理補貨、調整保存時限或下架。
+                <button className="ghost" style={{ marginLeft: 10 }} onClick={() => setTab('products')}>去處理</button>
+              </div>
+            )}
             <PickupCodePanel orders={orders} refresh={data.refresh} />
             <div className="kpis" style={{ marginTop: 16 }}>
               <div className="card kpi"><div className="kpi-label">今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
@@ -460,6 +474,8 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
         : 0);
   // 剩餘商品價格列表彙總（目前篩選範圍、販售中）
   const remaining = filtered.filter((p) => p.is_on_shelf);
+  const unavailableInBranch = branchProducts.filter((x) => x.is_on_shelf &&
+    (x.stock <= 0 || expiryInfo(x, storeById[x.store_id]).state === 'expired'));
   const remainPortions = remaining.reduce((s, p) => s + p.stock, 0);
   const remainOriginal = remaining.reduce((s, p) => s + p.original_price * p.stock, 0);
   const remainRescue = remaining.reduce((s, p) => s + p.rescue_price * p.stock, 0);
@@ -574,6 +590,14 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       </section>
       )}
 
+      {unavailableInBranch.length > 0 && (
+        <div className="alert-banner unavailable-banner" role="alert">
+          {unavailableInBranch.length} 項已賣完或已過保存時限，消費者端不顯示：
+          {unavailableInBranch.map((x) =>
+            `${x.name}（${x.stock <= 0 ? '已賣完' : '已過保存時限'}）`).join('、')}。
+          請補貨（＋份數）、編輯調整保存時限，或切換為未販售下架。
+        </div>
+      )}
       <StoreChips stores={stores} value={storeFilter} onChange={pickStore} counts={productCounts} />
       <div className="chips category-chips" role="group" aria-label="選擇分類">
         {(['all', ...CATEGORIES] as const).map((c) => (
@@ -608,10 +632,15 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
 
       <div className="product-list">
         {filtered.map((p) => (
-          <article key={p.id} className={`card product-row ${p.is_on_shelf ? '' : 'off'}`}>
+          <article key={p.id} className={`card product-row ${p.is_on_shelf ? '' : 'off'} ${
+            p.is_on_shelf && (p.stock <= 0 || expiryInfo(p, storeById[p.store_id]).state === 'expired')
+              ? 'unavailable-row' : ''}`}>
             <span className="product-thumb lg"><ProductIllustration category={p.category} /></span>
             <div className="product-main">
               <strong>{p.name}</strong>
+              {p.is_on_shelf && p.stock <= 0 && <span className="unavailable-tag">已賣完・消費者看不到</span>}
+              {p.is_on_shelf && p.stock > 0 && expiryInfo(p, storeById[p.store_id]).state === 'expired' &&
+                <span className="unavailable-tag">已過保存時限・消費者看不到</span>}
               <div className="muted">{storeById[p.store_id]?.name.replace('L咖啡廳 ', '')}</div>
               <div className="product-price">{nt(p.rescue_price)} <span className="muted">惜食價／原價 {nt(p.original_price)}</span></div>
               <div style={{ marginTop: 6 }}><ExpiryPill product={p} store={storeById[p.store_id]} /></div>

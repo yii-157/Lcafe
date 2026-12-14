@@ -38,6 +38,13 @@ export default function CustomerApp() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [showAuth, setShowAuth] = useState(false);
   const [notice, setNotice] = useState('');
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<number | undefined>(undefined);
+  function showToast(msg: string) {
+    setToast(msg);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2200);
+  }
   const [busy, setBusy] = useState(false);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
@@ -49,12 +56,15 @@ export default function CustomerApp() {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
+  // 已賣完／已過保存時限：消費者端直接不顯示（首頁/搜尋/分類/地圖統計都只算可購買）
+  const purchasable = (x: Product) =>
+    x.is_on_shelf && x.stock > 0 && expiryInfo(x, storeById[x.store_id]).state !== 'expired';
   const visible = products.filter((p) =>
-    p.is_on_shelf &&
+    purchasable(p) &&
     (category === '全部' || p.category === category) &&
     (storeFilter === 'all' || p.store_id === storeFilter) &&
     (p.name.includes(query) || p.description.includes(query)));
-  const onShelf = products.filter((p) => p.is_on_shelf);
+  const onShelf = products.filter(purchasable);
   const totalPortions = onShelf.reduce((n, p) => n + p.stock, 0);
 
   const cartItems = Object.entries(cart)
@@ -63,6 +73,7 @@ export default function CustomerApp() {
   const cartCount = cartItems.reduce((s, x) => s + x.qty, 0);
   const cartTotal = cartItems.reduce((s, x) => s + x.product.rescue_price * x.qty, 0);
   const cartStore = cartItems[0]?.product.store_id;
+  const cartUnavailable = cartItems.filter(({ product }) => !purchasable(product));
   const availableCoupons = coupons.filter((c) => c.status === 'available');
   const selectedCoupon = availableCoupons.find((c) => c.id === couponId) ?? null;
   const discount = selectedCoupon ? Math.min(selectedCoupon.amount, cartTotal) : 0;
@@ -126,17 +137,19 @@ export default function CustomerApp() {
     }
   }
 
-  function addToCart(p: Product) {
+  function addToCart(p: Product, qty = 1) {
     if (expiryInfo(p, storeById[p.store_id]).state === 'expired') {
-      setNotice(`「${p.name}」已過保存時限，不能下單。`);
+      showToast(`「${p.name}」已過保存時限，不能下單`);
       return;
     }
+    if (p.stock <= 0) { showToast(`「${p.name}」已賣完`); return; }
     if (cartStore && cartStore !== p.store_id) {
-      setNotice('購物車已有其他門市的商品，一次只能訂同一家門市，請先清空購物車。');
+      showToast('一次只能訂同一家門市，請先清空購物車');
       return;
     }
     setNotice('');
-    setCart((c) => ({ ...c, [p.id]: Math.min((c[p.id] ?? 0) + 1, p.stock) }));
+    setCart((c) => ({ ...c, [p.id]: Math.min((c[p.id] ?? 0) + qty, p.stock) }));
+    showToast(`已加入購物車：${p.name} × ${qty}`);
   }
   function decCart(p: Product) {
     setCart((c) => ({ ...c, [p.id]: Math.max(0, (c[p.id] ?? 0) - 1) }));
@@ -144,9 +157,8 @@ export default function CustomerApp() {
 
   async function checkout() {
     if (!supabase || cartItems.length === 0) return;
-    const expired = cartItems.find((x) => expiryInfo(x.product, storeById[x.product.store_id]).state === 'expired');
-    if (expired) {
-      setNotice(`「${expired.product.name}」已過保存時限，請先從購物車移除。`);
+    if (cartUnavailable.length > 0) {
+      setNotice(`「${cartUnavailable[0].product.name}」已賣完或已過保存時限，請先從購物車移除再結帳。`);
       return;
     }
     if (!profile) { setShowAuth(true); return; }
@@ -284,7 +296,7 @@ export default function CustomerApp() {
             {data.loading ? <p className="muted" style={{ marginTop: 20 }}>載入中…</p> : visible.length === 0 ? (
               <div className="empty-note">
                 <div className="big">目前沒有符合的商品</div>
-                <p>晚一點再來看看，打烊前通常會上架更多。</p>
+                <p>可購買的惜食都賣完或過保存時限了，晚一點再來看看。</p>
               </div>
             ) : (
               <>
@@ -301,7 +313,7 @@ export default function CustomerApp() {
                       ? Math.round((1 - p.rescue_price / p.original_price) * 100) : 0;
                     const inCart = cart[p.id] ?? 0;
                     return (
-                      <article key={p.id} className="product">
+                      <article key={p.id} className={`product ${expired || p.stock <= 0 ? 'unavailable' : ''}`}>
                         <button type="button" className="thumb thumb-btn" onClick={() => setDetail(p)}
                           aria-label={`看 ${p.name} 詳情`}>
                           <ProductIllustration name={p.name} category={p.category} />
@@ -331,17 +343,20 @@ export default function CustomerApp() {
                           </div>
                           <div className="add-btn">
                             {expired ? (
-                              <button className="soldout" disabled>已過保存時限</button>
+                              <><button className="soldout" disabled>已過保存時限・不能買</button>
+                              <p className="unavailable-note">這項已超過保存時間，店家重新上架後才能買。</p></>
                             ) : p.stock <= 0 ? (
-                              <button className="soldout" disabled>已賣完</button>
+                              <><button className="soldout" disabled>已賣完</button>
+                              <p className="unavailable-note">這項今天賣完了，看看其他惜食吧。</p></>
                             ) : inCart > 0 ? (
-                              <div className="qty-stepper">
+                              <div className="qty-stepper big">
                                 <button className="minus" aria-label="減少數量" onClick={() => decCart(p)}>−</button>
-                                <span className="qty-label">已選 {inCart} 份</span>
-                                <button className="plus" aria-label="增加數量" onClick={() => addToCart(p)}>＋</button>
+                                <span className="qty-label">已加入 {inCart} 份</span>
+                                <button className="plus" aria-label="增加數量" disabled={inCart >= p.stock}
+                                  onClick={() => addToCart(p)}>＋</button>
                               </div>
                             ) : (
-                              <button onClick={() => addToCart(p)}><CartIcon />加入購物車</button>
+                              <button className="add-big" onClick={() => addToCart(p)}>＋ 加入購物車</button>
                             )}
                           </div>
                         </div>
@@ -355,9 +370,21 @@ export default function CustomerApp() {
             {cartItems.length > 0 && (
               <section className="card cart-card" id="cart">
                 <h2 style={{ fontSize: 20 }}>購物車（{storeById[cartStore!]?.name}）</h2>
+                {cartUnavailable.length > 0 && (
+                  <div className="alert-banner" role="alert" style={{ marginTop: 10 }}>
+                    有商品已賣完或已過保存時限，請先移除：
+                    {cartUnavailable.map((x) => x.product.name).join('、')}
+                    <button className="ghost" style={{ marginLeft: 10 }} onClick={() =>
+                      setCart((c) => {
+                        const next = { ...c };
+                        cartUnavailable.forEach((x) => { next[x.product.id] = 0; });
+                        return next;
+                      })}>一鍵移除</button>
+                  </div>
+                )}
                 {cartItems.map(({ product, qty }) => (
                   <div key={product.id} className="spread" style={{ marginTop: 10 }}>
-                    <span>{product.name} × {qty}</span>
+                    <span>{product.name} × {qty}{!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}</span>
                     <span className="row">
                       <span>{nt(product.rescue_price * qty)}</span>
                       <button className="ghost" style={{ minHeight: 40, padding: '7px 14px' }}
@@ -406,10 +433,10 @@ export default function CustomerApp() {
           </main>
 
           {cartItems.length > 0 && (
-            <button className="cart-bar" onClick={() =>
+            <button key={cartCount} className="cart-bar cart-bar-pop" onClick={() =>
               document.getElementById('cart')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
-              <span>購物車 {cartCount} 份</span>
-              <span>{nt(payable)}・去結帳</span>
+              <span><CartIcon size={18} /> {cartCount} 份・{nt(payable)}</span>
+              <span>查看購物車・結帳 →</span>
             </button>
           )}
         </>
@@ -638,6 +665,7 @@ export default function CustomerApp() {
         </main>
       )}
 
+      {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="bottom-nav" aria-label="消費者主導覽">
         {NAV.map((n) => (
           <button key={n.id} className={`bottom-nav-item ${tab === n.id ? 'on' : ''}`}
@@ -656,7 +684,12 @@ export default function CustomerApp() {
         <ProductDetail product={detail} store={storeById[detail.store_id]}
           inCart={cart[detail.id] ?? 0}
           onClose={() => setDetail(null)}
-          onAdd={() => addToCart(detail)} onDec={() => decCart(detail)} />
+          onAdd={(qty) => addToCart(detail, qty)}
+          onGoCart={() => {
+            setDetail(null); setTab('home');
+            window.setTimeout(() =>
+              document.getElementById('cart')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+          }} />
       )}
       {showAuth && <CustomerAuthModal onClose={() => setShowAuth(false)} onDone={() => data.refresh()} />}
       {cancelTarget && (
@@ -721,10 +754,11 @@ function PersonalImpactCard({ profile, monthImpact, impact, onLogin, onOpen }: {
 }
 
 /** 商品詳情彈窗：大圖、價格、保存/取餐、成分、過敏原、份量/熱量、加入購物車 */
-function ProductDetail({ product, store, inCart, onClose, onAdd, onDec }: {
+function ProductDetail({ product, store, inCart, onClose, onAdd, onGoCart }: {
   product: Product; store?: Store; inCart: number;
-  onClose: () => void; onAdd: () => void; onDec: () => void;
+  onClose: () => void; onAdd: (qty: number) => void; onGoCart: () => void;
 }) {
+  const [qty, setQty] = useState(1);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -776,22 +810,32 @@ function ProductDetail({ product, store, inCart, onClose, onAdd, onDec }: {
         {info.isDefault && (
           <p className="muted" style={{ marginTop: 8 }}>成分與過敏原為分類常見內容提示，實際以門市標示為準；有過敏疑慮請先詢問店員。</p>
         )}
-        <div className="add-btn">
+        <button className="ghost" style={{ width: '100%', marginTop: 10 }} onClick={onClose}>繼續逛逛</button>
+        <div className="detail-add-bar">
           {expired ? (
-            <button className="soldout" disabled>已過保存時限</button>
+            <button className="soldout" disabled>已過保存時限・不能買</button>
           ) : product.stock <= 0 ? (
             <button className="soldout" disabled>已賣完</button>
-          ) : inCart > 0 ? (
-            <div className="qty-stepper">
-              <button className="minus" aria-label="減少數量" onClick={onDec}>−</button>
-              <span className="qty-label">已選 {inCart} 份</span>
-              <button className="plus" aria-label="增加數量" onClick={onAdd}>＋</button>
-            </div>
           ) : (
-            <button onClick={onAdd}><CartIcon />加入購物車</button>
+            <>
+              <div className="qty-stepper big detail-qty">
+                <button className="minus" aria-label="減少數量" disabled={qty <= 1}
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}>−</button>
+                <span className="qty-label">{qty} 份</span>
+                <button className="plus" aria-label="增加數量" disabled={qty >= product.stock - inCart}
+                  onClick={() => setQty((q) => Math.min(product.stock - inCart, q + 1))}>＋</button>
+              </div>
+              <button className="add-big detail-add-btn" disabled={inCart >= product.stock}
+                onClick={() => { onAdd(qty); onGoCart(); }}>
+                {inCart >= product.stock ? `已加入 ${inCart} 份（上限）`
+                  : `加入購物車・${nt(product.rescue_price * qty)}`}
+              </button>
+            </>
           )}
         </div>
-        <button className="ghost" style={{ width: '100%', marginTop: 10 }} onClick={onClose}>繼續逛逛</button>
+        {inCart > 0 && !expired && product.stock > 0 && (
+          <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>購物車已有 {inCart} 份</p>
+        )}
       </div>
     </div>
   );
