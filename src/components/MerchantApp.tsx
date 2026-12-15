@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   expiryFromChoice, expiryInfo, impactFromOrders, monthOrders, nt, oneDecimal,
   orderPickupInfo, orderTaipeiDate, productPickupRange, productUnavailableReason,
-  ShelfLifeChoice, taipeiDateLabel, taipeiDateStr,
+  ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, ExpiryPill, ListedSoldTrend, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard } from './shared';
+import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -39,7 +39,7 @@ export default function MerchantApp() {
     productUnavailableReason(x, storeById[x.store_id]) !== null);
 
   if (!profile || profile.role !== 'merchant') {
-    return <MerchantLogin onDone={() => data.refresh()} />;
+    return <MerchantLogin onDone={() => data.refresh()} loadError={data.loadError} onRetry={data.refresh} />;
   }
 
   async function advance(o: Order, status: OrderStatus) {
@@ -62,7 +62,7 @@ export default function MerchantApp() {
       <div key={o.id} className={`order-card ${pk?.urgent && o.status !== 'completed' ? 'urgent' : ''}`}>
         <div className="spread"><strong>{o.customer_name}</strong>
           <span className={`badge ${o.status === 'pending' ? 'warn' : o.status === 'preparing' ? 'amber' : o.status === 'cancelled' ? 'gray' : o.status === 'completed' ? 'done' : ''}`}>{STATUS_LABEL[o.status]}</span></div>
-        <p className="muted">{store?.name.replace('L咖啡廳 ', '')}</p>
+        <p className="muted">{storeShortName(store?.name)}</p>
         {(o.order_items ?? []).map((it) => (
           <div key={it.id} className="spread"><span>{it.name_snapshot} × {it.qty}</span><span>{nt(it.price * it.qty)}</span></div>
         ))}
@@ -135,6 +135,7 @@ export default function MerchantApp() {
             <button className="ghost" style={{ marginLeft: 10 }} onClick={() => { setStoreFilter('all'); setTab('orders'); data.clearNewOrderAlert(); }}>查看</button>
           </div>
         )}
+        {data.loadError && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
         {notice && <div className="alert-banner">{notice}</div>}
 
         {tab === 'overview' && (
@@ -506,7 +507,7 @@ function PickupQrPanel({ orders, stores, products, refresh }: {
   );
 }
 
-function MerchantLogin({ onDone }: { onDone: () => void }) {
+function MerchantLogin({ onDone, loadError, onRetry }: { onDone: () => void; loadError?: string | null; onRetry?: () => Promise<void> }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -517,14 +518,15 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
     setError('');
     setBusy(true);
     try {
-      const { error: e } = await supabase.auth.signInWithPassword({
+      const { error: e } = await withTimeout(supabase.auth.signInWithPassword({
         email: loginEmail,
         password: loginPassword,
-      });
+      }));
       if (e) throw e;
       onDone();
-    } catch {
-      setError(isDemo
+    } catch (err) {
+      setError(isTimeoutError(err) ? '連線逾時，請重新整理或稍後再試'
+        : isDemo
         ? '示範店家登入失敗，請確認已依 README 建立 merchant@lcafe.example 示範店家帳號，並完成 profiles 設定後再試一次。'
         : '登入失敗，請確認電子信箱與密碼是否正確，或聯絡平台管理員確認店家帳號是否已開通。');
     } finally {
@@ -537,6 +539,7 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
       <div className="card login-card">
         <div className="brand" style={{ marginBottom: 14 }}><span className="brand-mark">L</span><span className="brand-name">L咖啡廳門市後台</span></div>
         <h1>歡迎回來，今天也一起惜食。</h1>
+        {loadError && onRetry && <LoadErrorBanner message={loadError} onRetry={onRetry} />}
         
         <button
           type="button"
@@ -883,7 +886,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
               <strong>{p.name}</strong>
               {p.is_on_shelf && productUnavailableReason(p, storeById[p.store_id]) &&
                 <span className="unavailable-tag">{productUnavailableReason(p, storeById[p.store_id])}・消費者看不到</span>}
-              <div className="muted">{storeById[p.store_id]?.name.replace('L咖啡廳 ', '')}</div>
+              <div className="muted">{storeShortName(storeById[p.store_id]?.name)}</div>
               <div className="product-price">{nt(p.rescue_price)} <span className="muted">惜食價／原價 {nt(p.original_price)}</span></div>
               <div style={{ marginTop: 6 }}><ExpiryPill product={p} store={storeById[p.store_id]} /></div>
               <div className="muted" style={{ marginTop: 4 }}>{productPickupRange(p, storeById[p.store_id]).label}</div>
@@ -979,7 +982,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
       .reduce((s, d) => s + d.listed_count, 0);
     const sold7 = daily.filter((d) => d.store_id === st.id).slice(-7)
       .reduce((s, d) => s + d.sold_count, 0);
-    return { name: st.name.replace('L咖啡廳 ', ''), ...imp,
+    return { name: storeShortName(st.name), ...imp,
       rate: listed7 ? Math.round((sold7 / listed7) * 100) : 0 };
   }).filter((r) => r.portions > 0 || storeFilter !== 'all').sort((a, b) => b.portions - a.portions).slice(0, 20);
   const maxStore = Math.max(1, ...storeRows.map((r) => r.portions));
@@ -999,7 +1002,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
       const rows = dailyRange.filter((d) => d.store_id === st.id);
       const listed = rows.reduce((sum, d) => sum + d.listed_count, 0);
       const sold = rows.reduce((sum, d) => sum + d.sold_count, 0);
-      return { id: st.id, name: st.name.replace('L咖啡廳 ', ''), listed, sold,
+      return { id: st.id, name: storeShortName(st.name), listed, sold,
         left: Math.max(0, listed - sold), suggest: suggestPerDay(listed, sold) };
     }).filter((r) => r.listed > 0 || r.sold > 0 || storeFilter !== 'all');
   const leftoverCounts: Record<string, number> = { all: 0 };

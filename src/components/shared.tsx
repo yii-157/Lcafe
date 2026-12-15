@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { useCallback, useEffect, useState } from 'react';
+import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
   categoryAdvice, categoryBreakdown, dailyTrend, expiryInfo, last7DayPortions,
-  leftoverTop, oneDecimal, sellThrough, validateTaiwanMobile, weeklyTrend30,
+  leftoverTop, oneDecimal, sellThrough, storeShortName, validateTaiwanMobile, weeklyTrend30,
 } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
+import { NearbyStatus, UserLocation, formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { BoltIcon, ClockIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
 
 const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a', '#8a5aa8'];
@@ -53,6 +54,65 @@ export function useBodyScrollLock(active: boolean) {
   }, [active]);
 }
 
+/** 資料載入逾時/失敗提示：白話說明＋重試按鈕，不要無限載入 */
+export function LoadErrorBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <div className="alert-banner load-error-banner" role="alert">
+      <span>{message}</span>
+      <button className="ghost" disabled={retrying} style={{ marginLeft: 10 }}
+        onClick={async () => { setRetrying(true); try { await onRetry(); } finally { setRetrying(false); } }}>
+        {retrying ? '重試中…' : '重試'}
+      </button>
+    </div>
+  );
+}
+
+
+/**
+ * 附近門市定位：只在使用者點擊按鈕時才請求瀏覽器定位權限，
+ * 不一進站就跳權限。拒絕/不支援時維持原本搜尋與縣市篩選。
+ */
+export function useNearbyLocation() {
+  const [location, setLocation] = useState<UserLocation | null>(null);
+  const [status, setStatus] = useState<NearbyStatus>('idle');
+  const locate = useCallback(() => {
+    if (!('geolocation' in navigator)) { setStatus('unavailable'); return; }
+    setStatus('locating');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+        setStatus('ready');
+      },
+      (err) => setStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'error'),
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    );
+  }, []);
+  return { location, status, locate };
+}
+
+export function NearbyButton({ status, onLocate, compact = false }: {
+  status: NearbyStatus; onLocate: () => void; compact?: boolean;
+}) {
+  const label = status === 'locating' ? '定位中…'
+    : status === 'ready' ? '已依距離排序'
+    : '附近門市';
+  return (
+    <button type="button" className={`nearby-btn ${status === 'ready' ? 'on' : ''} ${compact ? 'compact' : ''}`}
+      onClick={onLocate} disabled={status === 'locating'} aria-label="用目前位置找附近門市">
+      📍 {label}
+    </button>
+  );
+}
+
+export function nearbyStatusMessage(status: NearbyStatus): string {
+  if (status === 'denied') return '定位權限未開啟，先用縣市或關鍵字找門市；想看附近分店可在瀏覽器設定允許定位。';
+  if (status === 'unavailable') return '這個瀏覽器不支援定位，先用縣市或關鍵字找門市。';
+  if (status === 'error') return '定位失敗，先用縣市或關鍵字找門市，或再按一次附近門市。';
+  if (status === 'ready') return '已依距離由近到遠排序；「約」表示以行政區中心估算的約略距離。';
+  return '';
+}
+
 /** 由地址推導縣市（stores.city 未匯入的舊資料也可用） */
 export function storeCity(store: Pick<Store, 'address' | 'city'>): string {
   if (store.city) return store.city;
@@ -71,31 +131,39 @@ export function filterStores(stores: Store[], city: string, query: string): Stor
  * 可搜尋門市選擇器：縣市篩選＋關鍵字搜尋，結果最多顯示 30 家，
  * 全台幾百家門市也不會一次渲染造成手機卡頓。
  */
-export function StoreSearchSelect({ stores, value, onChange, allowAll = false, counts, label = '選擇門市' }: {
+export function StoreSearchSelect({ stores, value, onChange, allowAll = false, counts, label = '選擇門市', nearby }: {
   stores: Store[];
   value: string;
   onChange: (v: string) => void;
   allowAll?: boolean;
   counts?: Record<string, number>;
   label?: string;
+  nearby?: { location: UserLocation | null; status: NearbyStatus; locate: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const [city, setCity] = useState('all');
   const [query, setQuery] = useState('');
   const cities = [...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  const results = filterStores(stores, city, query);
+  const filtered = filterStores(stores, city, query);
+  const results = nearby?.location ? sortStoresByDistance(filtered, nearby.location) : filtered.map((store) => ({ store, km: null, approximate: false }));
   const selected = stores.find((s) => s.id === value);
   const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); };
   return (
     <div className="store-picker">
       <button type="button" className="store-picker-btn" aria-label={label} aria-expanded={open}
         onClick={() => setOpen(!open)}>
-        <span>{value === 'all' && allowAll ? '全部門市' : selected ? selected.name.replace('L咖啡廳 ', '') : '選門市'}</span>
+        <span>{value === 'all' && allowAll ? '全部門市' : selected ? storeShortName(selected.name) : '選門市'}</span>
         {counts && <span className={`chip-badge ${(counts[value] ?? 0) === 0 ? 'zero' : ''}`}>{counts[value] ?? 0}</span>}
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
         <div className="store-picker-panel">
+          {nearby && (
+            <div className="store-picker-nearby">
+              <NearbyButton status={nearby.status} compact onLocate={() => { setCity('all'); setQuery(''); nearby.locate(); }} />
+              {nearbyStatusMessage(nearby.status) && <p className="muted nearby-msg">{nearbyStatusMessage(nearby.status)}</p>}
+            </div>
+          )}
           <div className="store-picker-tools">
             <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="縣市篩選">
               <option value="all">全部縣市</option>
@@ -111,9 +179,9 @@ export function StoreSearchSelect({ stores, value, onChange, allowAll = false, c
                 {counts && <span className="chip-badge">{counts.all ?? 0}</span>}
               </button>
             )}
-            {results.slice(0, 30).map((s) => (
+            {results.slice(0, 30).map(({ store: s, km, approximate }) => (
               <button key={s.id} type="button" className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
-                <span><strong>{s.name}</strong><small>{s.address}</small></span>
+                <span><strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong><small>{s.address}</small></span>
                 {counts && <span className={`chip-badge ${(counts[s.id] ?? 0) === 0 ? 'zero' : ''}`}>{counts[s.id] ?? 0}</span>}
               </button>
             ))}
@@ -453,14 +521,15 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
     try {
       const email = import.meta.env.VITE_DEMO_CUSTOMER_EMAIL || 'demo@lcafe.example';
       const password = import.meta.env.VITE_DEMO_CUSTOMER_PASSWORD || 'demo1234';
-      const { error: e } = await supabase.auth.signInWithPassword({ email, password });
+      const { error: e } = await withTimeout(supabase.auth.signInWithPassword({ email, password }));
       if (e) throw e;
       onDone();
       onClose();
-    } catch {
-      setError('示範帳號登入失敗，請確認已依 README 建立 demo@lcafe.example 示範消費者帳號，並完成 profiles 設定後再試一次。');
+    } catch (err) {
+      setError(isTimeoutError(err) ? '連線逾時，請重新整理或稍後再試'
+        : '示範帳號登入失敗，請確認已依 README 建立 demo@lcafe.example 示範消費者帳號，並完成 profiles 設定後再試一次。');
     } finally {
-      setBusy(false);
+      setBusy(false); // 逾時也要解除按鈕停用
     }
   }
 
@@ -475,16 +544,16 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
     setBusy(true);
     try {
       if (mode === 'register') {
-        const { data, error: e1 } = await supabase.auth.signUp({ email, password });
+        const { data, error: e1 } = await withTimeout(supabase.auth.signUp({ email, password }));
         if (e1) throw e1;
         if (!data.user) throw new Error('註冊失敗，請稍後再試');
-        const { error: e2 } = await supabase.from('profiles').insert({
+        const { error: e2 } = await withTimeout(supabase.from('profiles').insert({
           id: data.user.id, role: 'customer', name: name.trim(),
           phone: phone.replace(/[\s-]/g, ''), store_id: null,
-        });
+        }));
         if (e2) throw e2;
       } else {
-        const { error: e } = await supabase.auth.signInWithPassword({ email, password });
+        const { error: e } = await withTimeout(supabase.auth.signInWithPassword({ email, password }));
         if (e) throw e;
       }
       onDone();

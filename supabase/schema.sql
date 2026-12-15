@@ -11,9 +11,13 @@ create table if not exists public.stores (
   name text not null,
   address text not null default '',
   city text not null default '',  -- 縣市（全台門市搜尋篩選）
-  closing_time time not null default '22:00'  -- 剩食取餐 17:00 到打烊前 1 小時自選
+  closing_time time not null default '22:00',  -- 剩食取餐 17:00 到打烊前 1 小時自選
+  latitude double precision,  -- 門市精確座標（附近排序；無資料時前端以行政區中心近似）
+  longitude double precision
 );
 alter table public.stores add column if not exists city text not null default '';
+alter table public.stores add column if not exists latitude double precision;
+alter table public.stores add column if not exists longitude double precision;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,

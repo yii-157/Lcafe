@@ -23,6 +23,8 @@ export function ProductIllustration({ category, name }: { category: string; name
       alt={name ? `${name}（${category}）` : category}
       loading="lazy"
       decoding="async"
+      width={1200}
+      height={800}
     />
   );
 }
@@ -34,7 +36,10 @@ export function HeroIllustration() {
       className="category-img"
       src={CATEGORY_IMAGE['麵包糕點']}
       alt="烘焙惜食餐點"
-      loading="lazy"
+      loading="eager"
+      fetchPriority="high"
+      width={1200}
+      height={800}
       decoding="async"
     />
   );

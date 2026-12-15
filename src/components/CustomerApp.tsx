@@ -5,9 +5,10 @@ import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COU
 import {
   achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
   last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
-  pickupInfo, pointsLevel, productPickupRange, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, weeklyTasks, WeeklyTask,
+  pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock } from './shared';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, MiniTrend, OrderTimeline, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
+import { formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { PickupQrCode } from './qr';
 import {
   BellIcon, CartIcon, ClockIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon,
@@ -55,6 +56,7 @@ export default function CustomerApp() {
   const [mapCity, setMapCity] = useState('all');
   const [mapQuery, setMapQuery] = useState('');
   const [mapLimit, setMapLimit] = useState(30);
+  const nearby = useNearbyLocation(); // 點「附近門市」才請求定位，不一進站就跳權限
   const [initialCart] = useState(loadCart);
   const [cart, setCart] = useState<Record<string, number>>(initialCart.items);
   const cartDateRef = useRef(taipeiDateStr());
@@ -202,7 +204,7 @@ export default function CustomerApp() {
     id: string; icon: string; title: string; body: string;
     at: number; priority: number; target: Tab | 'rewards'; storeId?: string;
   }
-  const notifications: AppNotification[] = (() => {
+  const notifications: AppNotification[] = useMemo(() => {
     if (!profile) return []; // 未登入不產生個人通知，也不會顯示未讀紅點
     const list: AppNotification[] = [];
     const now = Date.now();
@@ -217,7 +219,7 @@ export default function CustomerApp() {
           title: o.status === 'ready'
             ? '餐點可以取貨了，帶 QR 到門市取餐'
             : `店家已確認訂單，${pk.shortLabel}`,
-          body: `${store?.name ?? '門市'}・${pk.shortLabel}・${itemsLabel}`,
+          body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: o.status === 'ready' ? 1 : 3,
           target: 'orders',
         });
@@ -229,7 +231,7 @@ export default function CustomerApp() {
           list.push({
             id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
             title: mins > 0 ? `取餐提醒：還有 ${mins} 分鐘` : '取餐時間到了，帶 QR 到門市取餐',
-            body: `${pk.shortLabel}・${store?.name ?? '門市'}・${itemsLabel}`,
+            body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
             at: pk.startAt.getTime(), priority: 0, target: 'orders',
           });
         }
@@ -238,7 +240,7 @@ export default function CustomerApp() {
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
           id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
-          body: `${store?.name ?? '門市'}・${itemsLabel}・目前共 ${points} 點`,
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・目前共 ${points} 點`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
         });
       }
@@ -287,7 +289,8 @@ export default function CustomerApp() {
     return list
       .sort((a, b) => a.priority - b.priority || b.at - a.at)
       .slice(0, 30);
-  })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, orders, storeById, products, points, taskClaims, coupons, tick]);
   const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
   function saveReadIds(next: Set<string>) {
     setReadNotificationIds(next);
@@ -319,7 +322,7 @@ export default function CustomerApp() {
       if (notifiedRef.current.has(order.id)) continue;
       try {
         new Notification('L咖啡廳惜食・快到取餐時間了', {
-          body: `${store.name} ${pk.shortLabel}，記得帶手機出示 QR Code 喔。`,
+          body: `${storeShortName(store.name)} ${pk.shortLabel}，記得帶手機出示 QR Code 喔。`,
           tag: `lcafe-pickup-${order.id}`,
         });
       } catch { /* 部分瀏覽器需 service worker，失敗就靠頁面內提醒 */ }
@@ -382,7 +385,7 @@ export default function CustomerApp() {
       setCheckoutError('');
       setPaying({
         method: paymentMethod, amount: payable, count: cartCount,
-        storeName: store?.name ?? 'L咖啡廳',
+        storeName: storeShortName(store?.name) || '門市',
         pickupLabel,
         itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
         note: orderNote.trim(),
@@ -596,7 +599,7 @@ export default function CustomerApp() {
                   <input placeholder="搜尋商品…" value={query}
                     onChange={(e) => setQuery(e.target.value)} aria-label="搜尋商品" />
                 </div>
-                <StoreSearchSelect stores={stores} value={storeFilter} allowAll
+                <StoreSearchSelect stores={stores} value={storeFilter} allowAll nearby={nearby}
                   onChange={(v) => { setStoreFilter(v); scrollToFirstProduct(); }} />
               </div>
               <div className="chips">
@@ -608,19 +611,32 @@ export default function CustomerApp() {
           </div>
 
           <main className="container">
+            {data.loadError && visible.length > 0 && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
             {notice && <div className="alert-banner">{notice}</div>}
             {upcoming.length > 0 && (
               <div className="pickup-reminder" role="status">
                 <BellIcon size={18} />
                 <span>
-                  快到取餐時間了：{upcoming[0].store.name}
+                  快到取餐時間了：{storeShortName(upcoming[0].store.name)}
                   {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
                   到店出示 QR Code
                 </span>
                 <button className="ghost" onClick={() => setTab('orders')}>看訂單</button>
               </div>
             )}
-            {data.loading ? <p className="muted" style={{ marginTop: 20 }}>載入中…</p> : visible.length === 0 ? (
+            {data.loadError && visible.length === 0 ? (
+              <div className="empty-note product-list-anchor" ref={productListRef}>
+                <div className="big">資料載入失敗</div>
+                <p>{data.loadError}</p>
+                <button style={{ marginTop: 14 }} onClick={() => data.refresh()}>重試</button>
+              </div>
+            ) : data.loading ? (
+              <div className="grid skeleton-grid" aria-label="載入中" aria-busy="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="skeleton-card"><div className="skeleton-thumb" /><div className="skeleton-line w70" /><div className="skeleton-line w45" /></div>
+                ))}
+              </div>
+            ) : visible.length === 0 ? (
               <div className="empty-note product-list-anchor" ref={productListRef}>
                 <div className="big">{storeFilter !== 'all' ? '今日尚無惜食商品' : '目前沒有符合的商品'}</div>
                 <p>{storeFilter !== 'all' ? '這家門市今天還沒有上架惜食，換一家或晚一點再來看看。' : '可購買的惜食都賣完或過保存時限了，晚一點再來看看。'}</p>
@@ -665,7 +681,7 @@ export default function CustomerApp() {
                             </span>
                           </div>
                           <div className="product-meta">
-                            <span className="line"><StoreIcon />{store?.name.replace('L咖啡廳 ', '')}</span>
+                            <span className="line"><StoreIcon />{storeShortName(store?.name)}</span>
                             {pk && (
                               <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
                                 <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
@@ -697,8 +713,12 @@ export default function CustomerApp() {
       {tab === 'map' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>門市地圖</h2>
-          <p className="muted">全台 {stores.length} 家門市，先選縣市或搜尋分店，再看今天的惜食。</p>
+          <p className="muted">全台 {stores.length} 家門市，點附近門市依距離排序，或選縣市、搜尋分店。</p>
           {notice && <div className="alert-banner">{notice}</div>}
+          <div className="store-map-nearby">
+            <NearbyButton status={nearby.status} onLocate={() => { setMapCity('all'); setMapQuery(''); setMapLimit(30); nearby.locate(); }} />
+            {nearbyStatusMessage(nearby.status) && <p className="muted nearby-msg">{nearbyStatusMessage(nearby.status)}</p>}
+          </div>
           <div className="store-map-tools">
             <select value={mapCity} aria-label="縣市篩選"
               onChange={(e) => { setMapCity(e.target.value); setMapLimit(30); }}>
@@ -710,7 +730,7 @@ export default function CustomerApp() {
               onChange={(e) => { setMapQuery(e.target.value); setMapLimit(30); }} />
           </div>
           <div className="store-list">
-            {filterStores(stores, mapCity, mapQuery).slice(0, mapLimit).map((s) => {
+            {sortStoresByDistance(filterStores(stores, mapCity, mapQuery), nearby.location).slice(0, mapLimit).map(({ store: s, km, approximate }) => {
               const pk = pickupInfo(s.closing_time);
               const storeProducts = onShelf.filter((p) => p.store_id === s.id);
               const portions = storeProducts.reduce((n, p) => n + p.stock, 0);
@@ -718,7 +738,7 @@ export default function CustomerApp() {
               return (
                 <article key={s.id} className="card store-card">
                   <div className="spread">
-                    <strong className="serif" style={{ fontSize: 19 }}>{s.name}</strong>
+                    <strong className="serif" style={{ fontSize: 19 }}>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong>
                     <span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
                   </div>
                   <p className="store-line"><MapPinIcon size={16} />{s.address || '地址請洽門市'}</p>
@@ -733,7 +753,9 @@ export default function CustomerApp() {
                 </article>
               );
             })}
-            {stores.length === 0 && <p className="muted" style={{ marginTop: 16 }}>門市資料載入中…</p>}
+            {stores.length === 0 && (data.loadError
+              ? <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />
+              : <p className="muted" style={{ marginTop: 16 }}>門市資料載入中…</p>)}
             {stores.length > 0 && filterStores(stores, mapCity, mapQuery).length === 0 &&
               <p className="muted" style={{ marginTop: 16 }}>找不到門市，換個縣市或關鍵字試試。</p>}
           </div>
@@ -748,12 +770,13 @@ export default function CustomerApp() {
       {tab === 'orders' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 12px', fontSize: 22 }}>我的訂單</h2>
+          {data.loadError && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
           {notice && <div className="alert-banner">{notice}</div>}
           {upcoming.length > 0 && (
             <div className="pickup-reminder" role="status">
               <BellIcon size={18} />
               <span>
-                快到取餐時間了：{upcoming[0].store.name}
+                快到取餐時間了：{storeShortName(upcoming[0].store.name)}
                 {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
                 到店出示 QR Code
               </span>
@@ -779,7 +802,7 @@ export default function CustomerApp() {
                       {STATUS_LABEL[o.status]}
                     </span>
                   </div>
-                  <p className="muted" style={{ marginTop: 4 }}>{store?.name}・{new Date(o.created_at).toLocaleString('zh-TW')}</p>
+                  <p className="muted" style={{ marginTop: 4 }}>{storeShortName(store?.name)}・{new Date(o.created_at).toLocaleString('zh-TW')}</p>
                   {(o.order_items ?? []).map((it) => (
                     <div key={it.id} className="spread" style={{ marginTop: 6 }}>
                       <span>{it.name_snapshot} × {it.qty}</span><span>{nt(it.price * it.qty)}</span>
@@ -996,7 +1019,7 @@ export default function CustomerApp() {
                 <section className="checkout-store-card" aria-label="購物車商品">
                   {cartStore && storeById[cartStore] && (
                     <div className="checkout-store-head">
-                      <strong><StoreIcon />{storeById[cartStore].name}</strong>
+                      <strong><StoreIcon />{storeShortName(storeById[cartStore].name)}</strong>
                       <span className="muted">取餐 17:00–{pickupInfo(storeById[cartStore].closing_time).windowLabel.split('–')[1]}</span>
                     </div>
                   )}
@@ -1051,7 +1074,7 @@ export default function CustomerApp() {
                   <section className="checkout-sec" aria-label="取貨門市">
                     <h3 className="checkout-sec-title">取貨門市</h3>
                     <div className="checkout-store-card compact">
-                      <strong><StoreIcon />{storeById[cartStore].name}</strong>
+                      <strong><StoreIcon />{storeShortName(storeById[cartStore].name)}</strong>
                       <span className="muted">{storeById[cartStore].address || '地址請洽門市'}</span>
                     </div>
                   </section>
@@ -1367,7 +1390,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <div className="spread" style={{ alignItems: 'flex-start', marginTop: 14 }}>
           <div>
             <h2>{product.name}</h2>
-            <p className="muted">{product.category}・{store?.name}</p>
+            <p className="muted">{product.category}・{storeShortName(store?.name)}</p>
           </div>
           <span style={{ textAlign: 'right', flex: '0 0 auto' }}>
             <span className="price">{nt(product.rescue_price)}</span>
@@ -1575,7 +1598,7 @@ function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
         ) : recent.map((o) => (
           <div key={o.id} className="recent-row">
             <span>
-              <strong>{storeById[o.store_id]?.name.replace('L咖啡廳 ', '') ?? '門市'}</strong>
+              <strong>{storeShortName(storeById[o.store_id]?.name) || '門市'}</strong>
               <span className="muted">・{completedTaipeiDate(o).slice(5).replace('-', '/')}</span>
               <span className="recent-items">
                 {(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}

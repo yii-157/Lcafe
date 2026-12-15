@@ -104,10 +104,21 @@
 
 每份惜食依分類乘係數：麵包糕點 0.18 kg／0.45 kg CO₂e、輕食三明治 0.25 kg／0.65 kg CO₂e、甜點蛋糕 0.15 kg／0.40 kg CO₂e、咖啡飲品 0.35 kg／0.30 kg CO₂e、盲包 0.30 kg／0.60 kg CO₂e；一棵樹一年約吸收 12 kg CO₂。係數定義在 `src/lib/types.ts` 與 `supabase/schema.sql` 的 `platform_stats`，兩處需一致。**寫報告時請標註為估算值並附上係數來源**（可查環境部碳足跡資料庫、FAO 食物浪費報告等公開資料後替換係數）。
 
-## 已上線資料庫升級（照順序跑）
-已經部署過的專案不用重跑 schema/seed。**最簡單：到 Supabase SQL Editor 貼上 `supabase/upgrade-all.sql` 一次 Run 完**——它把下面 1～9 支升級 SQL（add-blindbag → add-points → add-payment → add-rewards → add-qr-pickup → add-pickup-time → add-all-stores → remove-demo-stores → fix-demo-orders）依序合併成一份，可重複執行（檔頭已先補 stores.city 欄位，避免舊資料庫報 column "city" does not exist）；已跑過其中幾支、或不確定跑過哪幾支，都直接跑這一份即可，不必逐支對照。函數最終版已排好順序：下單 `place_order` 以自選取餐時間版為準（折價券＋付款＋取餐時間驗證），核銷 `verify_pickup` 與兌換 `redeem_coupon` 以集點強化版為準。重跑會刷新示範資料（盲包庫存、近 30 日趨勢示範列、示範商品保存時限），不影響真實訂單、點數餘額與已領任務紀錄。
 
-若想逐支執行，依序跑下面 1～9（都可重複執行）：
+## 附近門市與座標來源（誠實標示）
+
+消費者首頁門市選擇器與地圖頁有「附近門市」按鈕，**點擊後才請求瀏覽器定位權限**，不一進站就跳權限；允許後依距離由近到遠排序並顯示距離，拒絕/不支援時提示並維持原本縣市＋關鍵字搜尋。定位只在使用者裝置上計算距離，不上傳、不儲存。
+
+座標現況：原本 stores 只有分店名/地址/縣市/打烊時間，沒有經緯度。批次地理編碼評估：內政部 TGOS 全國門牌地址定位服務可回 WGS84 座標，但進階 API 需申請審核取得 APPID/APIKEY，一般批次比對也需帳號，無法在無申請下直接取得 496 家精確座標；OpenStreetMap Nominatim 公開服務不適合大量自動批次查詢；Google Geocoding 需 API 金鑰與帳務設定。因此本次先做：
+
+- stores 新增 `latitude`/`longitude`（`supabase/add-store-coordinates.sql`，已併入 upgrade-all 第 10 段）；健行門市（24.159026, 120.682206）、文心一店（24.1494, 120.6470）寫入公開地圖資料查證座標，顯示實際距離；台中科大門市未查證到精確座標，維持近似。
+- 其餘門市以行政區中心點近似（`src/lib/districtCenters.json`：20 縣市 360 個行政區中心，公開行政區列表彙整 https://gist.github.com/memochou1993/aa9b6b1185221f88a03109f10d32e5e2 ），496 家地址全數可解析到行政區；距離一律標示「約 X km」，排序為約略排序，不假裝精確。
+- 日後申請 TGOS 批次比對取得全門市門牌座標後，直接 update stores 的 latitude/longitude，前端不需改版，距離標示自動由「約」改為實際距離。寫報告時請照此誠實描述為「行政區中心近似＋示範門市精確座標」。
+
+## 已上線資料庫升級（照順序跑）
+已經部署過的專案不用重跑 schema/seed。**最簡單：到 Supabase SQL Editor 貼上 `supabase/upgrade-all.sql` 一次 Run 完**——它把下面 1～10 支升級 SQL（add-blindbag → add-points → add-payment → add-rewards → add-qr-pickup → add-pickup-time → add-all-stores → remove-demo-stores → fix-demo-orders → add-store-coordinates）依序合併成一份，可重複執行（檔頭已先補 stores.city 欄位，避免舊資料庫報 column "city" does not exist）；已跑過其中幾支、或不確定跑過哪幾支，都直接跑這一份即可，不必逐支對照。函數最終版已排好順序：下單 `place_order` 以自選取餐時間版為準（折價券＋付款＋取餐時間驗證），核銷 `verify_pickup` 與兌換 `redeem_coupon` 以集點強化版為準。重跑會刷新示範資料（盲包庫存、近 30 日趨勢示範列、示範商品保存時限），不影響真實訂單、點數餘額與已領任務紀錄。
+
+若想逐支執行，依序跑下面 1～10（都可重複執行）：
 1. `supabase/add-blindbag.sql`（若之前已跑過可跳過）：保存時限欄位、盲包、近 30 日趨勢示範資料。
 2. `supabase/add-points.sql`（本次必跑）：商品成分/過敏原/份量/熱量欄位並補示範商品成分、集點與折價券資料表、訂單折扣欄位、兌換/下單套券/取消退券/核銷發點 RPC。**一定要在 add-blindbag 之後跑**，因為它會更新下單 RPC。
 3. `supabase/add-payment.sql`（付款方式）：orders 新增 payment_method/payment_status、下單 RPC 支援付款方式。**一定要在 add-points 之後跑**。行動支付只提供 LINE Pay／全支付／街口支付，選了會進模擬線上付款畫面，確認付款（示範）後才建立訂單並標示已線上付款（示範）；未串接真實金流、不會真的扣款，也不收集帳號密碼。現場支付為取餐時付款。若之前已跑過舊版 add-payment.sql，這次要重新跑更新版（付款方式值已改為 line_pay/pxpay_plus/jkopay/pay_at_store）。未跑本檔時下單會自動退回舊版（付款方式不存入，成功畫面會提示）。
@@ -117,8 +128,9 @@
 7. `supabase/add-all-stores.sql`（全台門市，**本次必跑**）：stores 新增 city 縣市欄位，匯入全台 496 家門市（20 縣市，分店名/地址/逐店打烊時間，打烊以星期一營業時間為準、3 家無資料預設 21:00；名稱一律「L咖啡廳＋分店名」）。示範商品/訂單掛在台中科大門市、健行門市、文心一店 3 家真實分店；新門市預設無商品，消費者端顯示「今日尚無惜食商品」，店家後台可搜尋選店上架。
 8. `supabase/remove-demo-stores.sql`（移除舊示範門市，**本次必跑，在 add-all-stores 之後**）：把舊版 3 家示範門市的商品、訂單、店家綁定與近 30 日趨勢遷移到台中科大門市、健行門市、文心一店 3 家真實分店後，刪除舊示範門市；不刪真實訂單與點數，可重複執行。
 9. `supabase/fix-demo-orders.sql`（示範資料修正，**本次必跑，最後跑**）：把示範訂單（`L-DEMO-%`）取餐時間修正到 17:00–打烊前 1 小時且不晚於保存期限，並刪除後台殘留的「驗證測試可頌」測試商品；不動真實訂單，可重複執行。
-10. SQL 跑完後，把新版 **`src`、`supabase` 兩個資料夾，以及根目錄 `package.json`、`package-lock.json`**（新增 QR 產生/掃描套件 qrcode、jsqr）上傳 GitHub 覆蓋並 commit（public 沒改不必重傳；若之前真實照片還沒上傳過，public 也要一起上傳），兩個 Vercel 專案會自動重新部署。
-11. 部署後驗證：門市搜尋（首頁/地圖/後台選縣市＋關鍵字、地圖顯示更多、無商品門市空狀態）、消費者底部導覽五頁、頂欄點數膠囊、惜食頁雙動機卡/趨勢/月曆/徽章、首頁任務卡、三明治＋麵包混車結帳選取餐時間（18:00 後時段停用）→單筆訂單 QR→店家掃 QR 確認摘要完成取貨→點數與累計增加、本週任務領取、兌換階梯換券→結帳選券折抵；店家後台編輯商品改價格/份數/保存時限（看可選取餐範圍預覽）→儲存→列表即時更新，儲存失敗時表單內會顯示原因。相機掃碼需 HTTPS 並允許相機權限；不支援 BarcodeDetector 的瀏覽器會自動改用 jsQR 解碼，仍掃不到可用後台「掃不到？手動輸入備案」。
+10. `supabase/add-store-coordinates.sql`（附近門市，**本次必跑，最後跑**）：stores 新增 latitude/longitude 精確座標欄位，並寫入健行門市、文心一店 2 家示範門市查證座標。未跑本檔時前端不會壞，附近排序全部以行政區中心近似並標示「約」；跑完後有精確座標的門市顯示實際距離、其餘仍標示約略。
+11. SQL 跑完後，把新版 **`src`、`supabase` 兩個資料夾**上傳 GitHub 覆蓋並 commit（public、package.json 沒改不必重傳；若之前真實照片還沒上傳過，public 也要一起上傳），兩個 Vercel 專案會自動重新部署。
+12. 部署後驗證：附近門市（首頁門市選擇器與地圖頁點「附近門市」才跳定位權限、允許後依距離由近到遠並顯示距離、拒絕時提示並維持縣市/關鍵字搜尋）、門市搜尋（首頁/地圖/後台選縣市＋關鍵字、地圖顯示更多、無商品門市空狀態）、消費者底部導覽五頁、頂欄點數膠囊、惜食頁雙動機卡/趨勢/月曆/徽章、首頁任務卡、三明治＋麵包混車結帳選取餐時間（18:00 後時段停用）→單筆訂單 QR→店家掃 QR 確認摘要完成取貨→點數與累計增加、本週任務領取、兌換階梯換券→結帳選券折抵；店家後台編輯商品改價格/份數/保存時限（看可選取餐範圍預覽）→儲存→列表即時更新，儲存失敗時表單內會顯示原因。相機掃碼需 HTTPS 並允許相機權限；不支援 BarcodeDetector 的瀏覽器會自動改用 jsQR 解碼，仍掃不到可用後台「掃不到？手動輸入備案」。
 
 已賣完、已過保存時限、保存期限早於 17:00 或取餐時間已過的商品，消費者端不顯示（首頁/搜尋/分類/地圖統計只算可購買）；店家後台總覽與商品管理會跳提示橫幅，商品列也有標籤提醒補貨/調整保存時限/下架。
 
@@ -132,7 +144,7 @@ Demo 前想回到乾淨狀態：SQL Editor 執行 `supabase/reset-demo.sql` 後�
 ## 未來展望（報告可寫）
 - 店家帳號審核流程（申請表單 + 平台核准後開通），正式上線移除示範一鍵登入與示範帳號，或至少更改／停用預設密碼。
 - 手機號碼登入（Supabase Phone Auth，需簡訊服務）取代 Email 登入；目前手機存於 profiles。
-- 線上付款、Web Push 推播（目前為頁面開啟時的瀏覽器通知）、地圖找附近門市距離排序。
+- 線上付款、Web Push 推播（目前為頁面開啟時的瀏覽器通知）、全門市精確座標（申請內政部 TGOS 門牌定位批次比對後寫入 stores.latitude/longitude，附近距離即可由約略改為精確）。
 
 ## 專案結構
 ```
@@ -147,6 +159,8 @@ src/
     supabase.ts            Supabase 連線與角色判斷
     useData.ts             共用資料層（Realtime 背景同步）
     logic.ts               自選取餐時間/倒數、惜食換算、手機驗證
+    nearby.ts              附近門市距離排序（精確座標優先、行政區中心近似）
+    districtCenters.json   20 縣市 360 個行政區中心點（約略距離用）
     types.ts               型別、分類、換算係數
 supabase/
   schema.sql               資料表、RLS、RPC（下單/取消/確認取貨/統計）、Realtime
@@ -159,8 +173,9 @@ supabase/
   add-pickup-time.sql      已上線資料庫升級：17:00 起自選取餐時間＋保存期限驗證（最後跑）
   add-all-stores.sql       已上線資料庫升級：全台 496 家門市匯入（在 add-pickup-time 之後跑）
   remove-demo-stores.sql   已上線資料庫升級：移除舊示範門市、遷移到真實分店（最後跑）
-  fix-demo-orders.sql      示範訂單取餐時間修正＋清理驗證測試商品（最後跑，可重複執行）
-  upgrade-all.sql          上面九支升級 SQL 依序合併版：已上線資料庫貼這一份一次跑完（可重複執行）
+  fix-demo-orders.sql      示範訂單取餐時間修正＋清理驗證測試商品（可重複執行）
+  add-store-coordinates.sql 附近門市座標欄位＋示範門市精確座標（最後跑，可重複執行）
+  upgrade-all.sql          上面十支升級 SQL 依序合併版：已上線資料庫貼這一份一次跑完（可重複執行）
   fix-demo-expiry.sql      示範商品過期/賣完修復：刷新保存時限＋補份數（可重複執行）
   reset-demo.sql           重置示範訂單與趨勢數據（保留真實訂單）
 ```

@@ -13,6 +13,8 @@ export interface Store {
   name: string;
   address: string;
   city?: string | null; // 縣市（門市搜尋篩選用；舊資料可由地址推導）
+  latitude?: number | null; // 門市精確座標（有資料時附近排序優先使用）
+  longitude?: number | null;
   closing_time: string; // "22:00:00"
 }
 

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 
 /** QR 內容只含訂單 id 與內部驗證碼；消費者畫面不顯示 4 位數字。 */
 export function pickupQrValue(orderId: string, pickupCode: string): string {
@@ -15,12 +14,13 @@ export function PickupQrCode({ orderId, pickupCode, size = 196 }: {
   useEffect(() => {
     let alive = true;
     setFailed(false);
-    QRCode.toDataURL(pickupQrValue(orderId, pickupCode), {
+    // qrcode 套件只在真的要顯示 QR 時才載入，不拖慢首屏
+    import('qrcode').then(({ default: QRCode }) => QRCode.toDataURL(pickupQrValue(orderId, pickupCode), {
       width: size * 2,
       margin: 1,
       errorCorrectionLevel: 'M',
       color: { dark: '#3d2716', light: '#fffdf8' },
-    }).then((url) => { if (alive) setSrc(url); })
+    })).then((url) => { if (alive) setSrc(url); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [orderId, pickupCode, size]);

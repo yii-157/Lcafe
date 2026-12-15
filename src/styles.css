@@ -1318,3 +1318,21 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .store-map-tools select { flex: 0 0 132px; min-height: 46px; border-radius: 999px; }
 .store-map-tools input { flex: 1; min-width: 180px; min-height: 46px; border-radius: 999px; }
 .store-more-btn { width: 100%; min-height: 50px; margin-top: 14px; }
+
+/* 載入骨架：資料回來前先佔位，避免白屏與版面跳動 */
+.skeleton-grid { margin-top: 16px; }
+.skeleton-card { background: #fffdf8; border: 1px solid #e7dbc6; border-radius: 24px; padding: 12px; }
+.skeleton-thumb { aspect-ratio: 3 / 2; border-radius: 16px; background: linear-gradient(100deg, #f1e3cb 40%, #f8efdd 50%, #f1e3cb 60%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s infinite; }
+.skeleton-line { height: 14px; border-radius: 7px; margin-top: 12px; background: linear-gradient(100deg, #f1e3cb 40%, #f8efdd 50%, #f1e3cb 60%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s infinite; }
+.skeleton-line.w70 { width: 70%; }
+.skeleton-line.w45 { width: 45%; }
+@keyframes skeleton-shimmer { to { background-position: -200% 0; } }
+
+/* 附近門市定位排序 */
+.nearby-btn { min-height: 46px; border-radius: 999px; padding: 10px 18px; font-weight: 900; white-space: nowrap; }
+.nearby-btn.compact { min-height: 40px; padding: 8px 14px; font-size: 13px; }
+.nearby-btn.on { background: var(--leaf, #5b7a4e); color: #fff; }
+.store-picker-nearby { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; align-items: flex-start; }
+.store-map-nearby { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; align-items: flex-start; }
+.nearby-msg { font-size: 12px; line-height: 1.5; margin: 0; }
+.store-distance { font-style: normal; font-size: 12px; font-weight: 900; color: var(--leaf, #5b7a4e); margin-left: 8px; white-space: nowrap; }

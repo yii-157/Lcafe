@@ -283,6 +283,9 @@ export function validateTaiwanMobile(phone: string): boolean {
   return /^09\d{8}$/.test(phone.replace(/[\s-]/g, ''));
 }
 
+/** 門市短名：畫面只顯示分店名（如「台中科大門市」），品牌名由標題/頂欄呈現，不每列重複 */
+export const storeShortName = (name?: string | null) => (name ?? '').replace(/^L咖啡廳\s*/, '');
+
 export const nt = (n: number) => `NT$ ${n.toLocaleString('zh-TW')}`;
 export const oneDecimal = (n: number) => n.toFixed(1);
 
