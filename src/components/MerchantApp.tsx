@@ -402,13 +402,6 @@ export default function MerchantApp() {
               <StoreSearchSelect stores={stores} value={currentStoreId} label="選擇目前門市"
                 onChange={setCurrentStoreId} />
             </div>
-            <p className="current-store-note">
-              {tab === 'reports'
-                ? `數據報表預設看${currentStoreName}；可在報表切換全部分店一起看。`
-                : tab === 'consumers'
-                  ? `消費者惜食預設看${currentStoreName}；可在頁內切換全部分店一起看。`
-                  : `總覽・訂單・商品・上架・掃 QR 都固定${currentStoreName}，不用重選。`}
-            </p>
           </section>
         )}
         {data.newOrderAlert > 0 && (
