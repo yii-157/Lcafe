@@ -109,7 +109,7 @@ function loadListingPrefs(): ListingPrefs {
   } catch { return {}; }
 }
 
-/** 目前門市（後台最大類）：頂部選一次，總覽／訂單／商品／上架／掃 QR／警示固定這間；數據報表預設也看這間，可切換全部分店一起看。記住上次選擇。 */
+/** 目前門市（後台最大類）：頂部選一次，總覽／訂單／商品／上架／掃 QR／警示固定這間；數據報表與消費者惜食預設也看這間，可切換全部分店一起看。記住上次選擇。 */
 const CURRENT_STORE_KEY = 'lcafe-merchant-current-store-v1';
 function loadCurrentStoreId(): string {
   try { return localStorage.getItem(CURRENT_STORE_KEY) ?? ''; } catch { return ''; }
@@ -271,7 +271,7 @@ export default function MerchantApp() {
   const currentStore = storeById[currentStoreId];
   const currentStoreName = storeShortName(currentStore?.name) || '目前門市';
   const today = taipeiDateStr();
-  // 總覽跟目前門市走（店員日常營運）；數據報表預設跟目前門市、可切全部分店，消費者惜食維持查看範圍
+  // 總覽跟目前門市走（店員日常營運）；數據報表與消費者惜食預設跟目前門市、可切全部分店一起看
   const todayOrders = useMemo(() => orders.filter(
     (o) => o.store_id === currentStoreId && orderTaipeiDate(o) === today && o.status !== 'cancelled'),
   [orders, today, currentStoreId]);
@@ -395,7 +395,7 @@ export default function MerchantApp() {
         </aside>
 
         <main className="admin-main">
-        {(tab === 'overview' || tab === 'orders' || tab === 'products' || tab === 'reports') && (
+        {(tab === 'overview' || tab === 'orders' || tab === 'products' || tab === 'reports' || tab === 'consumers') && (
           <section className="current-store-bar" aria-label="目前門市">
             <div className="current-store-main">
               <span className="current-store-label">目前門市</span>
@@ -405,7 +405,9 @@ export default function MerchantApp() {
             <p className="current-store-note">
               {tab === 'reports'
                 ? `數據報表預設看${currentStoreName}；可在報表切換全部分店一起看。`
-                : `總覽・訂單・商品・上架・掃 QR 都固定${currentStoreName}，不用重選。`}
+                : tab === 'consumers'
+                  ? `消費者惜食預設看${currentStoreName}；可在頁內切換全部分店一起看。`
+                  : `總覽・訂單・商品・上架・掃 QR 都固定${currentStoreName}，不用重選。`}
             </p>
           </section>
         )}
@@ -463,7 +465,10 @@ export default function MerchantApp() {
           <ReportsTab orders={orders} products={products} daily={daily} stores={stores} loading={data.loading}
             currentStoreId={currentStoreId} currentStoreName={currentStoreName} />
         )}
-        {tab === 'consumers' && <ConsumersTab orders={orders} products={products} stores={stores} />}
+        {tab === 'consumers' && (
+          <ConsumersTab orders={orders} products={products} stores={stores}
+            currentStoreId={currentStoreId} currentStoreName={currentStoreName} />
+        )}
         </main>
       </div>
       {notice && (
@@ -756,20 +761,6 @@ function UnavailableBanner({ items, storeById, refresh, setNotice }: {
     </>
   );
 }
-
-const StoreChips = memo(function StoreChips({ stores, value, onChange, counts, label = '選擇查看範圍' }: {
-  stores: Store[];
-  value: 'all' | string; onChange: (v: 'all' | string) => void;
-  counts?: Record<string, number>;
-  label?: string;
-}) {
-  return (
-    <div className="admin-store-filter">
-      <StoreSearchSelect stores={stores} value={value} allowAll counts={counts}
-        label={label} onChange={(v) => onChange(v as 'all' | string)} />
-    </div>
-  );
-});
 
 /** 掃 QR 取貨大區塊：總覽最上方與訂單管理共用。掃到先看摘要、確認後才完成。 */
 function PickupQrPanel({ orders, stores, products, refresh, currentStoreId }: {
@@ -3361,23 +3352,21 @@ const StickyStoresModal = memo(function StickyStoresModal({ rows, onClose }: {
   );
 });
 
-function ConsumersTab({ orders, products, stores }: { orders: Order[]; products: Product[]; stores: Store[] }) {
+function ConsumersTab({ orders, products, stores, currentStoreId, currentStoreName }: {
+  orders: Order[]; products: Product[]; stores: Store[];
+  currentStoreId: string; currentStoreName: string;
+}) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'portions' | 'saved' | 'recent'>('portions');
-  // 消費者惜食不顯示頂部目前門市；頁內只有一個查看範圍，預設全部分店。
-  const [storeFilter, setStoreFilter] = useState<'all' | string>('all');
+  // 跟數據報表一致：預設隨頂部目前門市，只用切換鈕改看全部分店一起看；
+  // 不再另選一家分店，避免目前門市與查看範圍兩個選擇器衝突。
+  const [scope, setScope] = useState<ReportScope>('current');
+  const storeFilter: 'all' | string = scope === 'all' ? 'all' : (currentStoreId || 'all');
   const [stickyModalOpen, setStickyModalOpen] = useState(false);
   const scopedOrders = useMemo(
     () => storeFilter === 'all' ? orders : orders.filter((o) => o.store_id === storeFilter),
     [orders, storeFilter]);
-  const scopeLabel = storeFilter === 'all'
-    ? '全部分店'
-    : storeShortName(stores.find((st) => st.id === storeFilter)?.name) || '所選分店';
-  const storeOrderCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const o of orders) counts[o.store_id] = (counts[o.store_id] ?? 0) + 1;
-    return counts;
-  }, [orders]);
+  const scopeLabel = scope === 'all' ? '全部分店' : currentStoreName;
 
   const insight = useMemo(() => {
     const now = Date.now();
@@ -3516,12 +3505,22 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
 
   return (
     <>
-      <h2 className="admin-title">消費者惜食</h2>
-      <div className="page-scope-bar" aria-label="消費者惜食查看範圍">
-        <span className="current-store-label">查看範圍</span>
-        <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter}
-          counts={storeOrderCounts} label="選擇消費者惜食查看範圍" />
-        <p className="current-store-note">目前查看：{scopeLabel}；分店黏著排行固定全部分店比較。</p>
+      <h2 className="admin-title">消費者惜食・{scopeLabel}</h2>
+      <div className="boss-store-filter page-scope-filter consumer-scope-filter">
+        <span>消費者範圍</span>
+        <span className="trend-toggle report-scope-toggle" role="group" aria-label="選擇消費者惜食範圍">
+          <button type="button" className={`trend-btn ${scope === 'current' ? 'on' : ''}`}
+            aria-pressed={scope === 'current'} onClick={() => setScope('current')}>
+            目前門市・{currentStoreName}
+          </button>
+          <button type="button" className={`trend-btn ${scope === 'all' ? 'on' : ''}`}
+            aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
+            全部分店一起看
+          </button>
+        </span>
+        <small>{scope === 'current'
+          ? `目前查看：${currentStoreName}；下方分店黏著排行固定全部分店比較`
+          : `目前查看：全部分店；切回目前門市只看${currentStoreName}，分店黏著排行固定全部分店比較`}</small>
       </div>
       <p className="consumer-insight-sub">{scopeLabel}・客人有沒有回來</p>
 
@@ -3590,7 +3589,7 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
               ))}
             </ol>
           )}
-          <p className="consumer-definition">至少 3 位客人的分店才排行，避免 1 人就 100%。</p>
+          <p className="consumer-definition">全部分店比較・同店回購率；至少 3 位客人的分店才排行，避免 1 人就 100%。</p>
         </section>
 
         <section className="card consumer-insight-card" aria-label="快流失提醒">
