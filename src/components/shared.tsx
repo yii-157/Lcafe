@@ -382,7 +382,7 @@ export const StatTiles = memo(function StatTiles({ tiles, cols }: {
   tiles: { label: string; value: string; sub?: string; tone?: string }[]; cols?: number;
 }) {
   return (
-    <div className={`stat-tiles ${cols === 5 ? 'five' : ''}`}>
+    <div className={`stat-tiles ${cols === 5 ? 'five' : cols === 3 ? 'three' : ''}`}>
       {tiles.map((t) => (
         <div key={t.label} className={`stat-tile ${t.tone ?? ''}`}>
           <div className="stat-tile-label">{t.label}</div>

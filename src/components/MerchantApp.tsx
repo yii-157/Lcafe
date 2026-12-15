@@ -375,18 +375,18 @@ export default function MerchantApp() {
         </aside>
 
         <main className="admin-main">
-        <section className="current-store-bar" aria-label="目前門市">
-          <div className="current-store-main">
-            <span className="current-store-label">目前門市</span>
-            <StoreSearchSelect stores={stores} value={currentStoreId} label="選擇目前門市"
-              onChange={setCurrentStoreId} />
-          </div>
-          <p className="current-store-note">
-            {tab === 'reports' || tab === 'consumers'
-              ? '這一頁看全部分店排名，不受目前門市限制。'
-              : `總覽・訂單・商品・上架・掃 QR 都固定${currentStoreName}，不用重選。`}
-          </p>
-        </section>
+        {(tab === 'overview' || tab === 'orders' || tab === 'products') && (
+          <section className="current-store-bar" aria-label="目前門市">
+            <div className="current-store-main">
+              <span className="current-store-label">目前門市</span>
+              <StoreSearchSelect stores={stores} value={currentStoreId} label="選擇目前門市"
+                onChange={setCurrentStoreId} />
+            </div>
+            <p className="current-store-note">
+              總覽・訂單・商品・上架・掃 QR 都固定{currentStoreName}，不用重選。
+            </p>
+          </section>
+        )}
         {data.newOrderAlert > 0 && (
           <div className="alert-banner">新訂單 {data.newOrderAlert} 筆
             <button className="ghost" style={{ marginLeft: 10 }} onClick={() => { setTab('orders'); data.clearNewOrderAlert(); }}>查看</button>
@@ -734,15 +734,16 @@ function UnavailableBanner({ items, storeById, refresh, setNotice }: {
   );
 }
 
-const StoreChips = memo(function StoreChips({ stores, value, onChange, counts }: {
+const StoreChips = memo(function StoreChips({ stores, value, onChange, counts, label = '選擇查看範圍' }: {
   stores: Store[];
   value: 'all' | string; onChange: (v: 'all' | string) => void;
   counts?: Record<string, number>;
+  label?: string;
 }) {
   return (
     <div className="admin-store-filter">
       <StoreSearchSelect stores={stores} value={value} allowAll counts={counts}
-        label="選擇分店" onChange={(v) => onChange(v as 'all' | string)} />
+        label={label} onChange={(v) => onChange(v as 'all' | string)} />
     </div>
   );
 });
@@ -2814,13 +2815,10 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
   // 核心不是賣越多越好：剩食越少越好、救回率（賣出÷上架）越高越好；不設目標，只看實際數字。
   const [openList, setOpenList] = useState<'stores' | 'leftover' | 'scrap' | 'scrapRank' | null>(null);
   const [scrapStore, setScrapStore] = useState<ScrapRankRow | null>(null);
-  // 最常剩下自己的分店篩選：預設跟著報表目前分店，改這裡只換這一面板，
-  // 可選全部分店（同品名跨店合併）或單一分店看該店剩最多品項。
-  const [leftoverStore, setLeftoverStore] = useState<'all' | string>(storeFilter);
-  useEffect(() => { setLeftoverStore(storeFilter); }, [storeFilter]);
-  // 進貨建議自己的分店篩選：全部分店看彙總，選單店看該店差異化建議。
-  const [adviceStore, setAdviceStore] = useState<'all' | string>(storeFilter);
-  useEffect(() => { setAdviceStore(storeFilter); }, [storeFilter]);
+  // 報表頁只有一個「查看範圍」：永續成果、最常剩下、進貨建議、趨勢都跟著它，
+  // 不再和頂部目前門市或各面板自己的篩選互相衝突。
+  const leftoverStore = storeFilter;
+  const adviceStore = storeFilter;
   const adviceRows = getCategoryAdvice(adviceStore);
   const adviceStoreLabel = adviceStore === 'all'
     ? '全部分店'
@@ -2866,13 +2864,14 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
           ))}
         </span>
       </div>
-      <div className="boss-store-filter">
-        <span>報表分店</span>
+      <div className="boss-store-filter page-scope-filter">
+        <span>查看範圍</span>
         <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter}
-          counts={leftoverStoreCounts} />
+          counts={leftoverStoreCounts} label="選擇報表查看範圍" />
+        <small>目前查看：{storeLabel}；下方分店排行固定全部分店比較</small>
       </div>
       <p className="boss-summary-note">
-        {periodLabel}上架 {periodMetrics.listed} 份・賣出 {periodMetrics.sold} 份・核心項目今日／本月／累計定義一致，隨報表分店變化
+        {periodLabel}上架 {periodMetrics.listed} 份・賣出 {periodMetrics.sold} 份・核心項目今日／本月／累計定義一致，隨查看範圍變化
       </p>
 
       <div className="boss-kpis core-kpis">
@@ -2901,7 +2900,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
           <div className="boss-panel-head">
             <div>
               <h4>🏆 本月分店惜食排行</h4>
-              <p className="muted boss-rank-note">依救回率排・剩下越少越前面</p>
+              <p className="muted boss-rank-note">全部分店比較・依救回率排・剩下越少越前面</p>
             </div>
             {rankingAll.length > 0 && (
               <button type="button" className="report-view-all" onClick={() => setOpenList('stores')}>
@@ -2938,10 +2937,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
               </button>
             )}
           </div>
-          <div className="leftover-store-filter">
-            <StoreChips stores={stores} value={leftoverStore} onChange={setLeftoverStore}
-              counts={leftoverStoreCounts} />
-          </div>
           <div className="boss-rank-list">
             {leftoverTop.length === 0
               ? <p className="muted">{leftoverStore === 'all'
@@ -2970,10 +2965,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
               : `${adviceStoreLabel}專屬建議・只看這家店`}</p>
           </div>
         </div>
-        <div className="leftover-store-filter">
-          <StoreChips stores={stores} value={adviceStore} onChange={setAdviceStore}
-            counts={leftoverStoreCounts} />
-        </div>
         <div className="report-rows advice-rows">
           {adviceRows.map((row) => (
             <div key={row.name} className="report-row">
@@ -2989,7 +2980,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
         <div className="boss-panel-head">
           <div>
             <h4>🚨 本月分店報廢率排行</h4>
-            <p className="muted boss-rank-note">報廢率最高排最前・最高要檢討・點門市看報廢明細</p>
+            <p className="muted boss-rank-note">全部分店比較・報廢率最高排最前・最高要檢討・點門市看報廢明細</p>
           </div>
           {scrapRankingAll.length > 0 && (
             <button type="button" className="report-view-all" onClick={() => setOpenList('scrapRank')}>
@@ -3137,7 +3128,7 @@ function ReportsTab({ orders, products, daily, stores, loading }: {
   stores: Store[];
   loading?: boolean;
 }) {
-  // 數據報表維持全部分店排名/彙總，不受頂部目前門市限制；報表內自己的篩選預設全部
+  // 數據報表不顯示頂部目前門市；頁內只有一個查看範圍，預設全部分店
   const [storeFilter, setStoreFilter] = useState<'all' | string>('all');
   const [dateKey, setDateKey] = useState(() => taipeiDateStr());
   useEffect(() => {
@@ -3191,8 +3182,8 @@ function ReportsTab({ orders, products, daily, stores, loading }: {
       </DeferredReportSection>
       <DeferredReportSection minHeight={620}>
         <RangeSurplusReport
-          data={report.getRange(storeFilter)} stores={stores}
-          storeFilter={storeFilter} setStoreFilter={setStoreFilter} loading={loading}
+          data={report.getRange(storeFilter)}
+          storeFilter={storeFilter} loading={loading}
         />
       </DeferredReportSection>
       <DeferredReportSection minHeight={360}>
@@ -3206,9 +3197,9 @@ function ReportsTab({ orders, products, daily, stores, loading }: {
  * 近7日/近30日趨勢＋剩食區：兩組數據已在 buildReportData 預先算好，
  * 切換只換已算好的數據，不重新查詢、不重算整頁報表。
  */
-const RangeSurplusReport = memo(function RangeSurplusReport({ data, stores, storeFilter, setStoreFilter, loading }: {
-  data: RangeReportData; stores: Store[];
-  storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
+const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter, loading }: {
+  data: RangeReportData;
+  storeFilter: 'all' | string;
   loading?: boolean;
 }) {
   const [range, setRange] = useState<7 | 30>(7);
@@ -3223,7 +3214,7 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, stores, stor
 
       <section className="card" style={{ marginTop: 16 }}>
         <h3>近 {range} 天剩食</h3>
-        <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} />
+        <p className="muted">跟著上方查看範圍</p>
         {loading && totalListed === 0 && totalSold === 0 ? <LoadingSkeleton rows={2} label="剩食數據載入中" /> : (
           <>
             <StatTiles tiles={[
@@ -3264,9 +3255,91 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, stores, stor
   );
 });
 
+
+type StickyStoreRow = {
+  storeId: string; name: string; city: string; address: string;
+  customerCount: number; repeatCount: number; completedOrders: number; repeatRate: number;
+};
+/** 哪家店客人最黏「查看全部」：全部有數據分店依同店回購率排行，可搜尋分店／縣市／地址。 */
+const StickyStoresModal = memo(function StickyStoresModal({ rows, onClose }: {
+  rows: StickyStoreRow[]; onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(50);
+  useBodyScrollLock(true);
+  useEffect(() => { setVisibleCount(50); }, [query]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((row) => !q
+      || `${row.name} ${row.city} ${row.address}`.toLowerCase().includes(q));
+  }, [rows, query]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal report-list-modal" role="dialog" aria-modal="true"
+        aria-label="哪家店客人最黏全部排名" onClick={(e) => e.stopPropagation()}>
+        <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
+        <h2>🏪 哪家店客人最黏</h2>
+        <p className="muted">全部 {rows.length} 家有數據分店・依同店回購率排・至少 3 位客人才排行</p>
+        <div className="report-list-tools">
+          <input placeholder="搜尋分店、縣市或地址…" value={query}
+            onChange={(e) => setQuery(e.target.value)} aria-label="搜尋分店" />
+        </div>
+        <div className="report-list">
+          {filtered.slice(0, visibleCount).map((row) => {
+            const rank = rows.indexOf(row) + 1;
+            return (
+              <div key={row.storeId} className="report-list-row">
+                <span className="boss-rank-no">{rank}</span>
+                <span className="boss-rank-main">
+                  <span className="boss-rank-label">
+                    <strong>{row.name}</strong><span>同店回購率 {row.repeatRate}%</span>
+                  </span>
+                  <span className="boss-rank-track">
+                    <span style={{ width: `${Math.min(100, row.repeatRate)}%` }} />
+                  </span>
+                  <small className="muted">
+                    回購 {row.repeatCount}/{row.customerCount} 人・完成 {row.completedOrders} 筆
+                    {[row.city, row.address].filter(Boolean).length
+                      ? `・${[row.city, row.address].filter(Boolean).join(' ')}` : ''}
+                  </small>
+                </span>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && <p className="muted">找不到分店。</p>}
+        </div>
+        {visibleCount < filtered.length && (
+          <button className="ghost report-more-btn" onClick={() => setVisibleCount((n) => n + 50)}>
+            顯示更多（還有 {filtered.length - visibleCount} 家）
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
 function ConsumersTab({ orders, products, stores }: { orders: Order[]; products: Product[]; stores: Store[] }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'portions' | 'saved' | 'recent'>('portions');
+  // 消費者惜食不顯示頂部目前門市；頁內只有一個查看範圍，預設全部分店。
+  const [storeFilter, setStoreFilter] = useState<'all' | string>('all');
+  const [stickyModalOpen, setStickyModalOpen] = useState(false);
+  const scopedOrders = useMemo(
+    () => storeFilter === 'all' ? orders : orders.filter((o) => o.store_id === storeFilter),
+    [orders, storeFilter]);
+  const scopeLabel = storeFilter === 'all'
+    ? '全部分店'
+    : storeShortName(stores.find((st) => st.id === storeFilter)?.name) || '所選分店';
+  const storeOrderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const o of orders) counts[o.store_id] = (counts[o.store_id] ?? 0) + 1;
+    return counts;
+  }, [orders]);
 
   const insight = useMemo(() => {
     const now = Date.now();
@@ -3283,7 +3356,7 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
       hasActiveOrder: boolean; storeCounts: Map<string, number>;
     };
     const customers = new Map<string, CustomerAgg>();
-    for (const o of orders) {
+    for (const o of scopedOrders) {
       const key = customerKey(o);
       const cur = customers.get(key) ?? {
         key, name: o.customer_name || '消費者', orders: [], completed: [],
@@ -3341,13 +3414,16 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
       storeCustomers.set(o.store_id, byCustomer);
       storeCompletedOrders.set(o.store_id, (storeCompletedOrders.get(o.store_id) ?? 0) + 1);
     }
-    const stickyStores = [...storeCustomers.entries()]
+    const stickyStoresAll = [...storeCustomers.entries()]
       .map(([storeId, byCustomer]) => {
         const customerCount = byCustomer.size;
         const repeatCount = [...byCustomer.values()].filter((n) => n >= 2).length;
+        const store = storeById.get(storeId);
         return {
           storeId,
-          name: storeShortName(storeById.get(storeId)?.name) || '門市',
+          name: storeShortName(store?.name) || '門市',
+          city: store?.city ?? '',
+          address: store?.address ?? '',
           customerCount,
           repeatCount,
           completedOrders: storeCompletedOrders.get(storeId) ?? 0,
@@ -3357,8 +3433,8 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
       // 客人太少時 1/1=100% 會誤導；排行至少要有 3 位客人。
       .filter((r) => r.customerCount >= 3)
       .sort((a, b) => b.repeatRate - a.repeatRate || b.repeatCount - a.repeatCount
-        || b.customerCount - a.customerCount || b.completedOrders - a.completedOrders)
-      .slice(0, 5);
+        || b.customerCount - a.customerCount || b.completedOrders - a.completedOrders);
+    const stickyStores = stickyStoresAll.slice(0, 5);
 
     // 快流失：以前至少完成 3 次、已 14 天沒完成取貨，且目前沒有進行中訂單。
     const churnRisk = buyers
@@ -3383,9 +3459,10 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
       returningShare: active30.length
         ? Math.round((returningCustomers.length / active30.length) * 100) : 0,
       stickyStores,
+      stickyStoresAll,
       churnRisk,
     };
-  }, [orders, products, stores]);
+  }, [orders, scopedOrders, products, stores]);
 
   const { ranking } = insight;
   const sorted = [...ranking].sort((a, b) =>
@@ -3393,9 +3470,8 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
     : sort === 'recent' ? b.recent.localeCompare(a.recent)
     : b.portions - a.portions);
   const filtered = sorted.filter((r) => r.name.includes(query));
-  const total = impactFromOrders(orders);
-  const completed = orders.filter((o) => o.status === 'completed').length;
-  const validOrders = orders.filter((o) => o.status !== 'cancelled').length;
+  const completed = scopedOrders.filter((o) => o.status === 'completed').length;
+  const validOrders = scopedOrders.filter((o) => o.status !== 'cancelled').length;
   const totalSaved = ranking.reduce((s, r) => s + r.saved, 0);
   const maxPortions = Math.max(1, ...ranking.map((r) => r.portions));
   const newShare = insight.active30 ? 100 - insight.returningShare : 0;
@@ -3403,7 +3479,13 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
   return (
     <>
       <h2 className="admin-title">消費者惜食</h2>
-      <p className="consumer-insight-sub">全部分店・客人有沒有回來</p>
+      <div className="page-scope-bar" aria-label="消費者惜食查看範圍">
+        <span className="current-store-label">查看範圍</span>
+        <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter}
+          counts={storeOrderCounts} label="選擇消費者惜食查看範圍" />
+        <p className="current-store-note">目前查看：{scopeLabel}；分店黏著排行固定全部分店比較。</p>
+      </div>
+      <p className="consumer-insight-sub">{scopeLabel}・客人有沒有回來</p>
 
       <section className="card consumer-retention" aria-label="回購與新客熟客">
         <div className="consumer-section-head">
@@ -3440,7 +3522,14 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
         <section className="card consumer-insight-card" aria-label="分店客人黏著排行">
           <div className="consumer-section-head">
             <h3>🏪 哪家店客人最黏</h3>
-            <span className="muted">同店回購率</span>
+            {insight.stickyStoresAll.length > 0 ? (
+              <button type="button" className="ghost consumer-view-all"
+                onClick={() => setStickyModalOpen(true)}>
+                查看全部 {insight.stickyStoresAll.length} 家
+              </button>
+            ) : (
+              <span className="muted">全部分店比較・同店回購率</span>
+            )}
           </div>
           {insight.stickyStores.length === 0 ? (
             <p className="consumer-empty">客人還太少，累積後再排行。</p>
@@ -3501,16 +3590,15 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
         </section>
       </div>
 
-      <StatTiles tiles={[
+      <StatTiles cols={3} tiles={[
         { label: '參加人數', value: `${ranking.length} 人` },
-        { label: '累計拯救', value: `${total.portions} 份`, tone: 'leaf' },
         { label: '共省下', value: nt(totalSaved), tone: 'sun' },
         { label: '完成取貨比例', value: `${validOrders ? Math.round((completed / validOrders) * 100) : 0}%`, sub: `${completed} 筆完成` },
       ]} />
 
       <div className="consumer-ranking-head">
         <h3>惜食排行</h3>
-        <span className="muted">全部分店</span>
+        <span className="muted">{scopeLabel}</span>
       </div>
       <div className="row consumer-ranking-tools">
         <input style={{ flex: 2 }} placeholder="搜尋消費者" value={query}
@@ -3551,6 +3639,10 @@ function ConsumersTab({ orders, products, stores }: { orders: Order[]; products:
         ))}
         {filtered.length === 0 && <p className="muted">沒有符合的消費者。</p>}
       </div>
+      {stickyModalOpen && (
+        <StickyStoresModal rows={insight.stickyStoresAll}
+          onClose={() => setStickyModalOpen(false)} />
+      )}
     </>
   );
 }
