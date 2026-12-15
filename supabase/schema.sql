@@ -84,14 +84,28 @@ create table if not exists public.daily_listings (
   unique (store_id, listing_date)
 );
 
--- 集點餘額（消費者只能讀自己的，寫入走 RPC；完成取貨每 1 份 10 點）
+-- 集點（消費者只能讀自己的，寫入走 RPC；完成取貨每 1 份 10 點）
+-- balance=可用點數（換券扣），lifetime_points=累計獲得（算等級，換券不扣）
 create table if not exists public.customer_points (
   customer_id uuid primary key references public.profiles(id) on delete cascade,
   balance int not null default 0 check (balance >= 0),
+  lifetime_points int not null default 0 check (lifetime_points >= 0),
   updated_at timestamptz not null default now()
 );
+alter table public.customer_points
+  add column if not exists lifetime_points int not null default 0 check (lifetime_points >= 0);
 
--- 折價券（50 點兌換 NT$20，效期 30 天）
+-- 本週任務領取紀錄（防重複領取；week_key = 台北週一日期）
+create table if not exists public.task_claims (
+  customer_id uuid not null references public.profiles(id) on delete cascade,
+  task_key text not null,
+  week_key date not null,
+  points int not null check (points > 0),
+  claimed_at timestamptz not null default now(),
+  primary key (customer_id, task_key, week_key)
+);
+
+-- 折價券（兌換階梯 50 點換 NT$20、100 點換 NT$45、200 點換 NT$100，效期 30 天）
 create table if not exists public.coupons (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.profiles(id) on delete cascade,
@@ -136,6 +150,7 @@ alter table public.order_items enable row level security;
 alter table public.daily_listings enable row level security;
 alter table public.customer_points enable row level security;
 alter table public.coupons enable row level security;
+alter table public.task_claims enable row level security;
 
 drop policy if exists stores_read on public.stores;
 create policy stores_read on public.stores for select using (true);
@@ -173,14 +188,17 @@ drop policy if exists points_read on public.customer_points;
 create policy points_read on public.customer_points for select using (customer_id = auth.uid());
 drop policy if exists coupons_read on public.coupons;
 create policy coupons_read on public.coupons for select using (customer_id = auth.uid());
+drop policy if exists task_claims_read on public.task_claims;
+create policy task_claims_read on public.task_claims for select using (customer_id = auth.uid());
 
 drop policy if exists daily_write on public.daily_listings;
 create policy daily_write on public.daily_listings for all
   using (public.can_manage_store(store_id))
   with check (public.can_manage_store(store_id));
 
--- ---------- RPC：50 點兌換 NT$20 折價券 ----------
-create or replace function public.redeem_coupon()
+-- ---------- RPC：兌換階梯（50 點換 NT$20、100 點換 NT$45、200 點換 NT$100） ----------
+drop function if exists public.redeem_coupon();
+create or replace function public.redeem_coupon(p_points int default 50, p_amount int default 20)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_balance int;
@@ -189,21 +207,26 @@ begin
   if not exists (select 1 from public.profiles where id = auth.uid() and role = 'customer') then
     raise exception '請先以消費者帳號登入';
   end if;
-  insert into public.customer_points (customer_id, balance) values (auth.uid(), 0)
+  if (p_points, p_amount) not in ((50, 20), (100, 45), (200, 100)) then
+    raise exception '兌換方案不正確（50 點換 NT$20、100 點換 NT$45、200 點換 NT$100）';
+  end if;
+  insert into public.customer_points (customer_id, balance, lifetime_points)
+  values (auth.uid(), 0, 0)
   on conflict (customer_id) do nothing;
   select balance into v_balance from public.customer_points
    where customer_id = auth.uid() for update;
-  if v_balance < 50 then
-    raise exception '點數不足：目前 % 點，50 點才能換 NT$20 折價券', v_balance;
+  if v_balance < p_points then
+    raise exception '點數不足：目前 % 點，% 點才能換 NT$% 折價券', v_balance, p_points, p_amount;
   end if;
+  -- 只扣可用點數，累計獲得點數（等級）不動
   update public.customer_points
-     set balance = balance - 50, updated_at = now()
+     set balance = balance - p_points, updated_at = now()
    where customer_id = auth.uid();
   insert into public.coupons (customer_id, title, amount, status, expires_at)
-  values (auth.uid(), '惜食折價券', 20, 'available', now() + interval '30 days')
+  values (auth.uid(), '惜食折價券', p_amount, 'available', now() + interval '30 days')
   returning * into v_coupon;
   return jsonb_build_object('id', v_coupon.id, 'amount', v_coupon.amount,
-                            'balance', v_balance - 50, 'expires_at', v_coupon.expires_at);
+                            'balance', v_balance - p_points, 'expires_at', v_coupon.expires_at);
 end $$;
 
 -- ---------- RPC：下單（原子扣庫存＋可套用折價券，防重複使用） ----------
@@ -351,11 +374,81 @@ begin
   if not found then raise exception '訂單已完成'; end if;
 
   if v_points > 0 then
-    insert into public.customer_points (customer_id, balance)
-    values (v_order.customer_id, v_points)
+    insert into public.customer_points (customer_id, balance, lifetime_points)
+    values (v_order.customer_id, v_points, v_points)
     on conflict (customer_id) do update
-      set balance = public.customer_points.balance + v_points, updated_at = now();
+      set balance = public.customer_points.balance + v_points,
+          lifetime_points = public.customer_points.lifetime_points + v_points,
+          updated_at = now();
   end if;
+end $$;
+
+-- ---------- RPC：領取本週任務獎勵（後端驗證進度、防重複領取；台北週一重置） ----------
+create or replace function public.claim_weekly_task(p_task_key text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_week date := (now() at time zone 'Asia/Taipei')::date
+                 - ((extract(isodow from (now() at time zone 'Asia/Taipei'))::int) - 1);
+  v_target int;
+  v_reward int;
+  v_progress int := 0;
+  v_inserted int;
+begin
+  if not exists (select 1 from public.profiles where id = auth.uid() and role = 'customer') then
+    raise exception '請先以消費者帳號登入';
+  end if;
+  select target, reward into v_target, v_reward from (values
+    ('first_order', 1, 30),
+    ('portions_10', 10, 50),
+    ('streak_3', 3, 80),
+    ('stores_2', 2, 40)
+  ) as t(key, target, reward) where t.key = p_task_key;
+  if not found then raise exception '任務不存在'; end if;
+
+  -- 本週已完成訂單（完成日期以台北時間計）
+  with done as (
+    select o.id, o.store_id,
+           (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date as d,
+           coalesce((select sum(qty) from public.order_items i where i.order_id = o.id), 0) as portions
+      from public.orders o
+     where o.customer_id = auth.uid() and o.status = 'completed'
+       and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date >= v_week
+       and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date < v_week + 7
+  ),
+  days as (select distinct d from done),
+  streak as (
+    select coalesce(max(run), 0) as best from (
+      select count(*) as run from (
+        select d, d - (row_number() over (order by d))::int as grp from days
+      ) g group by grp
+    ) r
+  )
+  select case p_task_key
+           when 'first_order' then least(1, (select count(*) from done))
+           when 'portions_10' then least(10, (select coalesce(sum(portions), 0) from done))
+           when 'streak_3' then least(3, (select best from streak))
+           when 'stores_2' then least(2, (select count(distinct store_id) from done))
+         end
+    into v_progress;
+
+  if v_progress < v_target then
+    raise exception '任務尚未完成：目前 %/%', v_progress, v_target;
+  end if;
+
+  insert into public.task_claims (customer_id, task_key, week_key, points)
+  values (auth.uid(), p_task_key, v_week, v_reward)
+  on conflict (customer_id, task_key, week_key) do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted = 0 then raise exception '這個任務本週已領取過了'; end if;
+
+  insert into public.customer_points (customer_id, balance, lifetime_points)
+  values (auth.uid(), v_reward, v_reward)
+  on conflict (customer_id) do update
+    set balance = public.customer_points.balance + v_reward,
+        lifetime_points = public.customer_points.lifetime_points + v_reward,
+        updated_at = now();
+
+  return jsonb_build_object('task_key', p_task_key, 'week_key', v_week, 'points', v_reward);
 end $$;
 
 -- ---------- RPC：平台永續統計（不含個人資料，公開可讀） ----------
@@ -392,4 +485,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.customer_points;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.task_claims;
 exception when duplicate_object then null; end $$;
