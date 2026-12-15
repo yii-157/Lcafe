@@ -1319,6 +1319,24 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .store-map-tools input { flex: 1; min-width: 180px; min-height: 46px; border-radius: 999px; }
 .store-more-btn { width: 100%; min-height: 50px; margin-top: 14px; }
 
+/* 重試回饋：點擊立即轉圈＋停用，失敗訊息會更新次數與時間 */
+.load-error-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.retry-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 92px; }
+.retry-button:disabled { opacity: .72; cursor: wait; }
+.retry-spinner {
+  width: 15px; height: 15px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent;
+  animation: retry-spin .75s linear infinite;
+}
+@keyframes retry-spin { to { transform: rotate(360deg); } }
+.loading-skeleton {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px; margin: 16px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .retry-spinner, .skeleton-thumb, .skeleton-line { animation: none; }
+}
+
 /* 載入骨架：資料回來前先佔位，避免白屏與版面跳動 */
 .skeleton-grid { margin-top: 16px; }
 .skeleton-card { background: #fffdf8; border: 1px solid #e7dbc6; border-radius: 24px; padding: 12px; }

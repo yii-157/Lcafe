@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
@@ -54,16 +54,56 @@ export function useBodyScrollLock(active: boolean) {
   }, [active]);
 }
 
-/** 資料載入逾時/失敗提示：白話說明＋重試按鈕，不要無限載入 */
-export function LoadErrorBanner({ message, onRetry }: { message: string; onRetry: () => void }) {
-  const [retrying, setRetrying] = useState(false);
+/**
+ * 重試按鈕：點擊當下立刻顯示「重試中…」並停用，避免看起來沒反應。
+ * retrying 可由資料層集中控制，讓首頁/地圖/訂單/後台狀態一致。
+ */
+export function RetryButton({ onRetry, retrying: controlledRetrying, className = 'ghost', style }: {
+  onRetry: () => Promise<unknown> | unknown;
+  retrying?: boolean;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const [localRetrying, setLocalRetrying] = useState(false);
+  const retrying = controlledRetrying ?? localRetrying;
   return (
-    <div className="alert-banner load-error-banner" role="alert">
-      <span>{message}</span>
-      <button className="ghost" disabled={retrying} style={{ marginLeft: 10 }}
-        onClick={async () => { setRetrying(true); try { await onRetry(); } finally { setRetrying(false); } }}>
-        {retrying ? '重試中…' : '重試'}
-      </button>
+    <button type="button" className={`${className} retry-button`} disabled={retrying} aria-busy={retrying} style={style}
+      onClick={async () => {
+        if (retrying) return;
+        setLocalRetrying(true);
+        try { await onRetry(); } finally { setLocalRetrying(false); }
+      }}>
+      {retrying && <span className="retry-spinner" aria-hidden="true" />}
+      {retrying ? '重試中…' : '重試'}
+    </button>
+  );
+}
+
+/** 資料載入逾時/失敗提示：白話說明＋重試按鈕，不要無限載入 */
+export function LoadErrorBanner({ message, onRetry, retrying }: {
+  message: string;
+  onRetry: () => Promise<unknown> | unknown;
+  retrying?: boolean;
+}) {
+  return (
+    <div className="alert-banner load-error-banner" role="alert" aria-live="polite">
+      <span>{retrying ? '正在重新連線，請稍等…' : message}</span>
+      <RetryButton onRetry={onRetry} retrying={retrying} style={{ marginLeft: 10 }} />
+    </div>
+  );
+}
+
+/** 重試/載入時的骨架列：讓使用者看得出畫面正在更新 */
+export function LoadingSkeleton({ rows = 3, label = '載入中' }: { rows?: number; label?: string }) {
+  return (
+    <div className="loading-skeleton" role="status" aria-label={label} aria-busy="true">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton-card">
+          <div className="skeleton-thumb" />
+          <div className="skeleton-line w70" />
+          <div className="skeleton-line w45" />
+        </div>
+      ))}
     </div>
   );
 }

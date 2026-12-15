@@ -15,8 +15,11 @@ export interface AppData {
   rewardsReady: boolean; // add-rewards.sql 是否已開通（lifetime_points + task_claims 可讀）
   coupons: Coupon[]; // 消費者折價券
   loading: boolean;
+  refreshing: boolean; // 任一資料刷新進行中（背景同步或手動重試）
+  retrying: boolean; // 使用者按下重試後立即為 true，直到該次重試完成
+  retryAttempt: number; // 連續手動重試次數，成功後歸零
   loadError: string | null; // 載入逾時/失敗的白話提示（有舊資料時保留舊資料）
-  refresh: () => Promise<void>;
+  refresh: (options?: { manual?: boolean }) => Promise<boolean>;
   newOrderAlert: number; // 店家端：新待確認訂單提示計數
   clearNewOrderAlert: () => void;
 }
@@ -38,20 +41,42 @@ export function useData(): AppData {
   const [rewardsReady, setRewardsReady] = useState(false);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [newOrderAlert, setNewOrderAlert] = useState(0);
   const prevPending = useRef<number | null>(null);
-  const inFlight = useRef<Promise<void> | null>(null);
-  const queued = useRef(false);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const queued = useRef<{ manual: boolean } | null>(null);
+  const retryAttemptRef = useRef(0);
   const lastRefreshAt = useRef(0);
 
-  const refresh = useCallback((): Promise<void> => {
-    if (!supabase) { setLoading(false); return Promise.resolve(); }
-    // 合併重複請求：Realtime 連續事件/focus/auth 同時觸發時只跑一輪，結束後最多補跑一輪
-    if (inFlight.current) { queued.current = true; return inFlight.current; }
+  const refresh = useCallback((options?: { manual?: boolean }): Promise<boolean> => {
+    const manual = options?.manual === true;
+    if (!supabase) {
+      setLoading(false);
+      setRefreshing(false);
+      setRetrying(false);
+      return Promise.resolve(false);
+    }
+    // 按下重試的當下就切換狀態，不等請求回來，畫面立刻有反應。
+    if (manual) {
+      retryAttemptRef.current += 1;
+      setRetryAttempt(retryAttemptRef.current);
+      setRetrying(true);
+      setLoading(true);
+    }
+    // 合併重複請求：Realtime 連續事件/focus/auth 同時觸發時只跑一輪，結束後最多補跑一輪。
+    // 手動重試若撞上背景刷新會排入補跑，且 retrying 會一直維持到補跑完成。
+    if (inFlight.current) {
+      queued.current = { manual: queued.current?.manual || manual };
+      return inFlight.current;
+    }
     const client = supabase;
-    const run = async (): Promise<void> => {
+    const run = async (manualRun: boolean, attempt: number): Promise<boolean> => {
       lastRefreshAt.current = Date.now();
+      setRefreshing(true);
       try {
         // 核心資料（門市/商品）與登入狀態平行載入，不再瀑布式等待；
         // 商品先到就先顯示，訂單/點數在背景補齊。
@@ -80,7 +105,7 @@ export function useData(): AppData {
           }
           if (dl.data) setDaily(dl.data as DailyListing[]);
           if (rpc.data) setStats((Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as PlatformStats);
-          setLoading(false);
+          if (!manualRun) setLoading(false);
         })();
 
         const userTask = (async () => {
@@ -139,20 +164,44 @@ export function useData(): AppData {
 
         await Promise.all([coreTask, userTask]);
         setLoadError(null);
+        retryAttemptRef.current = 0;
+        setRetryAttempt(0);
+        return true;
       } catch {
-        setLoadError('連線逾時，請重新整理或稍後再試');
+        const time = new Date().toLocaleTimeString('zh-TW', {
+          timeZone: 'Asia/Taipei', hour12: false,
+        });
+        setLoadError(manualRun
+          ? `連線逾時，請稍後再試（第 ${attempt} 次重試・${time}）`
+          : `連線逾時，請重新整理或稍後再試（${time}）`);
+        return false;
       } finally {
         setLoading(false);
       }
     };
     inFlight.current = (async () => {
-      await run();
-      while (queued.current) { queued.current = false; await run(); }
-      inFlight.current = null;
+      let manualRun = manual;
+      let attempt = retryAttemptRef.current;
+      let result = false;
+      try {
+        result = await run(manualRun, attempt);
+        while (queued.current) {
+          manualRun = queued.current.manual;
+          queued.current = null;
+          attempt = retryAttemptRef.current;
+          result = await run(manualRun, attempt);
+        }
+        return result;
+      } finally {
+        queued.current = null;
+        inFlight.current = null;
+        setRefreshing(false);
+        setRetrying(false);
+        setLoading(false);
+      }
     })();
     return inFlight.current;
   }, []);
-
   useEffect(() => {
     refresh();
     if (!supabase) return;
@@ -189,7 +238,7 @@ export function useData(): AppData {
   }, [refresh]);
 
   return {
-    profile, stores, products, orders, daily, stats, points, lifetimePoints, taskClaims, rewardsReady, coupons, loading, loadError, refresh,
+    profile, stores, products, orders, daily, stats, points, lifetimePoints, taskClaims, rewardsReady, coupons, loading, refreshing, retrying, retryAttempt, loadError, refresh,
     newOrderAlert, clearNewOrderAlert: () => setNewOrderAlert(0),
   };
 }

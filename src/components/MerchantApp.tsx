@@ -7,7 +7,7 @@ import {
   orderPickupInfo, orderTaipeiDate, productPickupRange, productUnavailableReason,
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard } from './shared';
+import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -39,7 +39,7 @@ export default function MerchantApp() {
     productUnavailableReason(x, storeById[x.store_id]) !== null);
 
   if (!profile || profile.role !== 'merchant') {
-    return <MerchantLogin onDone={() => data.refresh()} loadError={data.loadError} onRetry={data.refresh} />;
+    return <MerchantLogin onDone={() => data.refresh()} loadError={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />;
   }
 
   async function advance(o: Order, status: OrderStatus) {
@@ -135,7 +135,8 @@ export default function MerchantApp() {
             <button className="ghost" style={{ marginLeft: 10 }} onClick={() => { setStoreFilter('all'); setTab('orders'); data.clearNewOrderAlert(); }}>查看</button>
           </div>
         )}
-        {data.loadError && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
+        {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
+        {data.retrying && <LoadingSkeleton rows={2} label="重試載入後台資料中" />}
         {notice && <div className="alert-banner">{notice}</div>}
 
         {tab === 'overview' && (
@@ -242,7 +243,7 @@ function StoreChips({ stores, value, onChange, counts }: {
 
 /** 掃 QR 取貨大區塊：總覽最上方與訂單管理共用。掃到先看摘要、確認後才完成。 */
 function PickupQrPanel({ orders, stores, products, refresh }: {
-  orders: Order[]; stores: Store[]; products: Product[]; refresh: () => Promise<void>;
+  orders: Order[]; stores: Store[]; products: Product[]; refresh: () => Promise<unknown>;
 }) {
   const [scanning, setScanning] = useState(false);
   const [cameraMsg, setCameraMsg] = useState('');
@@ -507,7 +508,7 @@ function PickupQrPanel({ orders, stores, products, refresh }: {
   );
 }
 
-function MerchantLogin({ onDone, loadError, onRetry }: { onDone: () => void; loadError?: string | null; onRetry?: () => Promise<void> }) {
+function MerchantLogin({ onDone, loadError, retrying, onRetry }: { onDone: () => void; loadError?: string | null; retrying?: boolean; onRetry?: () => Promise<unknown> }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -539,7 +540,8 @@ function MerchantLogin({ onDone, loadError, onRetry }: { onDone: () => void; loa
       <div className="card login-card">
         <div className="brand" style={{ marginBottom: 14 }}><span className="brand-mark">L</span><span className="brand-name">L咖啡廳門市後台</span></div>
         <h1>歡迎回來，今天也一起惜食。</h1>
-        {loadError && onRetry && <LoadErrorBanner message={loadError} onRetry={onRetry} />}
+        {loadError && onRetry && <LoadErrorBanner message={loadError} retrying={retrying} onRetry={onRetry} />}
+        {retrying && <LoadingSkeleton rows={1} label="重試連線中" />}
         
         <button
           type="button"
@@ -571,7 +573,7 @@ function MerchantLogin({ onDone, loadError, onRetry }: { onDone: () => void; loa
 function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, storeFilter, setStoreFilter }: {
   orders: Order[]; stores: Store[]; products: Product[];
   storeById: Record<string, { name: string }>; renderCard: (o: Order) => JSX.Element;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<unknown>;
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
 }) {
   const [status, setStatus] = useState<'all' | OrderStatus>('all');
@@ -615,7 +617,7 @@ function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, s
 function ProductsTab({ products, stores, storeById, profileStoreId, refresh, setNotice, storeFilter, setStoreFilter }: {
   products: Product[]; stores: Store[];
   storeById: Record<string, Store>; profileStoreId: string | null;
-  refresh: () => Promise<void>; setNotice: (s: string) => void;
+  refresh: () => Promise<unknown>; setNotice: (s: string) => void;
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
 }) {
   const [query, setQuery] = useState('');

@@ -7,7 +7,7 @@ import {
   last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
   pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, validateTaiwanMobile, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, MiniTrend, OrderTimeline, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, LoadingSkeleton, MiniTrend, OrderTimeline, RetryButton, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
 import { formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { PickupQrCode } from './qr';
 import {
@@ -693,7 +693,7 @@ export default function CustomerApp() {
           </div>
 
           <main className="container">
-            {data.loadError && visible.length > 0 && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
+            {data.loadError && visible.length > 0 && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
             {notice && <div className="alert-banner">{notice}</div>}
             {upcoming.length > 0 && (
               <div className="pickup-reminder" role="status">
@@ -706,18 +706,20 @@ export default function CustomerApp() {
                 <button className="ghost" onClick={() => setTab('orders')}>看訂單</button>
               </div>
             )}
-            {data.loadError && visible.length === 0 ? (
+            {data.retrying && visible.length === 0 ? (
+              <div className="product-list-anchor" ref={productListRef}>
+                {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
+                <LoadingSkeleton rows={4} label="重試載入商品中" />
+              </div>
+            ) : data.loadError && visible.length === 0 ? (
               <div className="empty-note product-list-anchor" ref={productListRef}>
                 <div className="big">資料載入失敗</div>
                 <p>{data.loadError}</p>
-                <button style={{ marginTop: 14 }} onClick={() => data.refresh()}>重試</button>
+                <RetryButton className="" retrying={data.retrying} style={{ marginTop: 14 }}
+                  onRetry={() => data.refresh({ manual: true })} />
               </div>
             ) : data.loading ? (
-              <div className="grid skeleton-grid" aria-label="載入中" aria-busy="true">
-                {[0, 1, 2, 3].map((i) => (
-                  <div key={i} className="skeleton-card"><div className="skeleton-thumb" /><div className="skeleton-line w70" /><div className="skeleton-line w45" /></div>
-                ))}
-              </div>
+              <LoadingSkeleton rows={4} label="載入商品中" />
             ) : visible.length === 0 ? (
               <div className="empty-note product-list-anchor" ref={productListRef}>
                 <div className="big">{storeFilter !== 'all' ? '今日尚無惜食商品' : '目前沒有符合的商品'}</div>
@@ -811,6 +813,7 @@ export default function CustomerApp() {
             <input placeholder="搜尋分店或地址…" value={mapQuery} aria-label="搜尋門市"
               onChange={(e) => { setMapQuery(e.target.value); setMapLimit(30); }} />
           </div>
+          {data.retrying && stores.length === 0 && <LoadingSkeleton rows={3} label="重試載入門市中" />}
           <div className="store-list">
             {sortStoresByDistance(filterStores(stores, mapCity, mapQuery), effectiveNearby.location).slice(0, mapLimit).map(({ store: s, km, approximate }) => {
               const pk = pickupInfo(s.closing_time);
@@ -836,7 +839,7 @@ export default function CustomerApp() {
               );
             })}
             {stores.length === 0 && (data.loadError
-              ? <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />
+              ? <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />
               : <p className="muted" style={{ marginTop: 16 }}>門市資料載入中…</p>)}
             {stores.length > 0 && filterStores(stores, mapCity, mapQuery).length === 0 &&
               <p className="muted" style={{ marginTop: 16 }}>找不到門市，換個縣市或關鍵字試試。</p>}
@@ -852,7 +855,7 @@ export default function CustomerApp() {
       {tab === 'orders' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 12px', fontSize: 22 }}>我的訂單</h2>
-          {data.loadError && <LoadErrorBanner message={data.loadError} onRetry={data.refresh} />}
+          {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
           {notice && <div className="alert-banner">{notice}</div>}
           {upcoming.length > 0 && (
             <div className="pickup-reminder" role="status">
@@ -864,6 +867,7 @@ export default function CustomerApp() {
               </span>
             </div>
           )}
+          {data.retrying && orders.length === 0 && <LoadingSkeleton rows={3} label="重試載入訂單中" />}
           {!profile ? loginGuide('登入後就能看訂單', '訂單和取貨 QR Code 都會綁在你的帳號裡。')
             : orders.length === 0 ? (
               <div className="empty-note">
