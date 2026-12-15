@@ -1374,5 +1374,7 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
   background: var(--leaf-soft); color: var(--leaf);
 }
 .setting-main strong { font-size: 16px; }
+.setting-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.setting-text small { color: var(--dim); font-size: 12px; line-height: 1.4; }
 .about-rows span { display: inline-flex; align-items: center; gap: 6px; }
 .settings-card label { display: flex; align-items: center; gap: 6px; }

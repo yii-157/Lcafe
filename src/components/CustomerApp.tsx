@@ -1542,15 +1542,15 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
   );
 }
 
-/** 設定列：少字、開關為主 */
-function SettingToggle({ icon, label, on, disabled, onToggle }: {
-  icon: JSX.Element; label: string; on: boolean; disabled?: boolean; onToggle: (on: boolean) => void;
+/** 設定列：圖示＋清楚標籤＋一行小字說明，仍保持少字 */
+function SettingToggle({ icon, label, hint, on, disabled, onToggle }: {
+  icon: JSX.Element; label: string; hint: string; on: boolean; disabled?: boolean; onToggle: (on: boolean) => void;
 }) {
   return (
     <div className="setting-row">
       <div className="setting-main">
         <span className="setting-icon" aria-hidden="true">{icon}</span>
-        <strong>{label}</strong>
+        <span className="setting-text"><strong>{label}</strong><small>{hint}</small></span>
       </div>
       <button type="button" className={`toggle-pill ${on ? 'on' : ''}`} aria-pressed={on}
         aria-label={`${label}${on ? '已開啟' : '已關閉'}`} disabled={disabled}
@@ -1575,7 +1575,7 @@ function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, o
     <>
       <section className="card settings-card" aria-label="定位設定">
         <h3 className="settings-title"><MapPinIcon size={20} /> 定位</h3>
-        <SettingToggle icon={<MapPinIcon size={20} />} label="附近優先"
+        <SettingToggle icon={<MapPinIcon size={20} />} label="附近門市優先" hint="依你的位置排序門市"
           on={settings.locationPriority} disabled={locationStatus === 'locating'}
           onToggle={onToggleLocation} />
         {settings.locationPriority && locationStatus === 'locating' && <p className="muted settings-note">定位中…</p>}
@@ -1588,12 +1588,12 @@ function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, o
 
       <section className="card settings-card" aria-label="通知設定">
         <h3 className="settings-title"><BellIcon size={18} /> 通知</h3>
-        <SettingToggle icon={<ReceiptIcon size={20} />} label="訂單"
+        <SettingToggle icon={<ReceiptIcon size={20} />} label="訂單通知" hint="店家確認、餐點可取時通知"
           on={settings.notifyOrders} onToggle={(on) => onToggleNotification('notifyOrders', on)} />
-        <SettingToggle icon={<BagIcon size={20} />} label="取餐"
+        <SettingToggle icon={<BagIcon size={20} />} label="取餐提醒" hint="快到取餐時間時提醒你"
           on={settings.notifyPickup} onToggle={(on) => onToggleNotification('notifyPickup', on)} />
         <div className="setting-row">
-          <div className="setting-main"><span className="setting-icon" aria-hidden="true"><ClockIcon size={20} /></span><strong>提醒時間</strong></div>
+          <div className="setting-main"><span className="setting-icon" aria-hidden="true"><ClockIcon size={20} /></span><span className="setting-text"><strong>提醒時間</strong><small>取餐前多久提醒</small></span></div>
           <div className="segmented" role="group" aria-label="取餐提醒時間">
             {([15, 30, 60] as const).map((m) => (
               <button key={m} type="button" disabled={!settings.notifyPickup}
@@ -1603,7 +1603,7 @@ function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, o
             ))}
           </div>
         </div>
-        <SettingToggle icon={<TicketIcon size={20} />} label="點數・券"
+        <SettingToggle icon={<TicketIcon size={20} />} label="點數折價券通知" hint="集點、換券、券到期時通知"
           on={settings.notifyRewards} onToggle={(on) => onToggleNotification('notifyRewards', on)} />
         {settings.notifyPickup && notifyPerm === 'denied' && (
           <p className="error settings-note">瀏覽器封鎖通知，頁面內提醒仍會顯示。</p>
@@ -1613,8 +1613,9 @@ function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, o
         )}
       </section>
 
-      <section className="card settings-card" aria-label="關於">
-        <h3 className="settings-title"><DocIcon size={20} /> 關於</h3>
+      <section className="card settings-card" aria-label="關於這個 App">
+        <h3 className="settings-title"><DocIcon size={20} /> 關於這個 App</h3>
+        <p className="muted settings-note">版本、客服與隱私說明</p>
         <div className="about-rows">
           <div><span><DocIcon size={17} /> 版本</span><strong>v1.0.0・示範</strong></div>
           <div><span><PeopleIcon size={17} /> 客服</span><strong>洽門市／課堂團隊</strong></div>
