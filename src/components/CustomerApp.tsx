@@ -4,7 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, Profile, REDEEM_OPTIONS, STATUS_LABEL, Store, effectiveStatus, isActiveOrder, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
-  last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
+  last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo,
   pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, validateTaiwanMobile, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, LoadingSkeleton, MiniTrend, OrderTimeline, RetryButton, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
@@ -96,6 +96,7 @@ export default function CustomerApp() {
   const tick = useMinuteTick(); // 每 30 秒重算取餐倒數與提醒
   const { profile, stores, products, orders, points, lifetimePoints, taskClaims, rewardsReady, coupons } = data;
   const [tab, setTab] = useState<Tab>('home');
+  const [orderView, setOrderView] = useState<'active' | 'past'>('active'); // 訂單頁預設看正在進行
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
   const [storeFilter, setStoreFilter] = useState('all');
@@ -285,6 +286,10 @@ export default function CustomerApp() {
 
   // 即將取餐的訂單（依設定提醒時間）：頁面內提醒，關閉取餐通知就不顯示
   const activeOrders = orders.filter((o) => isActiveOrder(o.status));
+  // 已完成與已取消都歸過去訂單，依完成/取消時間新到舊排
+  const pastOrders = orders.filter((o) => !isActiveOrder(o.status))
+    .sort((a, b) => (b.completed_at ?? b.cancelled_at ?? b.created_at).localeCompare(a.completed_at ?? a.cancelled_at ?? a.created_at));
+  const visibleOrders = orderView === 'active' ? activeOrders : pastOrders;
   const upcoming = !settings.notifyPickup ? [] : activeOrders
     .map((o) => ({ order: o, store: storeById[o.store_id], pk: orderPickupInfo(o, storeById[o.store_id], products) }))
     .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= settings.pickupReminderMinutes && x.pk.state !== 'after')
@@ -293,7 +298,7 @@ export default function CustomerApp() {
   // 站內通知中心：只通知個人操作（訂單狀態/取餐提醒/點數/任務/折價券），不通知新上架商品；不是推播
   interface AppNotification {
     id: string; icon: string; title: string; body: string;
-    at: number; priority: number; target: Tab | 'rewards'; storeId?: string;
+    at: number; priority: number; target: Tab | 'rewards'; storeId?: string; orderView?: 'active' | 'past';
   }
   const notifications: AppNotification[] = useMemo(() => {
     if (!profile) return []; // 未登入不產生個人通知，也不會顯示未讀紅點
@@ -311,7 +316,7 @@ export default function CustomerApp() {
           id: `order-cancelled-by-merchant-${o.id}`, icon: '⚠️',
           title: '商家已取消你的訂單',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・訂單金額 ${nt(o.total)}・${cancellationDetails(o).join('；')}`,
-          at: cancelledAt, priority: 0, target: 'orders',
+          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past',
         });
       }
       if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
@@ -321,7 +326,7 @@ export default function CustomerApp() {
           title: '店家已確認，餐點可以取貨了，帶 QR 到門市取餐',
           body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 1,
-          target: 'orders',
+          target: 'orders', orderView: 'active',
         });
       }
       if (settings.notifyPickup && isActiveOrder(o.status)) {
@@ -332,7 +337,7 @@ export default function CustomerApp() {
             id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
             title: mins > 0 ? `取餐提醒：還有 ${mins} 分鐘` : '取餐時間到了，帶 QR 到門市取餐',
             body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
-            at: pk.startAt.getTime(), priority: 0, target: 'orders',
+            at: pk.startAt.getTime(), priority: 0, target: 'orders', orderView: 'active',
           });
         }
       }
@@ -405,6 +410,7 @@ export default function CustomerApp() {
     setShowNotifications(false);
     if (n.target === 'rewards') { goRewards(); return; }
     if (n.storeId) setStoreFilter(n.storeId);
+    if (n.orderView) setOrderView(n.orderView);
     setTab(n.target);
     window.scrollTo({ top: 0 });
     if (n.target === 'home') scrollToFirstProduct();
@@ -723,7 +729,7 @@ export default function CustomerApp() {
                   {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
                   到店出示 QR Code
                 </span>
-                <button className="ghost" onClick={() => setTab('orders')}>看訂單</button>
+                <button className="ghost" onClick={() => { setOrderView('active'); setTab('orders'); }}>看訂單</button>
               </div>
             )}
             {data.retrying && visible.length === 0 ? (
@@ -873,9 +879,21 @@ export default function CustomerApp() {
       {tab === 'orders' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 12px', fontSize: 22 }}>我的訂單</h2>
+          {profile && orders.length > 0 && (
+            <div className="order-view-tabs" role="tablist" aria-label="訂單分類">
+              <button type="button" role="tab" aria-selected={orderView === 'active'}
+                className={orderView === 'active' ? 'on' : ''} onClick={() => setOrderView('active')}>
+                正在進行<span className="order-view-count">{activeOrders.length}</span>
+              </button>
+              <button type="button" role="tab" aria-selected={orderView === 'past'}
+                className={orderView === 'past' ? 'on' : ''} onClick={() => setOrderView('past')}>
+                已完成／過去訂單<span className="order-view-count">{pastOrders.length}</span>
+              </button>
+            </div>
+          )}
           {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
           {notice && <div className="alert-banner">{notice}</div>}
-          {upcoming.length > 0 && (
+          {orderView === 'active' && upcoming.length > 0 && (
             <div className="pickup-reminder" role="status">
               <BellIcon size={18} />
               <span>
@@ -893,7 +911,15 @@ export default function CustomerApp() {
                 <p>去逛逛今日惜食，把好食物帶回家。</p>
                 <button style={{ marginTop: 14 }} onClick={() => setTab('home')}>逛惜食</button>
               </div>
-            ) : orders.map((o) => {
+            ) : visibleOrders.length === 0 ? (
+              <div className="empty-note">
+                <div className="big">{orderView === 'active' ? '沒有正在進行的訂單' : '還沒有過去訂單'}</div>
+                <p>{orderView === 'active' ? '下單後，待確認與可取貨的訂單會出現在這裡。' : '完成取貨或取消的訂單會收在這裡。'}</p>
+                {orderView === 'active'
+                  ? <button style={{ marginTop: 14 }} onClick={() => setTab('home')}>逛惜食</button>
+                  : <button style={{ marginTop: 14 }} onClick={() => setOrderView('active')}>看正在進行</button>}
+              </div>
+            ) : visibleOrders.map((o) => {
               const store = storeById[o.store_id];
               const pk = orderPickupInfo(o, store, products);
               const soon = isActiveOrder(o.status)
@@ -970,8 +996,6 @@ export default function CustomerApp() {
             orders={profile ? myCompleted : []}
             impact={profile ? impact : impactFromOrders([])}
             moneySaved={profile ? moneySaved : 0}
-            storeById={storeById}
-            onShop={() => { setTab('home'); window.scrollTo({ top: 0 }); }}
           />
           <section ref={rewardsRef} className="rewards-anchor" aria-label="集點獎勵">
             <RewardsSections
@@ -1006,7 +1030,7 @@ export default function CustomerApp() {
                   <button className="ghost" onClick={goRewards}>集點獎勵</button>
                 </div>
                 <div className="row" style={{ marginTop: 14 }}>
-                  <button className="ghost" onClick={() => setTab('orders')}>我的訂單</button>
+                  <button className="ghost" onClick={() => { setOrderView('active'); setTab('orders'); }}>我的訂單</button>
                   <button className="ghost" onClick={() => setTab('impact')}>惜食與集點</button>
                   <button className="ghost" onClick={() => supabase?.auth.signOut()}>登出</button>
                 </div>
@@ -1407,7 +1431,7 @@ export default function CustomerApp() {
             <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨後可得 {successOrder.points} 點。</p>
             <div className="checkout-actions">
               <button className="ghost" onClick={() => setSuccessOrder(null)}>繼續逛逛</button>
-              <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setTab('orders'); window.scrollTo({ top: 0 }); }}>
+              <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setOrderView('active'); setTab('orders'); window.scrollTo({ top: 0 }); }}>
                 看我的訂單
               </button>
             </div>
@@ -1712,10 +1736,9 @@ function ProfileSettings({ profile, onSaved }: { profile: Profile; onSaved: () =
   );
 }
 
-/** 惜食頁：雙動機大卡＋等值換算＋7 天趨勢＋月曆熱力圖＋成就徽章＋最近紀錄 */
-function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
+/** 惜食頁：雙動機大卡＋等值換算＋7 天趨勢＋月曆熱力圖＋成就徽章＋拯救分類（最近紀錄已移除，訂單紀錄看訂單頁過去訂單） */
+function ImpactSections({ orders, impact, moneySaved }: {
   orders: Order[]; impact: ReturnType<typeof impactFromOrders>; moneySaved: number;
-  storeById: Record<string, Store>; onShop: () => void;
 }) {
   const streak = streakInfo(orders);
   const badges = achievements(impact.portions, streak.longest);
@@ -1724,9 +1747,6 @@ function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
   const maxHeat = Math.max(1, ...heat.cells.map((c) => c.portions));
   const trend = last7DayPortions(orders);
   const maxTrend = Math.max(1, ...trend.map((d) => d.portions));
-  const recent = [...orders]
-    .sort((a, b) => (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at))
-    .slice(0, 5);
   return (
     <>
       <section className="card impact-hero" aria-label="累計惜食成果">
@@ -1817,26 +1837,7 @@ function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
         </div>
       </section>
 
-      <section className="card" style={{ marginTop: 14 }} aria-label="最近紀錄">
-        <h3 className="report-sec" style={{ marginTop: 0 }}>最近紀錄</h3>
-        {recent.length === 0 ? (
-          <div className="empty-note" style={{ margin: 0 }}>
-            <div className="big">還沒有完成紀錄</div>
-            <p>訂一份今日惜食、到店取貨，這裡就會出現你的第一筆紀錄。</p>
-            <button style={{ marginTop: 14 }} onClick={onShop}>去逛今日惜食</button>
-          </div>
-        ) : recent.map((o) => (
-          <div key={o.id} className="recent-row">
-            <span>
-              <strong>{storeShortName(storeById[o.store_id]?.name) || '門市'}</strong>
-              <span className="muted">・{completedTaipeiDate(o).slice(5).replace('-', '/')}</span>
-              <span className="recent-items">
-                {(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}
-              </span>
-            </span>
-            <span className="recent-portions">{orderPortions(o)} 份</span>
-          </div>
-        ))}
+      <section className="card impact-category-card" style={{ marginTop: 14 }} aria-label="我拯救的分類">
         <CategoryBars orders={orders} title="我拯救的分類" />
       </section>
     </>

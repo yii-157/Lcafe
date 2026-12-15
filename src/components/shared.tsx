@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
@@ -436,7 +437,7 @@ export const SustainabilityCard = memo(function SustainabilityCard({ stats, dail
           <div className="box-note">約種 {oneDecimal(trees)} 棵樹</div>
         </div>
       </div>
-      {open && (
+      {open && createPortal(
         <div className="modal-back" onClick={() => setOpen(false)}>
           <div className="modal report-modal" role="dialog" aria-modal="true" aria-label="惜食成果報表"
             onClick={(e) => e.stopPropagation()}>
@@ -510,7 +511,8 @@ export const SustainabilityCard = memo(function SustainabilityCard({ stats, dail
             <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 用每份的估算值計算</p>
             <button style={{ width: '100%', marginTop: 16, minHeight: 50 }} onClick={() => setOpen(false)}>關閉</button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </section>
   );

@@ -222,7 +222,19 @@ export default function MerchantApp() {
   useMinuteTick(tab !== 'reports' && tab !== 'consumers');
   const { profile, stores, products, orders, daily, stats } = data;
   const [storeFilter, setStoreFilter] = useState<'all' | string>('all');
-  const [notice, setNotice] = useState('');
+  const [notice, setNoticeState] = useState('');
+  const [noticeSeq, setNoticeSeq] = useState(0);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const setNotice = (msg: string) => {
+    window.clearTimeout(noticeTimer.current);
+    setNoticeState(msg);
+    setNoticeSeq((s) => s + 1);
+    if (msg) {
+      const isError = /失敗|無法|錯誤|請先/.test(msg);
+      noticeTimer.current = window.setTimeout(() => setNoticeState(''), isError ? 6500 : 3200);
+    }
+  };
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
 
@@ -336,7 +348,6 @@ export default function MerchantApp() {
         )}
         {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
         {data.retrying && <LoadingSkeleton rows={2} label="重試載入後台資料中" />}
-        {notice && <div className="alert-banner">{notice}</div>}
 
         {tab === 'overview' && (
           <>
@@ -387,6 +398,15 @@ export default function MerchantApp() {
         {tab === 'consumers' && <ConsumersTab orders={orders} products={products} />}
         </main>
       </div>
+      {notice && (
+        <div key={noticeSeq} className={`admin-toast ${/失敗|無法|錯誤/.test(notice) ? 'error' : ''}`}
+          role="status" aria-live="polite">
+          <span className="admin-toast-icon" aria-hidden="true">{/失敗|無法|錯誤/.test(notice) ? '!' : '✓'}</span>
+          <span className="admin-toast-text">{notice}</span>
+          <button type="button" className="admin-toast-close" aria-label="關閉提示"
+            onClick={() => setNotice('')}>×</button>
+        </div>
+      )}
       {cancelTarget && (
         <ConfirmModal
           title="取消這筆訂單？"
@@ -1980,7 +2000,11 @@ const byRescueRate = (a: StoreRankRow, b: StoreRankRow) =>
   || a.leftover - b.leftover
   || a.name.localeCompare(b.name, 'zh-Hant');
 interface LeftoverRow {
-  product: Product; storeName: string; reduce: number;
+  key: string; name: string; category: string;
+  stock: number; sold: number;
+  /** 單一分店顯示店名；全部分店彙總且跨店時顯示「N 家分店合計」。 */
+  storeName: string; storeNames: string[]; storeCount: number;
+  reduce: number;
 }
 /** 本月報廢明細一筆：點報廢卡看報廢了什麼（品名／門市／份數／日期／分類）。 */
 interface ScrapRow {
@@ -2229,19 +2253,52 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     .sort(byRescueRate);
 
   const leftoverCache = new Map<string, LeftoverRow[]>();
+  // 最常剩下・少進貨：可依單一分店看該店剩最多品項；
+  // 全部分店則同品名＋同分類跨店合併成一列（熱拿鐵不再重複兩列），
+  // 還剩／已賣份數加總，並標示來自幾家分店。
   const getLeftover = (filter: 'all' | string): LeftoverRow[] => {
     const cached = leftoverCache.get(filter);
     if (cached) return cached;
-    const rows = [...getAgg(filter).leftover]
-      .sort((a, b) => b.stock - a.stock || a.sold_count - b.sold_count)
-      .map((product) => ({
-        product,
-        storeName: storeShortName(storeNameById.get(product.store_id)),
-        reduce: Math.max(1, Math.ceil(product.stock / 2)),
-      }));
+    const grouped = new Map<string, {
+      name: string; category: string; stock: number; sold: number;
+      storeIds: Set<string>; storeNames: Set<string>;
+    }>();
+    for (const product of getAgg(filter).leftover) {
+      const name = product.name.trim();
+      const key = `${name}\u0000${product.category}`;
+      let row = grouped.get(key);
+      if (!row) {
+        row = { name, category: product.category, stock: 0, sold: 0, storeIds: new Set(), storeNames: new Set() };
+        grouped.set(key, row);
+      }
+      row.stock += product.stock;
+      row.sold += product.sold_count;
+      row.storeIds.add(product.store_id);
+      const storeName = storeShortName(storeNameById.get(product.store_id));
+      if (storeName) row.storeNames.add(storeName);
+    }
+    const rows = [...grouped.entries()]
+      .map(([key, row]) => ({
+        key, name: row.name, category: row.category,
+        stock: row.stock, sold: row.sold,
+        storeName: row.storeIds.size > 1
+          ? `${row.storeIds.size} 家分店合計`
+          : [...row.storeNames][0] ?? '未命名門市',
+        storeNames: [...row.storeNames],
+        storeCount: row.storeIds.size,
+        reduce: Math.max(1, Math.ceil(row.stock / 2)),
+      }))
+      .sort((a, b) => b.stock - a.stock || a.sold - b.sold
+        || a.name.localeCompare(b.name, 'zh-Hant'));
     leftoverCache.set(filter, rows);
     return rows;
   };
+  // 篩選下拉徽章：各分店目前還剩總份數，方便先挑剩最多的店看。
+  const leftoverStoreCounts: Record<string, number> = {};
+  for (const agg of perStore.values()) {
+    const stock = agg.leftover.reduce((sum, prod) => sum + prod.stock, 0);
+    if (stock > 0) leftoverStoreCounts[agg.id] = stock;
+  }
 
   const comparisonCache = new Map<string, StoreRankRow[]>();
   const getComparison = (filter: 'all' | string): StoreRankRow[] => {
@@ -2332,7 +2389,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     todaySaved, completed, validOrders, hot, categoryRows,
     monthRankingAll, monthRankingTop: monthRankingAll.filter((row) => row.hasData).slice(0, 5),
     scrapRankingAll, scrapRankingTop: scrapRankingAll.filter((row) => row.hasData).slice(0, 5),
-    getAgg, getLeftover, getComparison, getRange,
+    getAgg, getLeftover, leftoverStoreCounts, getComparison, getRange,
   };
 }
 
@@ -2434,8 +2491,8 @@ const StoreRankingModal = memo(function StoreRankingModal({ rows, onClose }: {
 });
 
 type LeftoverSort = 'stock' | 'sold' | 'category' | 'name';
-const LeftoverModal = memo(function LeftoverModal({ rows, onClose }: {
-  rows: LeftoverRow[]; onClose: () => void;
+const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, onClose }: {
+  rows: LeftoverRow[]; storeLabel: string; onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<LeftoverSort>('stock');
@@ -2450,22 +2507,22 @@ const LeftoverModal = memo(function LeftoverModal({ rows, onClose }: {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows
-      .filter(({ product, storeName }) => !q
-        || `${product.name} ${product.category} ${storeName}`.toLowerCase().includes(q))
-      .sort((a, b) => sort === 'sold' ? b.product.sold_count - a.product.sold_count
-        : sort === 'category' ? a.product.category.localeCompare(b.product.category, 'zh-Hant')
-          || b.product.stock - a.product.stock
-        : sort === 'name' ? a.product.name.localeCompare(b.product.name, 'zh-Hant')
-        : b.product.stock - a.product.stock || a.product.sold_count - b.product.sold_count);
+      .filter((row) => !q
+        || `${row.name} ${row.category} ${row.storeName} ${row.storeNames.join(' ')}`.toLowerCase().includes(q))
+      .sort((a, b) => sort === 'sold' ? b.sold - a.sold || b.stock - a.stock
+        : sort === 'category' ? a.category.localeCompare(b.category, 'zh-Hant')
+          || b.stock - a.stock
+        : sort === 'name' ? a.name.localeCompare(b.name, 'zh-Hant')
+        : b.stock - a.stock || a.sold - b.sold);
   }, [rows, query, sort]);
-  const max = Math.max(1, ...filtered.map(({ product }) => product.stock));
+  const max = Math.max(1, ...filtered.map((row) => row.stock));
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal report-list-modal" role="dialog" aria-modal="true" aria-label="最常剩下全部品項"
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>📦 最常剩下・少進貨</h2>
-        <p className="muted">目前還有剩餘的 {rows.length} 項商品</p>
+        <p className="muted">{storeLabel}・目前還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
         <div className="report-list-tools">
           <input placeholder="搜尋品項、分類或分店…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋品項" />
           <select value={sort} onChange={(e) => setSort(e.target.value as LeftoverSort)} aria-label="品項排序">
@@ -2476,13 +2533,13 @@ const LeftoverModal = memo(function LeftoverModal({ rows, onClose }: {
           </select>
         </div>
         <div className="report-list">
-          {filtered.slice(0, visibleCount).map(({ product, storeName, reduce }) => (
-            <div key={product.id} className="report-list-row">
-              <span className="boss-rank-art"><ProductIllustration category={product.category} name={product.name} /></span>
+          {filtered.slice(0, visibleCount).map((row) => (
+            <div key={row.key} className="report-list-row">
+              <span className="boss-rank-art"><ProductIllustration category={row.category} name={row.name} /></span>
               <span className="boss-rank-main">
-                <span className="boss-rank-label"><strong>{product.name}</strong><span>還剩 {product.stock} 份</span></span>
-                <span className="boss-rank-track leftover"><span style={{ width: `${(product.stock / max) * 100}%` }} /></span>
-                <small className="muted">{storeName}・{product.category}・已賣 {product.sold_count} 份・下次少進約 {reduce} 份</small>
+                <span className="boss-rank-label"><strong>{row.name}</strong><span>還剩 {row.stock} 份</span></span>
+                <span className="boss-rank-track leftover"><span style={{ width: `${(row.stock / max) * 100}%` }} /></span>
+                <small className="muted">{row.storeName}・{row.category}・已賣 {row.sold} 份・下次少進約 {row.reduce} 份</small>
               </span>
             </div>
           ))}
@@ -2640,21 +2697,31 @@ const ScrapRankingModal = memo(function ScrapRankingModal({ rows, onSelect, onCl
   );
 });
 
-const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop, rankingAll, leftoverAll, scrapRankingTop, scrapRankingAll }: {
+const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop, rankingAll, stores, storeFilter, getLeftover, leftoverStoreCounts, scrapRankingTop, scrapRankingAll }: {
   agg: ReportStoreAgg; storeLabel: string;
-  rankingTop: StoreRankRow[]; rankingAll: StoreRankRow[]; leftoverAll: LeftoverRow[];
+  rankingTop: StoreRankRow[]; rankingAll: StoreRankRow[];
+  stores: Store[]; storeFilter: 'all' | string;
+  getLeftover: (filter: 'all' | string) => LeftoverRow[];
+  leftoverStoreCounts: Record<string, number>;
   scrapRankingTop: ScrapRankRow[]; scrapRankingAll: ScrapRankRow[];
 }) {
   // 核心不是賣越多越好：剩食越少越好、救回率（賣出÷上架）越高越好；不設目標，只看實際數字。
   const [openList, setOpenList] = useState<'stores' | 'leftover' | 'scrap' | 'scrapRank' | null>(null);
   const [scrapStore, setScrapStore] = useState<ScrapRankRow | null>(null);
+  // 最常剩下自己的分店篩選：預設跟著報表目前分店，改這裡只換這一面板，
+  // 可選全部分店（同品名跨店合併）或單一分店看該店剩最多品項。
+  const [leftoverStore, setLeftoverStore] = useState<'all' | string>(storeFilter);
+  useEffect(() => { setLeftoverStore(storeFilter); }, [storeFilter]);
+  const leftoverAll = getLeftover(leftoverStore);
+  const leftoverStoreLabel = leftoverStore === 'all'
+    ? '全部分店'
+    : storeShortName(stores.find((st) => st.id === leftoverStore)?.name) || '所選分店';
   const maxScrapRate = Math.max(1, ...scrapRankingTop.map((row) => row.scrapRate));
   const monthImpact = agg.monthImpact;
   const rescueRate = agg.monthListed ? (agg.monthSold / agg.monthListed) * 100 : 0;
-  const leftoverPortions = Math.max(0, agg.monthListed - agg.monthSold);
   const scrapRate = agg.monthListed ? (agg.monthScrap / agg.monthListed) * 100 : 0;
   const leftoverTop = leftoverAll.slice(0, 4);
-  const maxLeftover = Math.max(1, ...leftoverTop.map(({ product }) => product.stock));
+  const maxLeftover = Math.max(1, ...leftoverTop.map((row) => row.stock));
 
   return (
     <section className="boss-dashboard" aria-label="老闆永續儀表板">
@@ -2665,12 +2732,11 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
         </div>
       </div>
       <p className="boss-summary-note">
-        本月上架 {agg.monthListed} 份・賣出 {agg.monthSold} 份・剩下 {leftoverPortions} 份
+        本月上架 {agg.monthListed} 份・賣出 {agg.monthSold} 份
       </p>
 
-      <div className="boss-kpis">
+      <div className="boss-kpis core-kpis">
         <div className="boss-kpi main"><span>🎯 救回率</span><strong>{oneDecimal(rescueRate)}%</strong><small>賣出÷上架・越高越好</small></div>
-        <div className="boss-kpi"><span>📦 剩下</span><strong>{leftoverPortions}</strong><small>份・越少越好</small></div>
         <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrapRank')}
           aria-haspopup="dialog" aria-label={`報廢率 ${oneDecimal(scrapRate)}%，點看分店報廢率排行`}>
           <span>📉 報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>越低越好・點看排行 ›</small>
@@ -2680,7 +2746,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
           aria-haspopup="dialog" aria-label={`本月報廢 ${agg.monthScrap} 份，點看報廢明細`}>
           <span>🗑 報廢</span><strong>{agg.monthScrap}</strong><small>份・點看明細 ›</small>
         </button>
-        <div className="boss-kpi"><span>🍞 救回</span><strong>{monthImpact.portions}</strong><small>份</small></div>
       </div>
 
       <div className="boss-kpis disposal-kpis" aria-label="本月惜食換算">
@@ -2721,23 +2786,34 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
 
         <section className="boss-panel">
           <div className="boss-panel-head">
-            <h4>📦 最常剩下・少進貨</h4>
+            <div>
+              <h4>📦 最常剩下・少進貨</h4>
+              <p className="muted boss-rank-note">{leftoverStore === 'all'
+                ? '全部分店彙總・同品名合併'
+                : `${leftoverStoreLabel}剩最多品項`}</p>
+            </div>
             {leftoverAll.length > 0 && (
               <button type="button" className="report-view-all" onClick={() => setOpenList('leftover')}>
                 查看全部 {leftoverAll.length} 項
               </button>
             )}
           </div>
+          <div className="leftover-store-filter">
+            <StoreChips stores={stores} value={leftoverStore} onChange={setLeftoverStore}
+              counts={leftoverStoreCounts} />
+          </div>
           <div className="boss-rank-list">
             {leftoverTop.length === 0
-              ? <p className="muted">目前沒有剩餘商品。</p>
-              : leftoverTop.map(({ product, reduce }) => (
-                <div key={product.id} className="boss-rank-row">
-                  <span className="boss-rank-art"><ProductIllustration category={product.category} name={product.name} /></span>
+              ? <p className="muted">{leftoverStore === 'all'
+                ? '目前沒有剩餘商品。'
+                : `${leftoverStoreLabel}目前沒有剩餘商品。`}</p>
+              : leftoverTop.map((row) => (
+                <div key={row.key} className="boss-rank-row">
+                  <span className="boss-rank-art"><ProductIllustration category={row.category} name={row.name} /></span>
                   <span className="boss-rank-main">
-                    <span className="boss-rank-label"><strong>{product.name}</strong><span>還剩 {product.stock} 份</span></span>
-                    <span className="boss-rank-track leftover"><span style={{ width: `${(product.stock / maxLeftover) * 100}%` }} /></span>
-                    <small className="boss-advice">下次少進約 {reduce} 份・從源頭減少剩食</small>
+                    <span className="boss-rank-label"><strong>{row.name}</strong><span>還剩 {row.stock} 份</span></span>
+                    <span className="boss-rank-track leftover"><span style={{ width: `${(row.stock / maxLeftover) * 100}%` }} /></span>
+                    <small className="boss-advice">{row.storeName}・下次少進約 {row.reduce} 份</small>
                   </span>
                 </div>
               ))}
@@ -2792,7 +2868,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
         換算係數（估算）：{CATEGORIES.map((c) => `${c} ${COEFFICIENTS[c].foodKg}kg／${COEFFICIENTS[c].co2Kg}kgCO₂e`).join('・')}；1 棵樹一年約吸收 12kg CO₂。
       </p>
       {openList === 'stores' && <StoreRankingModal rows={rankingAll} onClose={() => setOpenList(null)} />}
-      {openList === 'leftover' && <LeftoverModal rows={leftoverAll} onClose={() => setOpenList(null)} />}
+      {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} onClose={() => setOpenList(null)} />}
       {openList === 'scrap' && <ScrapModal rows={agg.scrapRows} storeLabel={storeLabel} onClose={() => setOpenList(null)} />}
       {openList === 'scrapRank' && !scrapStore && (
         <ScrapRankingModal rows={scrapRankingAll} onClose={() => setOpenList(null)}
@@ -2919,7 +2995,6 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [orders, products, daily, stores, dateKey]);
   const agg = report.getAgg(storeFilter);
-  const leftoverAll = report.getLeftover(storeFilter);
 
   if (loading && daily.length === 0 && orders.length === 0) {
     return (
@@ -2937,7 +3012,10 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
         storeLabel={storeFilter === 'all' ? '全部分店' : agg.name}
         rankingTop={report.monthRankingTop}
         rankingAll={report.monthRankingAll}
-        leftoverAll={leftoverAll}
+        stores={stores}
+        storeFilter={storeFilter}
+        getLeftover={report.getLeftover}
+        leftoverStoreCounts={report.leftoverStoreCounts}
         scrapRankingTop={report.scrapRankingTop}
         scrapRankingAll={report.scrapRankingAll}
       />
