@@ -197,12 +197,13 @@ export default function CustomerApp() {
     .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= 30 && x.pk.state !== 'after')
     .sort((a, b) => a.pk.startAt.getTime() - b.pk.startAt.getTime());
 
-  // 站內通知中心：由現有資料推導（訂單狀態/取餐提醒/點數/任務/折價券/新商品），不是推播
+  // 站內通知中心：只通知個人操作（訂單狀態/取餐提醒/點數/任務/折價券），不通知新上架商品；不是推播
   interface AppNotification {
     id: string; icon: string; title: string; body: string;
     at: number; priority: number; target: Tab | 'rewards'; storeId?: string;
   }
   const notifications: AppNotification[] = (() => {
+    if (!profile) return []; // 未登入不產生個人通知，也不會顯示未讀紅點
     const list: AppNotification[] = [];
     const now = Date.now();
     const recent = now - 14 * 86400000;
@@ -250,6 +251,15 @@ export default function CustomerApp() {
         }
       }
       for (const c of coupons) {
+        const createdAt = new Date(c.created_at).getTime();
+        if (createdAt >= recent) {
+          list.push({
+            id: `coupon-redeemed-${c.id}`, icon: '🎟️',
+            title: '折價券已入帳',
+            body: `${c.title}折 ${nt(c.amount)}${c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 前可用` : ''}`,
+            at: createdAt, priority: 4, target: 'rewards',
+          });
+        }
         if (c.status !== 'available' || !c.expires_at) continue;
         const exp = new Date(c.expires_at).getTime();
         if (exp > now && exp - now <= 3 * 86400000) {
@@ -261,18 +271,6 @@ export default function CustomerApp() {
           });
         }
       }
-    }
-    // 新上架惜食：近 48 小時上架且還買得到的，最多 3 項避免洗版
-    const newProducts = products
-      .filter((x) => purchasable(x) && new Date(x.created_at).getTime() >= now - 48 * 3600000)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
-      .slice(0, 3);
-    for (const x of newProducts) {
-      list.push({
-        id: `product-${x.id}`, icon: '🥐', title: '新上架惜食',
-        body: `${storeById[x.store_id]?.name ?? '門市'}・${x.name} ${nt(x.rescue_price)}`,
-        at: new Date(x.created_at).getTime(), priority: 5, target: 'home', storeId: x.store_id,
-      });
     }
     return list
       .sort((a, b) => a.priority - b.priority || b.at - a.at)
@@ -495,8 +493,8 @@ export default function CustomerApp() {
       return;
     }
     await data.refresh();
+    // 只跳短暫 toast，不留常駐提示橫幅，避免「完成任務 +N」一直顯示
     showToast(`✓ 任務完成，+${task.reward} 點`);
-    setNotice(`「${task.name}」獎勵已領取：+${task.reward} 點。`);
   }
 
   // 頂欄點數膠囊／首頁任務卡 → 跳到惜食頁集點區
@@ -542,14 +540,16 @@ export default function CustomerApp() {
               <button className="points-capsule" aria-label={`可用點數 ${points} 點，看集點獎勵`}
                 onClick={goRewards}>⭐ {points}</button>
             )}
-            <button className="bell-btn"
-              aria-label={unreadCount > 0 ? `通知中心，${unreadCount} 則未讀` : '通知中心'}
-              onClick={() => setShowNotifications(true)}>
-              <BellIcon size={20} />
-              {unreadCount > 0 && (
-                <span className="bell-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
-              )}
-            </button>
+            {profile && (
+              <button className="bell-btn"
+                aria-label={unreadCount > 0 ? `通知中心，${unreadCount} 則未讀` : '通知中心'}
+                onClick={() => setShowNotifications(true)}>
+                <BellIcon size={20} />
+                {unreadCount > 0 && (
+                  <span className="bell-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
+                )}
+              </button>
+            )}
             {!profile && (
               <button className="brown topbar-btn" onClick={() => setShowAuth(true)}>登入／註冊</button>
             )}
@@ -1589,6 +1589,8 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
   onClaim: (task: WeeklyTask) => void;
 }) {
   const level = pointsLevel(lifetimePoints);
+  const activeTasks = tasks.filter((t) => !t.claimed);
+  const claimedCount = tasks.length - activeTasks.length;
   const wallet = coupons.filter((c) => c.status === 'available');
   const used = coupons.filter((c) => c.status !== 'available').slice(0, 3);
   return (
@@ -1637,7 +1639,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
           <span className="muted">每週一更新</span>
         </div>
         <div className="task-list">
-          {tasks.map((t) => (
+          {activeTasks.map((t) => (
             <div key={t.key} className="task-row">
               <span className="task-icon" aria-hidden="true">{t.icon}</span>
               <div className="task-main">
@@ -1650,25 +1652,26 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
                   <div className="level-fill" style={{ width: `${(t.progress / t.target) * 100}%` }} />
                 </div>
               </div>
-              {t.claimed
-                ? <span className="badge done">已領取</span>
-                : (
-                  <button className="task-claim" disabled={!profile || !t.done || claimBusy === t.key}
-                    onClick={() => onClaim(t)}>
-                    {claimBusy === t.key ? '領取中…' : t.done ? '領取' : '未完成'}
-                  </button>
-                )}
+              <button className="task-claim" disabled={!profile || !t.done || claimBusy === t.key}
+                onClick={() => onClaim(t)}>
+                {claimBusy === t.key ? '領取中…' : t.done ? '領取' : '未完成'}
+              </button>
             </div>
           ))}
         </div>
+        {claimedCount > 0 && (
+          <p className="muted" style={{ marginTop: 8 }}>
+            ✓ 本週已完成 {claimedCount} 個任務{activeTasks.length === 0 ? '，下週一有新任務' : ''}
+          </p>
+        )}
       </section>
 
-      <section className="card" style={{ marginTop: 14 }} aria-label="點數兌換折價券">
+      <section className="card redeem-section" aria-label="點數兌換折價券">
         <h3 className="report-sec" style={{ marginTop: 0 }}>點數換折價券</h3>
         <div className="redeem-grid">
           {REDEEM_OPTIONS.map((opt) => (
             <div key={opt.points} className="redeem-card">
-              <TicketIcon size={26} />
+              <TicketIcon size={18} />
               <strong>折 {nt(opt.amount)}</strong>
               <span className="muted">{opt.points} 點兌換</span>
               <button disabled={!profile || redeemBusy || points < opt.points}
@@ -1678,7 +1681,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
             </div>
           ))}
         </div>
-        <p className="muted" style={{ marginTop: 10 }}>
+        <p className="muted redeem-note">
           換越多點、每點價值越高。折價券效期 30 天，每筆訂單限用一張，折抵金額不超過訂單金額。
         </p>
       </section>
@@ -1728,6 +1731,8 @@ function HomeTaskCard({ profile, tasks, onLogin, onOpen }: {
   onLogin: () => void; onOpen: () => void;
 }) {
   const next = tasks.find((t) => t.done && !t.claimed) ?? tasks.find((t) => !t.claimed) ?? null;
+  // 本週任務全部領完就隱藏首頁卡，不一直顯示完成提示
+  if (profile && !next) return null;
   return (
     <section className="card home-task-card" aria-label="本週任務">
       <span className="task-icon" aria-hidden="true">{next?.icon ?? '🏆'}</span>

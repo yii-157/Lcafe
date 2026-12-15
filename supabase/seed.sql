@@ -5,6 +5,9 @@
 -- 可重複執行：門市與商品以固定 id upsert，歷史訂單只在沒有示範訂單時建立
 -- ============================================================
 
+-- stores.city 縣市欄位（舊版 schema 尚無此欄位時先補上；可重複執行）
+alter table public.stores add column if not exists city text not null default '';
+
 -- 示範商品承接門市（全台清單中的真實分店，id 與 add-all-stores.sql 一致）
 insert into public.stores (id, name, address, city, closing_time) values
   ('e3bb68b0-567d-5800-839a-393b61c2413b', 'L咖啡廳 台中科大門市', '臺中市北區錦平里中華路二段120之3號', '臺中市', '22:00'),
@@ -47,14 +50,42 @@ declare
   v_names text[] := array['林小慧','張家豪','陳怡君','王志明','劉佳穎','黃建宏','吳佩珊','蔡宗翰'];
   v_order_id uuid;
   v_product record;
+  v_created timestamptz;
+  v_pickup timestamptz;
+  v_latest time;
+  v_expiry_time time;
   i int;
 begin
   if exists (select 1 from public.orders where customer_id is null) then
     return; -- 已有示範訂單，不重複建立
   end if;
   for i in 1..56 loop
-    select * into v_product from public.products order by random() limit 1;
-    insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, created_at, completed_at)
+    select p.*, s.closing_time into v_product
+      from public.products p join public.stores s on s.id = p.store_id
+     where p.name <> '驗證測試可頌'
+     order by random() limit 1;
+    v_created := case when i <= 8 then now() - ((4 + i * 6) || ' minutes')::interval
+                      else now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval end;
+    v_expiry_time := case when v_product.category = '輕食三明治' then time '18:00' else v_product.closing_time end;
+    v_latest := least(v_product.closing_time - interval '1 hour', v_expiry_time);
+    -- 取餐時間合規：17:00–打烊前 1 小時且不晚於保存期限；處理中訂單取下一個半小時時段，過了最晚時段順延明日 17:00
+    v_pickup := case
+      when i <= 8 then
+        case
+          when (now() at time zone 'Asia/Taipei')::time <= v_latest
+           and greatest(time '17:00',
+                 (date_trunc('hour', now() at time zone 'Asia/Taipei')
+                   + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time) <= v_latest
+          then ((now() at time zone 'Asia/Taipei')::date
+                + greatest(time '17:00',
+                    (date_trunc('hour', now() at time zone 'Asia/Taipei')
+                      + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time)
+               ) at time zone 'Asia/Taipei'
+          else (((now() at time zone 'Asia/Taipei')::date + 1) + time '17:00') at time zone 'Asia/Taipei'
+        end
+      else (((v_created at time zone 'Asia/Taipei')::date + least(time '17:30', v_latest)) at time zone 'Asia/Taipei')
+    end;
+    insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, created_at, completed_at, pickup_at, pickup_start_at, pickup_end_at)
     values (
       'L-DEMO-' || lpad(i::text, 4, '0'), null,
       v_names[1 + (i % array_length(v_names, 1))],
@@ -62,14 +93,15 @@ begin
       case when i <= 4 then 'pending' when i <= 6 then 'preparing' when i <= 8 then 'ready' else 'completed' end,
       v_product.rescue_price * (1 + (i % 2)),
       lpad((1000 + i * 37 % 9000)::text, 4, '0'),
-      -- 處理中示範訂單（i<=8）用相對現在的時間，等待時間才合理；歷史完成訂單保留過去日期供圖表
-      case when i <= 8 then now() - ((4 + i * 6) || ' minutes')::interval
-           else now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval end,
-      case when i > 8 then now() - ((i % 28) || ' days')::interval else null end
+      v_created,
+      case when i > 8 then now() - ((i % 28) || ' days')::interval else null end,
+      v_pickup, v_pickup, v_pickup
     ) returning id into v_order_id;
-    insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty)
+    insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty, expires_at_snapshot, pickup_start_at, pickup_end_at)
     values (v_order_id, v_product.id, v_product.name, v_product.category,
-            v_product.rescue_price, 1 + (i % 2));
+            v_product.rescue_price, 1 + (i % 2),
+            (((v_pickup at time zone 'Asia/Taipei')::date + v_expiry_time) at time zone 'Asia/Taipei'),
+            v_pickup, v_pickup);
   end loop;
 end $$;
 
@@ -90,3 +122,87 @@ update public.products p
      'a0000000-0000-4000-8000-000000000009','a0000000-0000-4000-8000-000000000010',
      'a0000000-0000-4000-8000-000000000011'
    );
+
+-- 4) 修正既有示範訂單取餐時間＋清理驗證測試商品（與 fix-demo-orders.sql 相同，可重複執行）
+-- ============================================================
+-- 修正示範訂單取餐時間＋清理驗證測試商品（可重複執行）
+-- 示範訂單只認 customer_id is null 且 order_no like 'L-DEMO-%'，不動真實訂單。
+-- 取餐規則：17:00–打烊前 1 小時，且不晚於商品保存期限
+-- （輕食三明治保存至 18:00、其他品項保存至門市打烊）。
+-- ============================================================
+
+alter table public.orders add column if not exists pickup_at timestamptz;
+alter table public.orders add column if not exists pickup_start_at timestamptz;
+alter table public.orders add column if not exists pickup_end_at timestamptz;
+alter table public.order_items add column if not exists expires_at_snapshot timestamptz;
+alter table public.order_items add column if not exists pickup_start_at timestamptz;
+alter table public.order_items add column if not exists pickup_end_at timestamptz;
+
+-- 清理後台殘留的驗證測試商品（只刪這個名稱；訂單明細 product_id 會依 FK 設為 null）
+delete from public.products where name = '驗證測試可頌';
+
+-- 修正既有示範訂單 pickup_at / pickup_start_at / pickup_end_at
+with demo as (
+  select
+    o.id,
+    o.status,
+    o.created_at,
+    s.closing_time,
+    least(
+      s.closing_time - interval '1 hour',
+      coalesce(min(case when i.category_snapshot = '輕食三明治'
+                        then time '18:00' else s.closing_time end), s.closing_time)
+    ) as latest_time
+  from public.orders o
+  join public.stores s on s.id = o.store_id
+  left join public.order_items i on i.order_id = o.id
+  where o.customer_id is null
+    and o.order_no like 'L-DEMO-%'
+  group by o.id, o.status, o.created_at, s.closing_time
+),
+calc as (
+  select
+    d.*,
+    (now() at time zone 'Asia/Taipei') as now_local,
+    greatest(
+      time '17:00',
+      (date_trunc('hour', now() at time zone 'Asia/Taipei')
+        + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time
+    ) as next_slot
+  from demo d
+),
+resolved as (
+  select
+    c.id,
+    case
+      when c.status in ('pending', 'preparing', 'ready') then
+        case
+          when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
+            then (c.now_local::date + c.next_slot)
+          else ((c.now_local::date + 1) + time '17:00')
+        end
+      else ((c.created_at at time zone 'Asia/Taipei')::date
+            + least(time '17:30', c.latest_time))
+    end as pickup_local
+  from calc c
+)
+update public.orders o
+   set pickup_at = r.pickup_local at time zone 'Asia/Taipei',
+       pickup_start_at = r.pickup_local at time zone 'Asia/Taipei',
+       pickup_end_at = r.pickup_local at time zone 'Asia/Taipei'
+  from resolved r
+ where o.id = r.id;
+
+-- 同步示範訂單明細的取餐與保存期限快照
+update public.order_items i
+   set pickup_start_at = o.pickup_at,
+       pickup_end_at = o.pickup_at,
+       expires_at_snapshot = (
+         (o.pickup_at at time zone 'Asia/Taipei')::date
+         + case when i.category_snapshot = '輕食三明治' then time '18:00' else s.closing_time end
+       ) at time zone 'Asia/Taipei'
+  from public.orders o
+  join public.stores s on s.id = o.store_id
+ where i.order_id = o.id
+   and o.customer_id is null
+   and o.order_no like 'L-DEMO-%';

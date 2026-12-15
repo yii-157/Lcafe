@@ -1068,15 +1068,25 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 }
 .task-track { margin-top: 6px; height: 10px; background: var(--surface-alt); }
 .task-claim { flex: 0 0 auto; min-width: 76px; }
-.redeem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
-@media (max-width: 480px) { .redeem-grid { grid-template-columns: 1fr; } }
+.redeem-section { margin-top: 12px; padding: 14px; }
+.redeem-section .report-sec { font-size: 17px; }
+.redeem-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 9px; }
 .redeem-card {
-  border: 2px dashed rgba(183, 121, 31, .55); background: var(--sun-soft);
-  border-radius: 18px; padding: 14px; display: flex; flex-direction: column;
-  align-items: center; gap: 4px; text-align: center; color: #8a6414;
+  border: 1.5px dashed rgba(183, 121, 31, .55); background: var(--sun-soft);
+  border-radius: 14px; padding: 9px 6px; display: flex; flex-direction: column;
+  align-items: center; gap: 2px; text-align: center; color: #8a6414; min-width: 0;
 }
-.redeem-card strong { font-family: var(--serif); font-size: 21px; color: var(--text); }
-.redeem-card button { width: 100%; margin-top: 8px; }
+.redeem-card strong { font-family: var(--serif); font-size: 17px; line-height: 1.25; color: var(--text); white-space: nowrap; }
+.redeem-card .muted { font-size: 12px; line-height: 1.3; white-space: nowrap; }
+.redeem-card button { width: 100%; min-height: 36px; margin-top: 6px; padding: 6px 4px; font-size: 13px; white-space: nowrap; }
+.redeem-note { margin-top: 8px; font-size: 12px; line-height: 1.45; }
+@media (max-width: 360px) {
+  .redeem-section { padding: 12px 10px; }
+  .redeem-grid { gap: 5px; }
+  .redeem-card { padding: 8px 4px; }
+  .redeem-card strong { font-size: 15px; }
+  .redeem-card .muted, .redeem-card button { font-size: 12px; }
+}
 .wallet-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .wallet-coupon {
   display: flex; align-items: center; gap: 14px; padding: 14px 16px;

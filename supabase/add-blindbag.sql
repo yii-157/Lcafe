@@ -9,7 +9,10 @@
 -- 1) 商品保存時限欄位（null = 今日打烊前）
 alter table public.products add column if not exists expires_at timestamptz;
 
--- 2) 示範盲包掛在 3 家台中市真實分店（先確保門市存在，尚未跑 add-all-stores.sql 也能執行）
+-- 2) stores.city 縣市欄位（下方 insert 會引用，尚未跑 add-all-stores.sql 也能執行）
+alter table public.stores add column if not exists city text not null default '';
+
+-- 3) 示範盲包掛在 3 家台中市真實分店（先確保門市存在）
 insert into public.stores (id, name, address, city, closing_time) values
   ('e3bb68b0-567d-5800-839a-393b61c2413b', 'L咖啡廳 台中科大門市', '臺中市北區錦平里中華路二段120之3號', '臺中市', '22:00'),
   ('5fd9aad6-5212-5960-8510-3af74340dbc8', 'L咖啡廳 健行門市', '臺中市北區邱厝里健行路391號', '臺中市', '21:00'),
