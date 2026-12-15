@@ -80,6 +80,17 @@ function loadCart(): { items: Record<string, number>; cleared: boolean } {
 }
 const NOTIFIED_KEY = 'lcafe-notified-orders';
 
+/** 取消訂單的退款/退券/點數說明（通知中心與訂單頁共用，避免文案不一致） */
+function cancellationDetails(o: Order): string[] {
+  const refund = isOnlinePayment(o.payment_method)
+    ? `${paymentLabel(o.payment_method)} ${nt(o.total)} 將原路退回（示範付款未真扣款）`
+    : '現場支付尚未付款，不需退款';
+  const coupon = (o.discount_amount ?? 0) > 0
+    ? `${nt(o.discount_amount ?? 0)} 折價券已退回帳戶，兌換點數不重複退回`
+    : '未使用折價券';
+  return [refund, coupon, '本單未完成取貨，不發放點數、也不扣點'];
+}
+
 export default function CustomerApp() {
   const data = useData();
   const tick = useMinuteTick(); // 每 30 秒重算取餐倒數與提醒
@@ -230,7 +241,7 @@ export default function CustomerApp() {
   };
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
-  // 已賣完／已過保存時限／保存期限早於 17:00 賣不了：消費者端直接不顯示
+  // 已賣完／已過保存時限／保存期限早於剩食時段開始／剩食時段已結束：消費者端直接下架不顯示
   const purchasable = (x: Product) =>
     x.is_on_shelf && x.stock > 0 && productPickupRange(x, storeById[x.store_id]).available;
   const visible = products.filter((p) =>
@@ -254,7 +265,7 @@ export default function CustomerApp() {
   const selectedCoupon = availableCoupons.find((c) => c.id === couponId) ?? null;
   const discount = selectedCoupon ? Math.min(selectedCoupon.amount, cartTotal) : 0;
   const payable = Math.max(0, cartTotal - discount);
-  // 取餐時間自選：17:00–打烊前 1 小時每 30 分鐘，超過最早保存期限的時段停用（不拆單）
+  // 取餐時間自選：打烊前 5 小時–打烊前 1 小時每 30 分鐘，超過最早保存期限的時段停用（不拆單）
   const checkoutPickup = cartStore
     ? checkoutPickupOptions(cartItems, storeById[cartStore]) : null;
   const effectivePickup = checkoutPickup?.availableOptions.find((o) => o.iso === pickupAt)
@@ -292,6 +303,17 @@ export default function CustomerApp() {
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
+      // 商家取消才通知消費者；自己取消不通知自己，舊訂單無取消者紀錄也不推測
+      const cancelledAt = o.cancelled_at ? new Date(o.cancelled_at).getTime() : 0;
+      if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'merchant'
+        && cancelledAt >= recent) {
+        list.push({
+          id: `order-cancelled-by-merchant-${o.id}`, icon: '⚠️',
+          title: '商家已取消你的訂單',
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・訂單金額 ${nt(o.total)}・${cancellationDetails(o).join('；')}`,
+          at: cancelledAt, priority: 0, target: 'orders',
+        });
+      }
       if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
         const pk = orderPickupInfo(o, store, products);
         list.push({
@@ -432,9 +454,7 @@ export default function CustomerApp() {
   function addToCart(p: Product, qty = 1): boolean {
     const range = productPickupRange(p, storeById[p.store_id]);
     if (!range.available) {
-      showToast(`「${p.name}」${range.reason === 'too-early'
-        ? '保存期限早於 17:00，剩食時段賣不了'
-        : range.reason === 'expired' ? '已過保存時限，不能下單' : '取餐時間已過，不能下單'}`);
+      showToast(`「${p.name}」${range.reason === 'too-early' ? '保存期限早於剩食時段開始，賣不了' : range.reason === 'expired' ? '已過保存時限，不能下單' : '剩食時段已結束，已下架不能下單'}`);
       return false;
     }
     if (p.stock <= 0) { showToast(`「${p.name}」已賣完`); return false; }
@@ -451,7 +471,7 @@ export default function CustomerApp() {
   async function checkout() {
     if (!supabase || cartItems.length === 0) return;
     if (cartUnavailable.length > 0) {
-      setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完、已過保存期限或取餐時間已過，請先移除再結帳。`);
+      setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完、已過保存期限或今日取餐時間已過，請先移除再結帳。`);
       return;
     }
     if (!effectivePickup) {
@@ -488,7 +508,7 @@ export default function CustomerApp() {
     setBusy(true);
     setNotice('');
     setCheckoutError('');
-    // 單筆訂單、一個 QR：取餐時間由客人在 17:00–打烊前 1 小時自選，
+    // 單筆訂單、一個 QR：取餐時間由客人在打烊前 5 小時–打烊前 1 小時自選，
     // 後端再驗證不晚於最早保存期限。舊資料庫未跑 upgrade-all.sql 時逐版退回，
     // 成功畫面會提醒取餐時間/付款方式可能沒存入。
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
@@ -658,7 +678,7 @@ export default function CustomerApp() {
             <section className="hero">
               <div>
                 <h1>今天的好食物，別讓它被丟掉。</h1>
-                <p>17:00 到打烊前 1 小時，自選取餐時間。</p>
+                <p>各店打烊前 5 小時到前 1 小時，自選取餐時間。</p>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
@@ -881,7 +901,9 @@ export default function CustomerApp() {
                   <div className="spread">
                     <strong className="serif">{o.order_no}</strong>
                     <span className={`badge ${o.status === 'cancelled' ? 'gray' : effectiveStatus(o.status) === 'ready' ? '' : o.status === 'completed' ? 'done' : 'warn'}`}>
-                      {STATUS_LABEL[effectiveStatus(o.status)]}
+                      {o.status === 'cancelled' && o.cancelled_by === 'merchant' ? '商家已取消'
+                        : o.status === 'cancelled' && o.cancelled_by === 'customer' ? '你已取消'
+                        : STATUS_LABEL[effectiveStatus(o.status)]}
                     </span>
                   </div>
                   <p className="muted" style={{ marginTop: 4 }}>{storeShortName(store?.name)}・{new Date(o.created_at).toLocaleString('zh-TW')}</p>
@@ -911,6 +933,13 @@ export default function CustomerApp() {
                   <p className="muted" style={{ marginTop: 4 }}>
                     付款：{paymentLabel(o.payment_method)}・{paymentStatusLabel(o.payment_method, o.payment_status)}
                   </p>
+                  {o.status === 'cancelled' && o.cancelled_by && (
+                    <div className="cancelled-order-note" role="status">
+                      <strong>{o.cancelled_by === 'merchant' ? '商家已取消這筆訂單' : '你已取消這筆訂單'}</strong>
+                      <span>{storeShortName(store?.name) || '門市'}・訂單金額 {nt(o.total)}</span>
+                      {cancellationDetails(o).map((line) => <span key={line}>{line}</span>)}
+                    </div>
+                  )}
                   {o.note && <p className="muted" style={{ marginTop: 4 }}>備註：{o.note}</p>}
                   {(o.points_earned ?? 0) > 0 && (
                     <p className="muted" style={{ marginTop: 4 }}>完成取貨已得 {o.points_earned} 點</p>
@@ -1091,7 +1120,7 @@ export default function CustomerApp() {
             {checkoutError && <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>{checkoutError}</div>}
             {cartUnavailable.length > 0 && (
               <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>
-                有商品已賣完、已過保存期限或取餐時間已過，請先移除：
+                有商品已賣完、已過保存期限或剩食時段已結束，不能預約明日，請先移除：
                 {cartUnavailable.map((x) => x.product.name).join('、')}
                 <button className="ghost" style={{ marginLeft: 10 }} onClick={() =>
                   setCart((c) => {
@@ -1113,7 +1142,6 @@ export default function CustomerApp() {
                   {cartStore && storeById[cartStore] && (
                     <div className="checkout-store-head">
                       <strong><StoreIcon />{storeShortName(storeById[cartStore].name)}</strong>
-                      <span className="muted">取餐 17:00–{pickupInfo(storeById[cartStore].closing_time).windowLabel.split('–')[1]}</span>
                     </div>
                   )}
                   <div className="checkout-items">
@@ -1124,13 +1152,12 @@ export default function CustomerApp() {
                         </span>
                         <div className="checkout-item-main">
                           <span className="checkout-item-name">{product.name}
-                            {!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}
+                            {!purchasable(product) && <span className="cart-unavailable-tag">剩食時段已結束・請移除</span>}
                           </span>
                           <span className="checkout-item-price">
                             <span className="was">{nt(product.original_price)}</span>
                             <strong>{nt(product.rescue_price)}</strong>
                           </span>
-                          <span className="muted">{productPickupRange(product, storeById[product.store_id]).label}</span>
                         </div>
                         <div className="qty-stepper checkout-qty">
                           <button className="minus" aria-label={`減少 ${product.name}`}
@@ -1597,7 +1624,7 @@ function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, o
 
       <section className="card settings-card" aria-label="通知設定">
         <h3 className="settings-title"><BellIcon size={18} /> 通知</h3>
-        <SettingToggle icon={<ReceiptIcon size={20} />} label="訂單通知" hint="店家確認、餐點可取時通知"
+        <SettingToggle icon={<ReceiptIcon size={20} />} label="訂單通知" hint="店家確認、可取貨或取消訂單時通知"
           on={settings.notifyOrders} onToggle={(on) => onToggleNotification('notifyOrders', on)} />
         <SettingToggle icon={<BagIcon size={20} />} label="取餐提醒" hint="快到取餐時間時提醒你"
           on={settings.notifyPickup} onToggle={(on) => onToggleNotification('notifyPickup', on)} />

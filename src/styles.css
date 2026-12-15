@@ -689,9 +689,9 @@ td button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
 .detail-modal { max-width: 480px; animation: sheet-up .22s ease-out; }
 .detail-thumb { position: relative; height: 230px; border-radius: 18px; overflow: hidden; background: #f7ead2; }
 .detail-thumb .category-img { border-radius: 18px; }
-.detail-row { align-items: flex-start; }
-.detail-row span { flex: 0 0 52px; color: var(--dim); font-weight: 700; }
-.detail-row strong { font-family: var(--sans); font-size: 15px; font-weight: 700; white-space: normal; text-align: right; }
+.detail-row { align-items: flex-start; justify-content: flex-start; }
+.detail-row > span:first-child { flex: 0 0 52px; color: var(--dim); font-weight: 700; padding-top: 2px; }
+.detail-row > strong { flex: 1 1 auto; min-width: 0; font-family: var(--sans); font-size: 15px; font-weight: 700; white-space: normal; text-align: left; line-height: 1.55; overflow-wrap: break-word; }
 
 /* 地圖分店卡 */
 .store-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
@@ -729,6 +729,12 @@ td button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
 .pickup-reminder svg { flex: 0 0 auto; }
 .pickup-reminder span { flex: 1; min-width: 200px; }
 .order-soon { border-color: rgba(91, 122, 78, .55); box-shadow: 0 0 0 3px var(--leaf-soft); }
+.cancelled-order-note {
+  display: flex; flex-direction: column; gap: 3px;
+  background: #f7e3d8; border: 1px solid rgba(179, 84, 63, .35); color: #6b3325;
+  border-radius: 14px; padding: 11px 13px; margin-top: 10px; font-size: 14px; font-weight: 700;
+}
+.cancelled-order-note strong { font-size: 15px; }
 
 /* ---------- 實測修復：不可購買標示／直觀加入購物車／彈窗關閉鈕 ---------- */
 .product.unavailable { opacity: .72; }
@@ -1112,7 +1118,7 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
   border-radius: 16px; padding: 12px 16px; margin-top: 14px; font-weight: 800; font-size: 14px;
 }
 
-/* ---------- 純 QR 取貨＋17:00 起自選取餐時間 ---------- */
+/* ---------- 純 QR 取貨＋打烊前 5 小時起自選取餐時間 ---------- */
 .pickup-qr {
   display: block; max-width: 100%; height: auto; margin: 0 auto;
   background: #fffdf8; border: 1px solid var(--border); border-radius: 18px; padding: 8px;
@@ -1434,6 +1440,8 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .yesterday-art .category-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .quick-template strong { font-size: 14px; line-height: 1.25; }
 .quick-template small { color: var(--dim); font-size: 11px; font-weight: 800; line-height: 1.25; }
+.quick-label-note { display: block; margin-top: 2px; color: var(--dim); font-size: 11px; font-weight: 700; }
+.quick-template-category { align-self: flex-start; padding: 1px 7px; border-radius: 999px; background: var(--leaf-soft); color: var(--leaf-dark, var(--leaf)); font-size: 10px; font-weight: 900; line-height: 1.5; }
 .yesterday-relist {
   margin-top: 10px; padding: 12px; border-radius: 20px;
   background: var(--leaf-soft); border: 1.5px solid rgba(91,122,78,.35);
@@ -1559,8 +1567,13 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 }
 .clearance-btn.blind { background: var(--accent); color: var(--on-accent); }
 .allergen-row { align-items: flex-start; }
-.allergen-tags { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; max-width: 72%; }
+.allergen-tags {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; justify-content: flex-start; align-items: flex-start;
+  gap: 6px; flex-wrap: wrap;
+}
 .allergen-tag {
+  flex: 0 0 auto; white-space: nowrap; word-break: keep-all;
   padding: 4px 10px; border-radius: 999px; background: var(--terra-soft);
   color: #9a4a28; font-size: 13px; line-height: 1.35; text-align: center;
 }
@@ -1706,4 +1719,334 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
   .boss-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .boss-kpi strong { font-size: 32px; }
   .boss-kpi.money strong { font-size: 23px; }
+}
+
+/* ---------- 消費者 App 手機版面稽核（390px）：防直排／溢出／遮擋 ---------- */
+@media (max-width: 480px) {
+  img, svg { max-width: 100%; }
+  .cust-app .container { padding-left: 14px; padding-right: 14px; padding-bottom: calc(210px + env(safe-area-inset-bottom)); }
+  .cust-topbar .inner { padding-left: 14px; padding-right: 14px; gap: 8px; }
+  .brand { flex: 1 1 auto; }
+  .brand-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-pills { flex: 0 0 auto; gap: 6px; }
+  .points-capsule, .topbar-btn, .user-pill-btn { min-height: 44px; }
+  .hero-wrap, .tabs-row { padding-left: 14px; padding-right: 14px; }
+  .sticky-bar { padding-left: 14px; padding-right: 14px; }
+  .search-row { min-width: 0; }
+  .search-box { flex: 1 1 0; min-width: 0; }
+  .store-picker { flex: 0 1 142px; min-width: 118px; }
+  .chip, .tab-pill, .trend-btn, .nearby-btn.compact { min-height: 44px; }
+  .product-meta .line { flex-wrap: wrap; row-gap: 4px; }
+  .detail-hint { gap: 10px; flex-wrap: wrap; }
+  .store-card { padding: 16px; }
+  .store-line { align-items: flex-start; overflow-wrap: anywhere; }
+  .store-map-tools select { flex-basis: 118px; }
+  .store-map-tools input { min-width: 0; flex: 1 1 160px; }
+  .order-timeline .tl-label { white-space: normal; line-height: 1.3; overflow-wrap: anywhere; }
+  .report-row { gap: 10px; }
+  .report-row > strong { min-width: 0; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  .detail-row > strong { text-align: left; }
+  .task-row { flex-wrap: wrap; }
+  .task-main { flex: 1 1 150px; }
+  .task-claim { min-height: 44px; }
+  .redeem-card button, .segmented button { min-height: 44px; }
+  .setting-row { gap: 10px; }
+  .setting-main { flex: 1 1 auto; min-width: 0; }
+  .setting-text strong, .setting-text small { overflow-wrap: break-word; }
+  .toggle-pill { flex: 0 0 auto; min-height: 44px; padding-left: 14px; padding-right: 14px; }
+  .segmented { flex: 0 0 auto; }
+  .segmented button { padding-left: 10px; padding-right: 10px; }
+  .about-rows > div { flex-wrap: wrap; }
+  .about-rows strong { min-width: 0; overflow-wrap: anywhere; }
+  .checkout-item { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; }
+  .checkout-thumb { width: 56px; height: 48px; }
+  .checkout-qty { grid-column: 2; }
+  .checkout-item-total { grid-column: 3; grid-row: 1 / span 2; min-width: 56px; }
+  .checkout-remove { grid-column: 3; }
+  .detail-qty { min-width: 132px; }
+  .detail-add-btn { min-width: 0; padding-left: 12px; padding-right: 12px; font-size: 16px; white-space: nowrap; }
+  .cart-bar { width: calc(100% - 24px); padding-left: 18px; padding-right: 18px; }
+  .cart-bar span { min-width: 0; }
+  .modal { max-width: 100vw; }
+}
+
+/* ---------- 數據報表效能與查看全部 ---------- */
+.report-deferred { content-visibility: auto; contain-intrinsic-size: auto 520px; }
+.boss-panel { display: flex; flex-direction: column; min-width: 0; }
+.boss-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 8px;
+}
+.boss-panel-head h4 { margin: 0; min-width: 0; }
+.report-view-all {
+  flex: 0 0 auto; min-height: 44px; padding: 8px 12px; border-radius: 999px;
+  background: var(--leaf-soft); color: #415c36; font-size: 13px; font-weight: 900;
+}
+.boss-rank-list {
+  flex: 1; display: grid; grid-auto-rows: minmax(58px, 1fr); align-content: stretch;
+}
+.boss-rank-list .boss-rank-row { min-height: 58px; padding: 7px 0; }
+.boss-rank-list .boss-rank-art { width: 56px; height: 42px; }
+.report-list-modal { max-width: 680px; max-height: 92vh; overflow-y: auto; }
+.report-list-tools {
+  position: sticky; top: -24px; z-index: 2; display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px; gap: 10px;
+  padding: 14px 0 10px; background: var(--surface);
+}
+.report-list { display: grid; }
+.report-list-row {
+  display: flex; align-items: center; gap: 12px; min-height: 64px;
+  padding: 9px 0; border-bottom: 1px solid var(--border);
+}
+.report-list-row:last-child { border-bottom: none; }
+.report-more-btn { width: 100%; min-height: 48px; margin-top: 14px; }
+@media (max-width: 640px) {
+  .boss-dashboard { padding: 16px; }
+  .boss-panel { padding: 14px; }
+  .boss-rank-list { grid-auto-rows: minmax(56px, auto); }
+  .boss-rank-list .boss-rank-row { min-height: 56px; gap: 9px; }
+  .boss-rank-no { width: 34px; height: 34px; font-size: 16px; }
+  .boss-rank-list .boss-rank-art { width: 50px; height: 40px; }
+  .boss-rank-label { gap: 7px; font-size: 13px; }
+  .report-view-all { padding-left: 10px; padding-right: 10px; }
+  .report-list-tools { grid-template-columns: minmax(0, 1fr) 128px; top: -18px; }
+  .report-list-row { gap: 9px; }
+}
+
+/* ---------- 店家後台全裝置響應式：手機／平板／電腦即時調整 ---------- */
+/* 版面只依目前寬度與方向切換；旋轉、縮放視窗時瀏覽器會即時重排，不需重新整理。 */
+.admin-layout, .admin-main, .admin-side { min-width: 0; }
+.admin-main { width: 100%; }
+.admin-main img, .admin-main svg, .admin-main video { max-width: 100%; }
+.admin-main .card, .admin-main section, .admin-main article { min-width: 0; }
+.admin-order-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.admin-order-list .order-card { margin-bottom: 0; height: 100%; }
+
+/* 手機（直向與一般橫向）：單欄內容、底部固定五頁導覽、大按鈕 */
+@media (max-width: 767px) {
+  .admin-topbar .inner {
+    max-width: none; padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    gap: 8px;
+  }
+  .admin-topbar .brand { flex: 1 1 auto; min-width: 0; }
+  .admin-topbar .brand-name {
+    max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .admin-topbar .brand-sub { display: none; }
+  .admin-topbar .user-pill { display: none; }
+  .admin-topbar .topbar-btn { min-width: 64px; min-height: 44px; flex: 0 0 auto; }
+  .admin-layout {
+    max-width: none; padding: 12px 12px calc(104px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+  .admin-side {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(255, 248, 234, .97); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -10px 28px rgba(61, 39, 22, .16);
+  }
+  .admin-nav {
+    border: none; border-radius: 20px; padding: 4px; gap: 4px;
+    background: rgba(255, 253, 248, .82);
+  }
+  .admin-nav button {
+    position: relative; min-height: 62px; padding: 7px 2px;
+    font-size: 12px; line-height: 1.2; touch-action: manipulation;
+  }
+  .admin-nav button svg { flex: 0 0 auto; }
+  .admin-nav .nav-badge {
+    position: absolute; top: 4px; right: max(4px, calc(50% - 27px));
+    min-width: 22px; padding: 0 6px; text-align: center;
+  }
+  .admin-main button, .admin-main .chip, .admin-main input,
+  .admin-main select, .admin-main textarea { min-height: 48px; }
+  .admin-main input, .admin-main select, .admin-main textarea { font-size: 16px; }
+  .admin-title { font-size: 25px; }
+  .admin-main .card { border-radius: 22px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kpi { padding: 16px; }
+  .kpi .num { font-size: clamp(24px, 7vw, 30px); overflow-wrap: anywhere; }
+  .board, .board.report-board, .boss-grid, .product-list, .rank-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .board-col { padding: 10px; }
+  .order-card { padding: 14px; }
+  .order-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+  .order-actions button { width: 100%; min-height: 50px; }
+  .chips { max-width: 100%; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .chips > * { flex: 0 0 auto; scroll-snap-align: start; }
+  .admin-main .row > input, .admin-main .row > select { min-width: 0; }
+  .store-picker { min-width: 0; }
+  .store-picker-panel {
+    position: fixed; left: 12px; right: 12px; top: auto; width: auto;
+    max-height: min(72dvh, 620px); overflow-y: auto;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .store-picker-tools { flex-direction: column; }
+  .store-picker-tools select, .store-picker-tools input { flex: 1 1 auto; width: 100%; }
+  .store-picker-list { max-height: 48dvh; }
+  .pickup-panel { padding: 16px; }
+  .pickup-scan-btn, .pickup-verify-btn { min-height: 56px; }
+  .product-list { display: grid; gap: 12px; }
+  .product-row {
+    display: grid; grid-template-columns: 72px minmax(0, 1fr);
+    align-items: start; gap: 12px; padding: 14px;
+  }
+  .product-thumb.lg { width: 72px; height: 58px; }
+  .product-main { overflow-wrap: anywhere; }
+  .product-side {
+    grid-column: 1 / -1; width: 100%; flex-direction: row;
+    align-items: center; justify-content: space-between; flex-wrap: wrap;
+  }
+  .product-side .row { flex: 1 1 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .product-side .row button { min-height: 48px; padding-left: 8px; padding-right: 8px; }
+  .stock-stepper button { width: 48px; height: 48px; min-height: 48px; }
+  .toggle-pill { min-height: 48px; }
+  .clearance-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+  .clearance-actions > span { grid-column: 1 / -1; }
+  .clearance-btn { width: 100%; min-height: 50px; }
+  .quick-listing { padding: 14px; }
+  .quick-template-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quick-category-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quick-basic-grid, .quick-stock-shelf { grid-template-columns: minmax(0, 1fr); }
+  .quick-price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .quick-save-bar { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .boss-dashboard { padding: 16px; border-radius: 24px; }
+  .boss-head h3 { font-size: 23px; }
+  .boss-goal { align-items: flex-start; }
+  .boss-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .boss-kpi { padding: 14px; }
+  .boss-kpi strong { font-size: 31px; }
+  .boss-kpi.main strong { font-size: 40px; }
+  .stat-tiles, .stat-tiles.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cat-bar-name { flex-basis: 64px; }
+  .cat-bar-num { white-space: normal; text-align: right; }
+  .surplus-row { grid-template-columns: 68px minmax(0, 1fr); }
+  .surplus-nums { grid-column: 2; white-space: normal; }
+  .surplus-suggest { grid-column: 2; }
+  .bars { gap: 6px; }
+  .rank-card { padding: 15px; }
+  .rank-head { gap: 10px; }
+  .rank-portions { flex: 0 0 auto; }
+  .modal-back { align-items: flex-end; padding: 0; }
+  .modal {
+    width: 100%; max-width: 100%; max-height: 92dvh;
+    border-radius: 24px 24px 0 0;
+    padding: 22px 16px calc(22px + env(safe-area-inset-bottom));
+  }
+  .modal .close-x { width: 44px; height: 44px; min-height: 44px; top: 10px; right: 10px; }
+  .report-list-modal { max-height: 92dvh; }
+  .report-list-tools { grid-template-columns: minmax(0, 1fr) 116px; top: -22px; }
+  .setup { margin: 24px auto calc(32px + env(safe-area-inset-bottom)); padding: 0 12px; }
+  .login-card { padding: 22px 18px; }
+}
+@media (max-width: 430px) {
+  .admin-topbar .brand-date { display: none; }
+  .quick-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick-template { min-height: 112px; }
+  .discount-chip-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .allergen-grid { grid-template-columns: minmax(0, 1fr); }
+  .report-list-tools { grid-template-columns: minmax(0, 1fr); }
+}
+/* 手機橫放：導覽變矮、內容利用寬度，避免頂欄與底欄吃掉畫面 */
+@media (max-width: 900px) and (max-height: 520px) and (orientation: landscape) {
+  .admin-topbar { position: static; }
+  .admin-topbar .inner { padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; }
+  .admin-layout { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .admin-nav button { min-height: 52px; flex-direction: row; gap: 6px; font-size: 13px; }
+  .admin-nav .nav-badge { position: static; }
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .board, .product-list, .rank-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modal-back { align-items: center; padding: 10px; }
+  .modal { max-height: 94dvh; border-radius: 22px; }
+  .quick-save-bar { bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+
+/* 平板：直向頂部導覽＋雙欄內容；橫向左側導覽＋雙欄內容 */
+@media (min-width: 768px) and (max-width: 1180px) {
+  .admin-topbar .inner { max-width: 1180px; }
+  .admin-layout { width: 100%; }
+  .admin-main button, .admin-main .chip, .admin-main input,
+  .admin-main select, .admin-main textarea { min-height: 48px; }
+  .admin-order-list, .rank-list {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .rank-list .rank-card { height: 100%; }
+  .product-list { display: grid; gap: 12px; }
+  .modal { max-height: 92dvh; }
+  .report-list-modal { max-width: 720px; }
+  .quick-save-bar { bottom: 14px; }
+}
+@media (min-width: 768px) and (max-width: 899px) and (orientation: portrait) {
+  .admin-layout { flex-direction: column; }
+  .admin-side { width: auto; position: static; }
+  .admin-nav { display: grid; grid-template-columns: repeat(5, 1fr); }
+  .product-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 820px) and (max-width: 1180px) and (orientation: portrait) {
+  .product-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) and (max-width: 1180px) and (orientation: landscape) {
+  .admin-layout { flex-direction: row; }
+  .admin-side { flex: 0 0 184px; }
+  .admin-nav button { min-height: 56px; }
+  .product-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1060px) and (max-width: 1180px) and (orientation: landscape) {
+  .product-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 電腦：側邊欄固定、多欄看板／訂單／商品／報表／消費者 */
+@media (min-width: 1181px) {
+  .admin-topbar .inner, .admin-layout { max-width: 1280px; }
+  .admin-layout { flex-direction: row; align-items: flex-start; gap: 24px; padding: 24px 28px 56px; }
+  .admin-side {
+    flex: 0 0 224px; width: 224px; position: sticky; top: 82px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .admin-nav { display: flex; flex-direction: column; padding: 10px; gap: 4px; }
+  .admin-nav button {
+    flex-direction: row; justify-content: flex-start; gap: 10px;
+    min-height: 50px; padding: 12px 14px; font-size: 15px; text-align: left;
+  }
+  .admin-nav .nav-badge { margin-left: auto; }
+  .admin-nav .nav-full { display: inline; }
+  .admin-nav .nav-short { display: none; }
+  .side-card { display: block; padding: 16px; }
+  .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .board, .board.report-board, .boss-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-order-list, .rank-list {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  }
+  .rank-list .rank-card { height: 100%; }
+  .product-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+  .product-row { align-items: flex-start; }
+  .quick-template-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .modal { max-height: 92dvh; }
+  .report-list-modal { max-width: 760px; }
+}
+@media (min-width: 1500px) {
+  .admin-topbar .inner, .admin-layout { max-width: 1400px; }
+  .admin-order-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* 手機橫放覆寫平板寬度規則：仍保留底部導覽，旋轉後立即切換 */
+@media (max-width: 900px) and (max-height: 520px) and (orientation: landscape) {
+  .admin-layout { flex-direction: column; max-width: none; padding: 12px 14px calc(84px + env(safe-area-inset-bottom)); }
+  .admin-side {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; width: auto;
+    padding: 5px 8px calc(5px + env(safe-area-inset-bottom));
+    background: rgba(255, 248, 234, .97); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border); box-shadow: 0 -10px 28px rgba(61, 39, 22, .16);
+  }
+  .admin-nav { display: grid; grid-template-columns: repeat(5, 1fr); border: none; padding: 3px; gap: 4px; }
+  .admin-nav button { min-height: 52px; padding: 6px 8px; }
+  .admin-nav .nav-full { display: none; }
+  .admin-nav .nav-short { display: inline; }
+  .side-card { display: none; }
+  .store-picker-panel { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 767px) {
+  .store-picker-panel { bottom: calc(96px + env(safe-area-inset-bottom)); }
 }

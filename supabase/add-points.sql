@@ -235,16 +235,12 @@ do $$ begin
   alter publication supabase_realtime add table public.customer_points;
 exception when duplicate_object then null; end $$;
 
--- 示範商品保存時限：設為「下一個打烊時刻」（台北時間）。
--- 打烊前執行 = 今日打烊；打烊後執行 = 明日打烊，示範時不會一上線就全部過期不能買。
+-- 示範商品保存時限：設為「今日打烊時刻」（台北時間）。
+-- 只設今日；今日取餐時段已過就不再販售，不順延明日、不開放預約。
 -- 只動固定 id 的示範商品，不影響店家自己上架的商品與過期檢查。
 update public.products p
 set expires_at = (
-  case
-    when (now() at time zone 'Asia/Taipei')::time < s.closing_time
-      then ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
-    else ((now() at time zone 'Asia/Taipei')::date + 1 + s.closing_time)
-  end
+  ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
 ) at time zone 'Asia/Taipei'
 from public.stores s
 where s.id = p.store_id

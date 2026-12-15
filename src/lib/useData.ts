@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { supabase, withTimeout } from './supabase';
 import { Coupon, DailyListing, Order, PlatformStats, Product, Profile, Store, TaskClaim } from './types';
+
+export type RefreshScope = 'stores' | 'products' | 'daily' | 'stats' | 'profile' | 'orders' | 'rewards';
 
 export interface AppData {
   profile: Profile | null;
@@ -19,14 +21,34 @@ export interface AppData {
   retrying: boolean; // 使用者按下重試後立即為 true，直到該次重試完成
   retryAttempt: number; // 連續手動重試次數，成功後歸零
   loadError: string | null; // 載入逾時/失敗的白話提示（有舊資料時保留舊資料）
-  refresh: (options?: { manual?: boolean }) => Promise<boolean>;
+  refresh: (options?: { manual?: boolean; scope?: RefreshScope | RefreshScope[] }) => Promise<boolean>;
   newOrderAlert: number; // 店家端：新待確認訂單提示計數
   clearNewOrderAlert: () => void;
 }
 
 /**
+ * Supabase 每次回傳都是新物件；內容沒變時保留舊參照，
+ * React 的 useMemo/memo 才不會因背景同步把整頁報表重算重畫。
+ */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a as Record<string, unknown>);
+  const bKeys = Object.keys(b as Record<string, unknown>);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => sameData(
+    (a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
+function setStable<T>(setter: Dispatch<SetStateAction<T>>, next: T) {
+  setter((prev) => (sameData(prev, next) ? prev : next));
+}
+
+/**
  * 共用資料層：兩端都連同一個 Supabase。
  * 背景同步（Realtime 訂閱 + 回到視窗重抓），畫面不顯示同步狀態。
+ * Realtime 只重抓受影響的資料，不再任一事件就全量重抓 496 家門市與全部報表資料。
  */
 export function useData(): AppData {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -46,14 +68,20 @@ export function useData(): AppData {
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [newOrderAlert, setNewOrderAlert] = useState(0);
+  const profileRef = useRef<Profile | null>(null);
   const prevPending = useRef<number | null>(null);
   const inFlight = useRef<Promise<boolean> | null>(null);
-  const queued = useRef<{ manual: boolean } | null>(null);
+  const queued = useRef<{ manual: boolean; all: boolean; scopes: Set<RefreshScope> } | null>(null);
   const retryAttemptRef = useRef(0);
   const lastRefreshAt = useRef(0);
 
-  const refresh = useCallback((options?: { manual?: boolean }): Promise<boolean> => {
+  const refresh = useCallback((options?: {
+    manual?: boolean; scope?: RefreshScope | RefreshScope[];
+  }): Promise<boolean> => {
     const manual = options?.manual === true;
+    const all = !options?.scope;
+    const scopes = new Set<RefreshScope>(
+      options?.scope ? (Array.isArray(options.scope) ? options.scope : [options.scope]) : []);
     if (!supabase) {
       setLoading(false);
       setRefreshing(false);
@@ -67,66 +95,145 @@ export function useData(): AppData {
       setRetrying(true);
       setLoading(true);
     }
-    // 合併重複請求：Realtime 連續事件/focus/auth 同時觸發時只跑一輪，結束後最多補跑一輪。
-    // 手動重試若撞上背景刷新會排入補跑，且 retrying 會一直維持到補跑完成。
+    // 合併重複請求：Realtime 連續事件/focus/auth 同時觸發時只跑一輪，
+    // 結束後最多補跑一輪；補跑範圍取所有事件的聯集。
     if (inFlight.current) {
-      queued.current = { manual: queued.current?.manual || manual };
+      if (!queued.current) queued.current = { manual, all, scopes };
+      else {
+        queued.current.manual ||= manual;
+        queued.current.all ||= all;
+        scopes.forEach((scope) => queued.current!.scopes.add(scope));
+      }
       return inFlight.current;
     }
     const client = supabase;
-    const run = async (manualRun: boolean, attempt: number): Promise<boolean> => {
+
+    const run = async (
+      manualRun: boolean, attempt: number, runAll: boolean, runScopes: Set<RefreshScope>,
+    ): Promise<boolean> => {
       lastRefreshAt.current = Date.now();
       setRefreshing(true);
+      const wants = (scope: RefreshScope) => runAll || runScopes.has(scope);
       try {
-        // 核心資料（門市/商品）與登入狀態平行載入，不再瀑布式等待；
-        // 商品先到就先顯示，訂單/點數在背景補齊。
         const since = new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
-        // 趨勢資料走彙總 RPC（回傳單一 jsonb），避免 PostgREST 預設 1000 列上限
-        // 把最早日期截斷成「第1週超大、其他週 0」；舊資料庫尚無 RPC 時分頁抓取。
-        const dailyTask = (async (): Promise<DailyListing[]> => {
-          const rpcDaily = await client.rpc('daily_listings_recent', { p_days: 40 });
-          if (!rpcDaily.error && Array.isArray(rpcDaily.data)) return rpcDaily.data as DailyListing[];
+
+        const fetchStores = async () => {
+          const st = await withTimeout(client.from('stores')
+            .select('id,name,address,city,closing_time,latitude,longitude')
+            .order('city').order('name').range(0, 999));
+          if (st.data) { setStable(setStores, st.data as Store[]); return; }
+          if (!st.error) return;
+          // 舊資料庫可能尚無座標/縣市欄位：逐級退回，附近排序會改用行政區中心近似
+          const fb = await withTimeout(client.from('stores')
+            .select('id,name,address,city,closing_time').order('city').order('name').range(0, 999));
+          if (fb.data) { setStable(setStores, fb.data as Store[]); return; }
+          const fb2 = await withTimeout(client.from('stores')
+            .select('id,name,address,closing_time').order('name').range(0, 999));
+          if (fb2.data) setStable(setStores, fb2.data as Store[]);
+        };
+
+        const fetchProducts = async () => {
+          const pr = await withTimeout(client.from('products')
+            .select('id,store_id,name,category,description,original_price,rescue_price,stock,sold_count,is_on_shelf,expires_at,ingredients,allergens,calories,disposal_status,disposal_qty,disposed_at,created_at')
+            .order('created_at', { ascending: false }));
+          if (pr.data) { setStable(setProducts, pr.data as Product[]); return; }
+          if (!pr.error) return;
+          const fb = await withTimeout(client.from('products').select('*')
+            .order('created_at', { ascending: false }));
+          if (fb.data) setStable(setProducts, fb.data as Product[]);
+        };
+
+        const fetchDaily = async () => {
+          // 趨勢資料走彙總 RPC（回傳單一 jsonb），避免 PostgREST 預設 1000 列上限
+          // 把最早日期截斷；舊資料庫尚無 RPC 時分頁抓取。
+          const rpcDaily = await withTimeout(client.rpc('daily_listings_recent', { p_days: 40 }));
+          if (!rpcDaily.error && Array.isArray(rpcDaily.data)) {
+            if (rpcDaily.data.length > 0) setStable(setDaily, rpcDaily.data as DailyListing[]);
+            return;
+          }
           const rows: DailyListing[] = [];
           for (let from = 0; ; from += 1000) {
-            const page = await client.from('daily_listings')
+            const page = await withTimeout(client.from('daily_listings')
               .select('id,store_id,listing_date,listed_count,sold_count')
               .gte('listing_date', since)
               .order('listing_date').order('store_id').order('id')
-              .range(from, from + 999);
+              .range(from, from + 999));
             if (page.error || !page.data) break;
             rows.push(...(page.data as DailyListing[]));
             if (page.data.length < 1000) break;
           }
-          return rows;
-        })();
-        const coreTask = (async () => {
-          const [st, pr, dl, rpc] = await withTimeout(Promise.all([
-            client.from('stores').select('id,name,address,city,closing_time,latitude,longitude').order('city').order('name').range(0, 999),
-            client.from('products').select('id,store_id,name,category,description,original_price,rescue_price,stock,sold_count,is_on_shelf,expires_at,ingredients,allergens,calories,created_at').order('created_at', { ascending: false }),
-            dailyTask,
-            client.rpc('platform_stats'),
-          ]));
-          if (st.data) setStores(st.data as Store[]);
-          else if (st.error) {
-            // 舊資料庫可能尚無座標/縣市欄位：逐級退回，附近排序會改用行政區中心近似
-            const fb = await withTimeout(client.from('stores').select('id,name,address,city,closing_time').order('city').order('name').range(0, 999));
-            if (fb.data) setStores(fb.data as Store[]);
-            else {
-              const fb2 = await withTimeout(client.from('stores').select('id,name,address,closing_time').order('name').range(0, 999));
-              if (fb2.data) setStores(fb2.data as Store[]);
-            }
-          }
-          if (pr.data) setProducts(pr.data as Product[]);
-          else if (pr.error) {
-            const fb = await withTimeout(client.from('products').select('*').order('created_at', { ascending: false }));
-            if (fb.data) setProducts(fb.data as Product[]);
-          }
-          if (dl.length > 0) setDaily(dl);
-          if (rpc.data) setStats((Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as PlatformStats);
-          if (!manualRun) setLoading(false);
-        })();
+          if (rows.length > 0) setStable(setDaily, rows);
+        };
 
-        const userTask = (async () => {
+        const fetchStats = async () => {
+          const rpc = await withTimeout(client.rpc('platform_stats'));
+          if (rpc.data) {
+            setStable<PlatformStats | null>(setStats,
+              (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as PlatformStats);
+          }
+        };
+
+        const clearUserData = () => {
+          setOrders((prev) => (prev.length ? [] : prev));
+          setPoints(0); setLifetimePoints(0);
+          setTaskClaims((prev) => (prev.length ? [] : prev));
+          setRewardsReady(false);
+          setCoupons((prev) => (prev.length ? [] : prev));
+        };
+
+        const fetchOrders = async (prof: Profile) => {
+          const orderItems = 'order_items(id,order_id,product_id,name_snapshot,category_snapshot,price,qty,expires_at_snapshot,pickup_start_at,pickup_end_at)';
+          const baseFields = `id,order_no,customer_id,customer_name,store_id,status,total,discount_amount,coupon_id,points_earned,payment_method,payment_status,pickup_code,pickup_at,pickup_start_at,pickup_end_at,note,created_at,completed_at,${orderItems}`;
+          const withCancel = await withTimeout(client.from('orders')
+            .select(`${baseFields},cancelled_by,cancelled_at`)
+            .order('created_at', { ascending: false }).limit(300));
+          // 舊資料庫尚未跑商家取消通知 SQL：退回舊欄位，訂單頁仍可正常顯示
+          const result = withCancel.error
+            ? await withTimeout(client.from('orders')
+              .select(baseFields)
+              .order('created_at', { ascending: false }).limit(300))
+            : withCancel;
+          const list = (result.data as unknown as Order[]) ?? [];
+          setStable(setOrders, list);
+          if (prof.role === 'merchant') {
+            const pending = list.filter((o) => o.status === 'pending').length;
+            if (prevPending.current !== null && pending > prevPending.current) {
+              setNewOrderAlert((n) => n + (pending - prevPending.current!));
+            }
+            prevPending.current = pending;
+          }
+        };
+
+        const fetchRewards = async (prof: Profile) => {
+          if (prof.role !== 'customer') {
+            setPoints(0); setLifetimePoints(0);
+            setTaskClaims((prev) => (prev.length ? [] : prev));
+            setRewardsReady(false);
+            setCoupons((prev) => (prev.length ? [] : prev));
+            return;
+          }
+          const [pt, cp, tc] = await withTimeout(Promise.all([
+            client.from('customer_points').select('balance, lifetime_points').eq('customer_id', prof.id).maybeSingle(),
+            client.from('coupons').select('id,customer_id,title,amount,status,created_at,expires_at,used_at,used_order_id').eq('customer_id', prof.id).order('created_at', { ascending: false }),
+            client.from('task_claims').select('customer_id,task_key,week_key,points,claimed_at').eq('customer_id', prof.id),
+          ]));
+          if (pt.error) {
+            const fb = await withTimeout(client.from('customer_points').select('balance')
+              .eq('customer_id', prof.id).maybeSingle());
+            const bal = (fb.data as { balance: number } | null)?.balance ?? 0;
+            setPoints(bal); setLifetimePoints(bal); setRewardsReady(false);
+          } else {
+            const row = pt.data as { balance: number; lifetime_points: number } | null;
+            setPoints(row?.balance ?? 0);
+            setLifetimePoints(Math.max(row?.lifetime_points ?? 0, row?.balance ?? 0));
+            setRewardsReady(!tc.error);
+          }
+          setStable(setTaskClaims, tc.error ? [] : ((tc.data as TaskClaim[]) ?? []));
+          setStable(setCoupons, ((cp.data as Coupon[]) ?? []).filter(
+            (c) => c.status !== 'available' || !c.expires_at || new Date(c.expires_at) > new Date()));
+        };
+
+        const fetchProfile = async (includeOrders: boolean, includeRewards: boolean) => {
           const { data: { user } } = await withTimeout(client.auth.getUser());
           let prof: Profile | null = null;
           if (user) {
@@ -134,53 +241,35 @@ export function useData(): AppData {
               .select('id,role,name,phone,store_id').eq('id', user.id).single());
             prof = (data as Profile) ?? null;
           }
-          setProfile(prof);
-          if (!prof) {
-            setOrders([]); setPoints(0); setLifetimePoints(0);
-            setTaskClaims([]); setRewardsReady(false); setCoupons([]);
-            return;
-          }
-          const ordersTask = (async () => {
-            const { data } = await withTimeout(client.from('orders')
-              .select('id,order_no,customer_id,customer_name,store_id,status,total,discount_amount,coupon_id,points_earned,payment_method,payment_status,pickup_code,pickup_at,pickup_start_at,pickup_end_at,note,created_at,completed_at,order_items(id,order_id,product_id,name_snapshot,category_snapshot,price,qty,expires_at_snapshot,pickup_start_at,pickup_end_at)')
-              .order('created_at', { ascending: false }).limit(300));
-            const list = (data as unknown as Order[]) ?? [];
-            setOrders(list);
-            if (prof.role === 'merchant') {
-              const pending = list.filter((o) => o.status === 'pending').length;
-              if (prevPending.current !== null && pending > prevPending.current) {
-                setNewOrderAlert((n) => n + (pending - prevPending.current!));
-              }
-              prevPending.current = pending;
-            }
-          })();
-          const rewardsTask = prof.role === 'customer' ? (async () => {
-            const [pt, cp, tc] = await withTimeout(Promise.all([
-              client.from('customer_points').select('balance, lifetime_points').eq('customer_id', prof.id).maybeSingle(),
-              client.from('coupons').select('id,customer_id,title,amount,status,created_at,expires_at,used_at,used_order_id').eq('customer_id', prof.id).order('created_at', { ascending: false }),
-              client.from('task_claims').select('customer_id,task_key,week_key,points,claimed_at').eq('customer_id', prof.id),
-            ]));
-            if (pt.error) {
-              const fb = await withTimeout(client.from('customer_points').select('balance')
-                .eq('customer_id', prof.id).maybeSingle());
-              const bal = (fb.data as { balance: number } | null)?.balance ?? 0;
-              setPoints(bal); setLifetimePoints(bal); setRewardsReady(false);
-            } else {
-              const row = pt.data as { balance: number; lifetime_points: number } | null;
-              setPoints(row?.balance ?? 0);
-              setLifetimePoints(Math.max(row?.lifetime_points ?? 0, row?.balance ?? 0));
-              setRewardsReady(!tc.error);
-            }
-            setTaskClaims(tc.error ? [] : ((tc.data as TaskClaim[]) ?? []));
-            setCoupons(((cp.data as Coupon[]) ?? []).filter(
-              (c) => c.status !== 'available' || !c.expires_at || new Date(c.expires_at) > new Date()));
-          })() : Promise.resolve().then(() => {
-            setPoints(0); setLifetimePoints(0); setTaskClaims([]); setRewardsReady(false); setCoupons([]);
-          });
-          await Promise.all([ordersTask, rewardsTask]);
-        })();
+          profileRef.current = prof;
+          setStable<Profile | null>(setProfile, prof);
+          if (!prof) { clearUserData(); return; }
+          const tasks: Promise<void>[] = [];
+          if (includeOrders) tasks.push(fetchOrders(prof));
+          if (includeRewards) tasks.push(fetchRewards(prof));
+          await Promise.all(tasks);
+        };
 
-        await Promise.all([coreTask, userTask]);
+        const tasks: Promise<void>[] = [];
+        if (wants('stores')) tasks.push(fetchStores());
+        if (wants('products')) tasks.push(fetchProducts());
+        if (wants('daily')) tasks.push(fetchDaily());
+        if (wants('stats')) tasks.push(fetchStats());
+
+        if (wants('profile')) {
+          tasks.push(fetchProfile(wants('orders'), wants('rewards')));
+        } else if (wants('orders') || wants('rewards')) {
+          const prof = profileRef.current;
+          if (prof) {
+            if (wants('orders')) tasks.push(fetchOrders(prof));
+            if (wants('rewards')) tasks.push(fetchRewards(prof));
+          } else {
+            tasks.push(fetchProfile(wants('orders'), wants('rewards')));
+          }
+        }
+
+        // 核心資料與登入狀態平行載入；商品先到就先顯示，不等全部完成。
+        await Promise.all(tasks);
         setLoadError(null);
         retryAttemptRef.current = 0;
         setRetryAttempt(0);
@@ -197,17 +286,22 @@ export function useData(): AppData {
         setLoading(false);
       }
     };
+
     inFlight.current = (async () => {
       let manualRun = manual;
+      let runAll = all;
+      let runScopes = scopes;
       let attempt = retryAttemptRef.current;
       let result = false;
       try {
-        result = await run(manualRun, attempt);
+        result = await run(manualRun, attempt, runAll, runScopes);
         while (queued.current) {
           manualRun = queued.current.manual;
+          runAll = queued.current.all;
+          runScopes = queued.current.scopes;
           queued.current = null;
           attempt = retryAttemptRef.current;
-          result = await run(manualRun, attempt);
+          result = await run(manualRun, attempt, runAll, runScopes);
         }
         return result;
       } finally {
@@ -220,28 +314,52 @@ export function useData(): AppData {
     })();
     return inFlight.current;
   }, []);
+
   useEffect(() => {
     refresh();
     if (!supabase) return;
     const client = supabase;
-    // Realtime 事件先 debounce 500ms 再重抓，避免一筆訂單連續觸發多表事件造成重複全量查詢
+    // Realtime 事件先收集受影響範圍、debounce 750ms 再重抓；
+    // 一筆訂單連續觸發多表事件也只補抓相關資料，不全量重抓。
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
+    let pendingAll = false;
+    const pendingScopes = new Set<RefreshScope>();
+    const schedule = (scope?: RefreshScope | RefreshScope[]) => {
+      if (!scope) pendingAll = true;
+      else (Array.isArray(scope) ? scope : [scope]).forEach((s) => pendingScopes.add(s));
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { timer = null; refresh(); }, 500);
+      timer = setTimeout(() => {
+        timer = null;
+        const nextAll = pendingAll;
+        const nextScopes = [...pendingScopes];
+        pendingAll = false;
+        pendingScopes.clear();
+        if (nextAll) refresh();
+        else if (nextScopes.length) refresh({ scope: nextScopes });
+      }, 750);
     };
     const channel = client
       .channel('lcafe-sync')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, schedule)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, schedule)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, schedule)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'coupons' }, schedule)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_points' }, schedule)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'task_claims' }, schedule)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' },
+        () => schedule('products'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' },
+        () => schedule(['orders', 'products', 'daily', 'stats', 'rewards']))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' },
+        () => schedule('stores'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'coupons' },
+        () => schedule('rewards'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_points' },
+        () => schedule('rewards'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'task_claims' },
+        () => schedule('rewards'))
       .subscribe();
     const onFocus = () => {
-      // 回到視窗才補抓，且距上次載入至少 15 秒，避免切換 App 反覆重抓
-      if (document.visibilityState === 'visible' && Date.now() - lastRefreshAt.current > 15000) schedule();
+      // 回到視窗才補抓，且距上次載入至少 15 秒；店家端不重抓 496 家門市。
+      if (document.visibilityState !== 'visible'
+        || Date.now() - lastRefreshAt.current <= 15000) return;
+      if (profileRef.current?.role === 'merchant') {
+        schedule(['orders', 'products', 'daily', 'stats']);
+      } else schedule();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -256,17 +374,20 @@ export function useData(): AppData {
   }, [refresh]);
 
   return {
-    profile, stores, products, orders, daily, stats, points, lifetimePoints, taskClaims, rewardsReady, coupons, loading, refreshing, retrying, retryAttempt, loadError, refresh,
+    profile, stores, products, orders, daily, stats, points, lifetimePoints, taskClaims,
+    rewardsReady, coupons, loading, refreshing, retrying, retryAttempt, loadError, refresh,
     newOrderAlert, clearNewOrderAlert: () => setNewOrderAlert(0),
   };
 }
 
-/** 每 30 秒跳動一次，讓取餐倒數即時更新 */
-export function useMinuteTick(): number {
+/** 每 30 秒跳動一次，讓取餐倒數即時更新；報表頁可停用，避免整頁重畫。 */
+export function useMinuteTick(enabled = true): number {
   const [tick, setTick] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
+    setTick((n) => n + 1);
     const t = setInterval(() => setTick((n) => n + 1), 30000);
     return () => clearInterval(t);
-  }, []);
+  }, [enabled]);
   return tick;
 }

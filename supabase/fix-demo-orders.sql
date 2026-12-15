@@ -1,7 +1,7 @@
 -- ============================================================
 -- 修正示範訂單取餐時間＋清理驗證測試商品（可重複執行）
 -- 示範訂單只認 customer_id is null 且 order_no like 'L-DEMO-%'，不動真實訂單。
--- 取餐規則：17:00–打烊前 1 小時，且不晚於商品保存期限
+-- 取餐規則：打烊前 5 小時–打烊前 1 小時，且不晚於商品保存期限
 -- （輕食三明治保存至 18:00、其他品項保存至門市打烊）。
 -- ============================================================
 
@@ -39,7 +39,7 @@ calc as (
     d.*,
     (now() at time zone 'Asia/Taipei') as now_local,
     greatest(
-      time '17:00',
+      d.closing_time - interval '5 hours',
       (date_trunc('hour', now() at time zone 'Asia/Taipei')
         + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time
     ) as next_slot
@@ -53,10 +53,10 @@ resolved as (
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)
-          else ((c.now_local::date + 1) + time '17:00')
+          else (c.now_local::date + c.latest_time)
         end
       else ((c.created_at at time zone 'Asia/Taipei')::date
-            + least(time '17:30', c.latest_time))
+            + least(c.closing_time - interval '4 hours 30 minutes', c.latest_time))
     end as pickup_local
   from calc c
 )

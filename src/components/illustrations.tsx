@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 /**
  * 商品圖片：每一分類一張統一的寫實食物攝影風格圖片（public/images/），同分類商品共用同一張圖，
  * 店家上架選分類即可預覽消費者看到的圖。全站無 emoji 當食物圖。
@@ -15,7 +17,7 @@ export function categoryImageSrc(category: string): string {
 }
 
 /** 商品圖片：同分類統一圖片，依分類對應（不看商品名） */
-export function ProductIllustration({ category, name }: { category: string; name?: string }) {
+export const ProductIllustration = memo(function ProductIllustration({ category, name }: { category: string; name?: string }) {
   return (
     <img
       className="category-img"
@@ -27,7 +29,7 @@ export function ProductIllustration({ category, name }: { category: string; name
       height={800}
     />
   );
-}
+});
 
 /** 頁首小圖（麵包糕點分類照片） */
 export function HeroIllustration() {

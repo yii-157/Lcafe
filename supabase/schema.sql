@@ -11,7 +11,7 @@ create table if not exists public.stores (
   name text not null,
   address text not null default '',
   city text not null default '',  -- 縣市（全台門市搜尋篩選）
-  closing_time time not null default '22:00',  -- 剩食取餐 17:00 到打烊前 1 小時自選
+  closing_time time not null default '22:00',  -- 剩食取餐打烊前 5 小時到打烊前 1 小時自選
   latitude double precision,  -- 門市精確座標（附近排序；無資料時前端以行政區中心近似）
   longitude double precision
 );
@@ -43,6 +43,9 @@ create table if not exists public.products (
   allergens text not null default '',    -- 過敏原
   serving text not null default '',      -- 份量
   calories int,                          -- 熱量 kcal（估算）
+  disposal_status text check (disposal_status is null or disposal_status in ('scrap','donation','staff_meal')), -- 沒賣出去向
+  disposal_qty int,                      -- 去向記錄份數（報廢量計算）
+  disposed_at timestamptz,               -- 去向記錄時間
   created_at timestamptz not null default now()
 );
 -- 已有資料庫補欄位（重跑 schema 也安全）
@@ -51,6 +54,9 @@ alter table public.products add column if not exists ingredients text not null d
 alter table public.products add column if not exists allergens text not null default '';
 alter table public.products add column if not exists serving text not null default '';
 alter table public.products add column if not exists calories int;
+alter table public.products add column if not exists disposal_status text;
+alter table public.products add column if not exists disposal_qty int;
+alter table public.products add column if not exists disposed_at timestamptz;
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -67,13 +73,31 @@ create table if not exists public.orders (
   payment_method text not null default 'pay_at_store',  -- line_pay/pxpay_plus/jkopay/pay_at_store（行動支付為示範）
   payment_status text not null default 'pay_at_store',  -- demo_paid/pay_at_store
   pickup_code text not null,  -- 只編進 QR 驗證內容，不顯示數字
-  pickup_at timestamptz,        -- 客人選定的取餐時間（17:00–打烊前 1 小時，不晚於保存期限）
+  pickup_at timestamptz,        -- 客人選定的取餐時間（打烊前 5 小時–打烊前 1 小時，不晚於保存期限）
   pickup_start_at timestamptz,  -- 相容欄位（新版與 pickup_at 相同）
   pickup_end_at timestamptz,
   note text not null default '',  -- 客人備註（給門市的話）
   created_at timestamptz not null default now(),
-  completed_at timestamptz
+  completed_at timestamptz,
+  cancelled_by text check (cancelled_by is null or cancelled_by in ('customer','merchant')),
+  cancelled_at timestamptz
 );
+-- 已有資料庫補取消者欄位（商家取消才通知消費者；舊訂單不推測）
+alter table public.orders add column if not exists cancelled_by text;
+alter table public.orders add column if not exists cancelled_at timestamptz;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'orders_cancelled_by_check'
+       and conrelid = 'public.orders'::regclass
+  ) then
+    alter table public.orders
+      add constraint orders_cancelled_by_check
+      check (cancelled_by is null or cancelled_by in ('customer', 'merchant'));
+  end if;
+end $$;
 
 create table if not exists public.order_items (
   id uuid primary key default gen_random_uuid(),
@@ -302,19 +326,22 @@ begin
   select closing_time into v_closing from public.stores where id = p_store_id;
   if not found then raise exception '找不到門市'; end if;
 
-  -- 取餐時間驗證：17:00–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  -- 取餐時間驗證：打烊前 5 小時–打烊前 1 小時、每 30 分鐘、不能選已過的時間
   if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
   v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
   if extract(minute from v_pickup_local) not in (0, 30)
      or extract(second from v_pickup_local) <> 0 then
     raise exception '取餐時間請以每 30 分鐘為單位選擇';
   end if;
-  if v_pickup_local::time < time '17:00'
+  if v_pickup_local::time < (v_closing - interval '5 hours')
      or v_pickup_local::time > (v_closing - interval '1 hour') then
-    raise exception '剩食取餐時間為 17:00 到打烊前 1 小時，請重新選擇';
+    raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
   end if;
   if p_pickup_at < now() - interval '1 minute' then
     raise exception '選的取餐時間已經過了，請重新選擇';
+  end if;
+  if v_pickup_local::date <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '惜食只賣當天，取餐時間只能選今日，不能預約明日';
   end if;
   if length(coalesce(p_note, '')) > 100 then
     raise exception '備註請在 100 字以內';
@@ -356,6 +383,10 @@ begin
     -- 保存期限驗證：取餐時間不得晚於任一商品保存期限（null 視為今日打烊）
     v_effective_expiry := coalesce(v_product.expires_at,
       (((now() at time zone 'Asia/Taipei')::date + v_closing) at time zone 'Asia/Taipei'));
+    if (v_effective_expiry at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+      raise exception '「%」不是今日惜食，不能預約明日', v_product.name;
+    end if;
     if p_pickup_at > v_effective_expiry then
       raise exception '取餐時間超過「%」的保存期限（%），請選較早的取餐時間',
         v_product.name,
@@ -376,9 +407,9 @@ begin
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
 
-  -- 取餐日須為最早保存期限當日（保存期限早於 17:00 的商品在剩食時段賣不了）
+  -- 取餐日與保存期限都必須是今日（惜食只賣當天，不能預約明日）
   if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
-    raise exception '取餐日期需為保存期限當日，請重新選擇取餐時間';
+    raise exception '惜食只賣當天，取餐日期只能選今日';
   end if;
 
   if p_coupon_id is not null then
@@ -402,17 +433,28 @@ begin
 end $$;
 
 
--- ---------- RPC：取消訂單（庫存加回；折價券退回） ----------
+-- ---------- RPC：取消訂單（庫存加回；折價券退回；記錄取消者） ----------
 create or replace function public.cancel_order(p_order_id uuid)
 returns void language plpgsql security definer set search_path = public as $$
-declare v_order public.orders; v_item record;
+declare
+  v_order public.orders;
+  v_item record;
+  v_actor_role text;
+  v_is_merchant boolean;
+  v_is_customer boolean;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
-  if not (v_order.customer_id = auth.uid() or public.can_manage_store(v_order.store_id)) then
+
+  select role into v_actor_role from public.profiles where id = auth.uid();
+  v_is_merchant := v_actor_role = 'merchant' and public.can_manage_store(v_order.store_id);
+  v_is_customer := v_order.customer_id = auth.uid();
+  if not (v_is_merchant or v_is_customer) then
     raise exception '沒有權限取消這筆訂單';
   end if;
-  if v_order.status in ('completed', 'cancelled') then raise exception '訂單已完成或已取消'; end if;
+  if v_order.status in ('completed', 'cancelled') then
+    raise exception '訂單已完成或已取消';
+  end if;
 
   for v_item in select * from public.order_items where order_id = p_order_id loop
     update public.products
@@ -422,12 +464,19 @@ begin
        set sold_count = greatest(0, sold_count - v_item.qty)
      where store_id = v_order.store_id and listing_date = v_order.created_at::date;
   end loop;
+
+  -- 折價券退回帳戶；兌換券所用的點數不另外退回，避免同一張券重複得利。
   if v_order.coupon_id is not null then
     update public.coupons
        set status = 'available', used_at = null, used_order_id = null
      where id = v_order.coupon_id and used_order_id = p_order_id;
   end if;
-  update public.orders set status = 'cancelled' where id = p_order_id;
+
+  update public.orders
+     set status = 'cancelled',
+         cancelled_by = case when v_is_merchant then 'merchant' else 'customer' end,
+         cancelled_at = now()
+   where id = p_order_id;
 end $$;
 
 -- ---------- RPC：店家確認訂單（確認後直接可取貨，無準備中） ----------

@@ -2,7 +2,7 @@
 -- 升級：自選取餐時間（取代分段拆單）＋純 QR 取貨保留
 -- 已上線資料庫執行這一份即可（可重複執行）；upgrade-all.sql 尾端已含本段。
 -- 執行順序：… → add-rewards → add-qr-pickup → add-pickup-time（本檔最後）。
--- 規則：剩食營業時間每天 17:00 到打烊前 1 小時，消費者自選取餐時間
+-- 規則：剩食時段為各店打烊前 5 小時到打烊前 1 小時，消費者自選取餐時間
 --       （每 30 分鐘一個時段），且不得晚於購物車最早到期商品的保存期限。
 --       不分段、不拆單：一筆訂單、一個 QR。
 -- ============================================================
@@ -56,16 +56,16 @@ begin
   select closing_time into v_closing from public.stores where id = p_store_id;
   if not found then raise exception '找不到門市'; end if;
 
-  -- 取餐時間驗證：17:00–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  -- 取餐時間驗證：打烊前 5 小時–打烊前 1 小時、每 30 分鐘、不能選已過的時間
   if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
   v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
   if extract(minute from v_pickup_local) not in (0, 30)
      or extract(second from v_pickup_local) <> 0 then
     raise exception '取餐時間請以每 30 分鐘為單位選擇';
   end if;
-  if v_pickup_local::time < time '17:00'
+  if v_pickup_local::time < (v_closing - interval '5 hours')
      or v_pickup_local::time > (v_closing - interval '1 hour') then
-    raise exception '剩食取餐時間為 17:00 到打烊前 1 小時，請重新選擇';
+    raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
   end if;
   if p_pickup_at < now() - interval '1 minute' then
     raise exception '選的取餐時間已經過了，請重新選擇';
@@ -130,7 +130,7 @@ begin
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
 
-  -- 取餐日須為最早保存期限當日（保存期限早於 17:00 的商品在剩食時段賣不了）
+  -- 取餐日須為最早保存期限當日（保存期限早於剩食時段開始（打烊前 5 小時）的商品賣不了）
   if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
     raise exception '取餐日期需為保存期限當日，請重新選擇取餐時間';
   end if;
@@ -156,12 +156,10 @@ begin
 end $$;
 
 -- 3) 示範資料：三明治保存至 18:00、其他保存至打烊，示範取餐時間受保存期限限制。
--- 只動固定 id 示範商品；已過 18:00 則整批順延明日，避免一上線就過期或無時段可選。
+-- 只動固定 id 示範商品；只設今日保存期限；已過今日取餐時段就不再販售，不順延明日、不開放預約。
 update public.products p
    set expires_at = (
-     (case when (now() at time zone 'Asia/Taipei')::time < time '18:00'
-        then (now() at time zone 'Asia/Taipei')::date
-        else (now() at time zone 'Asia/Taipei')::date + 1 end)
+     (now() at time zone 'Asia/Taipei')::date
      + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end
    ) at time zone 'Asia/Taipei'
   from public.stores s

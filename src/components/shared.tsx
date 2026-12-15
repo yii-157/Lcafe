@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
   categoryAdvice, categoryBreakdown, dailyTrend, expiryInfo, last7DayPortions,
-  leftoverTop, oneDecimal, sellThrough, storeShortName, validateTaiwanMobile, weeklyTrend30,
+  leftoverTop, oneDecimal, sellThrough, storeShortName, validateTaiwanMobile, weeklyTrendFromRows,
 } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
 import { NearbyStatus, UserLocation, formatDistance, sortStoresByDistance } from '../lib/nearby';
@@ -180,7 +180,7 @@ export function filterStores(stores: Store[], city: string, query: string): Stor
  * 可搜尋門市選擇器：縣市篩選＋關鍵字搜尋，結果最多顯示 30 家，
  * 全台幾百家門市也不會一次渲染造成手機卡頓。
  */
-export function StoreSearchSelect({ stores, value, onChange, allowAll = false, counts, label = '選擇門市', nearby }: {
+export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value, onChange, allowAll = false, counts, label = '選擇門市', nearby }: {
   stores: Store[];
   value: string;
   onChange: (v: string) => void;
@@ -192,10 +192,17 @@ export function StoreSearchSelect({ stores, value, onChange, allowAll = false, c
   const [open, setOpen] = useState(false);
   const [city, setCity] = useState('all');
   const [query, setQuery] = useState('');
-  const cities = [...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  const filtered = filterStores(stores, city, query);
-  const results = nearby?.location ? sortStoresByDistance(filtered, nearby.location) : filtered.map((store) => ({ store, km: null, approximate: false }));
-  const selected = stores.find((s) => s.id === value);
+  // 選單沒打開時不要掃 496 家門市；縣市清單也只在門市資料變動時算一次。
+  const cities = useMemo(() => open
+    ? [...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant')) : [], [open, stores]);
+  const results = useMemo(() => {
+    if (!open) return [];
+    const filtered = filterStores(stores, city, query);
+    return nearby?.location
+      ? sortStoresByDistance(filtered, nearby.location)
+      : filtered.map((store) => ({ store, km: null as number | null, approximate: false }));
+  }, [open, stores, city, query, nearby?.location]);
+  const selected = useMemo(() => stores.find((s) => s.id === value), [stores, value]);
   const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); };
   return (
     <div className="store-picker">
@@ -241,12 +248,16 @@ export function StoreSearchSelect({ stores, value, onChange, allowAll = false, c
       )}
     </div>
   );
-}
+});
 
 /** 各分類份數橫條（少字多圖） */
-export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
-  const rows = categoryBreakdown(orders, CATEGORIES);
-  const max = Math.max(1, ...rows.map((r) => r.qty));
+export const CategoryBars = memo(function CategoryBars({ orders, title, rows: providedRows }: {
+  orders: Order[]; title: string;
+  rows?: ReturnType<typeof categoryBreakdown>;
+}) {
+  const rows = useMemo(
+    () => providedRows ?? categoryBreakdown(orders, CATEGORIES), [providedRows, orders]);
+  const max = useMemo(() => Math.max(1, ...rows.map((r) => r.qty)), [rows]);
   return (
     <div>
       <h3 className="report-sec">{title}</h3>
@@ -261,7 +272,7 @@ export function CategoryBars({ orders, title }: { orders: Order[]; title: string
       ))}
     </div>
   );
-}
+});
 
 /** 近 7 天小趨勢圖（直條） */
 export function MiniTrend({ points, title }: { points: { label: string; value: number }[]; title: string }) {
@@ -293,17 +304,26 @@ export function ExpiryPill({ product, store }: { product: Product; store?: Store
 }
 
 /** 惜食銷售趨勢：近7日逐日／近30日每週彙總，上架 vs 賣出長條 */
-export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }: {
+export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays, loading, rowsByDays: providedRows }: {
   daily: DailyListing[]; storeId?: string;
-  days?: 7 | 30; onDays?: (d: 7 | 30) => void;
+  days?: 7 | 30; onDays?: (d: 7 | 30) => void; loading?: boolean;
+  rowsByDays?: Record<7 | 30, ReturnType<typeof dailyTrend>>;
 }) {
   const [innerDays, setInnerDays] = useState<7 | 30>(7);
   const days = controlledDays ?? innerDays;
   const setDays = onDays ?? setInnerDays;
+  // 近7日與近30日一次預先算好，切換只換已算好的數據，不重新查詢、不重算
   // 近30日用週彙總（5 組），避免 30 根長條在手機上太擠跑版
-  const rows = days === 30 ? weeklyTrend30(daily, storeId) : dailyTrend(daily, 7, storeId);
-  const max = Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold]));
-  const best = rows.reduce((b, d) => (d.sold > (b?.sold ?? -1) ? d : b), rows[0]);
+  const rowsByDays = useMemo(() => {
+    if (providedRows) return providedRows;
+    const rows30 = dailyTrend(daily, 30, storeId);
+    return { 7: rows30.slice(-7), 30: weeklyTrendFromRows(rows30) };
+  }, [daily, storeId, providedRows]);
+  const rows = rowsByDays[days];
+  const { max, best } = useMemo(() => ({
+    max: Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold])),
+    best: rows.reduce((b, d) => (d.sold > (b?.sold ?? -1) ? d : b), rows[0]),
+  }), [rows]);
   return (
     <div>
       <div className="spread">
@@ -321,6 +341,7 @@ export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }
         {days === 30 && <span>近30日（每週）</span>}
         {best && <span>賣最多 {best.label}・{best.sold} 份</span>}
       </div>
+      {loading ? <LoadingSkeleton rows={1} label="趨勢載入中" /> : (
       <div className="bars">
         {rows.map((d) => (
           <div key={`${d.date}-${d.label}`} className="bar-day">
@@ -333,12 +354,13 @@ export function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays }
           </div>
         ))}
       </div>
+      )}
     </div>
   );
-}
+});
 
 /** 大數字磚 */
-export function StatTiles({ tiles, cols }: {
+export const StatTiles = memo(function StatTiles({ tiles, cols }: {
   tiles: { label: string; value: string; sub?: string; tone?: string }[]; cols?: number;
 }) {
   return (
@@ -352,10 +374,10 @@ export function StatTiles({ tiles, cols }: {
       ))}
     </div>
   );
-}
+});
 
 /** 本月惜食計劃永續成果卡：大數字 + 圖示為主，詳細報表點開彈窗看 */
-export function SustainabilityCard({ stats, daily, orders, products, categoryTitle }: {
+export const SustainabilityCard = memo(function SustainabilityCard({ stats, daily, orders, products, categoryTitle }: {
   stats: PlatformStats | null; daily?: DailyListing[]; orders?: Order[];
   products?: Product[]; categoryTitle?: string;
 }) {
@@ -367,11 +389,17 @@ export function SustainabilityCard({ stats, daily, orders, products, categoryTit
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
+  const trees = stats ? stats.month_co2_kg / CO2_PER_TREE_YEAR : 0;
+  // 詳細報表沒打開時不掃 daily/products；點開才計算，避免拖慢整頁。
+  const detail = useMemo(() => open ? {
+    rate30: daily && daily.length > 0 ? sellThrough(daily, 30) : null,
+    leftovers: products ? leftoverTop(products, 3) : [],
+    advice: products ? categoryAdvice(products, CATEGORIES) : [],
+  } : null, [open, daily, products]);
   if (!stats) return null;
-  const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
-  const rate30 = daily && daily.length > 0 ? sellThrough(daily, 30) : null;
-  const leftovers = products ? leftoverTop(products, 3) : [];
-  const advice = products ? categoryAdvice(products, CATEGORIES) : [];
+  const rate30 = detail?.rate30 ?? null;
+  const leftovers = detail?.leftovers ?? [];
+  const advice = detail?.advice ?? [];
   return (
     <section className="card sustain-card">
       <div className="sustain-head">
@@ -468,7 +496,7 @@ export function SustainabilityCard({ stats, daily, orders, products, categoryTit
       )}
     </section>
   );
-}
+});
 
 
 /** 訂單狀態時間軸：已下單 → 店家確認・可取貨 → 已取貨（剩食不用現做，無準備中）；取消顯示已取消 */
@@ -477,11 +505,14 @@ export function OrderTimeline({ order, compact }: { order: Order; compact?: bool
     ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
     : '';
   if (order.status === 'cancelled') {
+    const cancelledLabel = order.cancelled_by === 'merchant' ? '商家已取消'
+      : order.cancelled_by === 'customer' ? '你已取消' : '已取消';
     return (
-      <ol className={`order-timeline cancelled ${compact ? 'compact' : ''}`} aria-label="訂單狀態：已取消">
+      <ol className={`order-timeline cancelled ${compact ? 'compact' : ''}`} aria-label={`訂單狀態：${cancelledLabel}`}>
         <li className="done"><span className="tl-dot">✓</span><span className="tl-label">已下單</span>
           {!compact && <span className="tl-time">{fmt(order.created_at)}</span>}</li>
-        <li className="cancelled"><span className="tl-dot">✕</span><span className="tl-label">已取消</span></li>
+        <li className="cancelled"><span className="tl-dot">✕</span><span className="tl-label">{cancelledLabel}</span>
+          {!compact && order.cancelled_at && <span className="tl-time">{fmt(order.cancelled_at)}</span>}</li>
       </ol>
     );
   }

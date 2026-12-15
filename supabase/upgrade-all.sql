@@ -147,16 +147,12 @@ language sql stable security definer set search_path = public as $$
   where o.status <> 'cancelled';
 $$;
 
--- 示範商品保存時限：設為「下一個打烊時刻」（台北時間）。
--- 打烊前執行 = 今日打烊；打烊後執行 = 明日打烊，示範時不會一上線就全部過期不能買。
+-- 示範商品保存時限：設為「今日打烊時刻」（台北時間）。
+-- 只設今日；今日取餐時段已過就不再販售，不順延明日、不開放預約。
 -- 只動固定 id 的示範商品，不影響店家自己上架的商品與過期檢查。
 update public.products p
 set expires_at = (
-  case
-    when (now() at time zone 'Asia/Taipei')::time < s.closing_time
-      then ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
-    else ((now() at time zone 'Asia/Taipei')::date + 1 + s.closing_time)
-  end
+  ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
 ) at time zone 'Asia/Taipei'
 from public.stores s
 where s.id = p.store_id
@@ -412,16 +408,12 @@ do $$ begin
   alter publication supabase_realtime add table public.customer_points;
 exception when duplicate_object then null; end $$;
 
--- 示範商品保存時限：設為「下一個打烊時刻」（台北時間）。
--- 打烊前執行 = 今日打烊；打烊後執行 = 明日打烊，示範時不會一上線就全部過期不能買。
+-- 示範商品保存時限：設為「今日打烊時刻」（台北時間）。
+-- 只設今日；今日取餐時段已過就不再販售，不順延明日、不開放預約。
 -- 只動固定 id 的示範商品，不影響店家自己上架的商品與過期檢查。
 update public.products p
 set expires_at = (
-  case
-    when (now() at time zone 'Asia/Taipei')::time < s.closing_time
-      then ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
-    else ((now() at time zone 'Asia/Taipei')::date + 1 + s.closing_time)
-  end
+  ((now() at time zone 'Asia/Taipei')::date + s.closing_time)
 ) at time zone 'Asia/Taipei'
 from public.stores s
 where s.id = p.store_id
@@ -849,23 +841,12 @@ begin
                             'pickup_end_at', v_order.pickup_end_at);
 end $$;
 
--- 4) 示範分段效果：三明治保存到下一個 16:00、麵包保存到下一個打烊。
--- 只動固定 id 示範商品；若現在已過 16:00，三明治改明日 16:00，避免一上線就過期。
+-- 4) 示範商品保存期限只設今日：三明治至今日 18:00、其他至今日打烊。
+-- 只動固定 id 示範商品；今日時段已過就不再販售，不順延明日、不開放預約。
 update public.products p
-   set expires_at = case
-     when p.category = '輕食三明治' then
-       case
-         when (now() at time zone 'Asia/Taipei')::time < time '16:00'
-           then (((now() at time zone 'Asia/Taipei')::date + time '16:00') at time zone 'Asia/Taipei')
-         else (((now() at time zone 'Asia/Taipei')::date + 1 + time '16:00') at time zone 'Asia/Taipei')
-       end
-     else
-       case
-         when (now() at time zone 'Asia/Taipei')::time < s.closing_time
-           then (((now() at time zone 'Asia/Taipei')::date + s.closing_time) at time zone 'Asia/Taipei')
-         else (((now() at time zone 'Asia/Taipei')::date + 1 + s.closing_time) at time zone 'Asia/Taipei')
-       end
-   end
+   set expires_at = (((now() at time zone 'Asia/Taipei')::date
+     + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end)
+     at time zone 'Asia/Taipei')
   from public.stores s
  where s.id = p.store_id
    and p.id in (
@@ -928,16 +909,16 @@ begin
   select closing_time into v_closing from public.stores where id = p_store_id;
   if not found then raise exception '找不到門市'; end if;
 
-  -- 取餐時間驗證：17:00–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  -- 取餐時間驗證：打烊前 5 小時–打烊前 1 小時、每 30 分鐘、不能選已過的時間
   if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
   v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
   if extract(minute from v_pickup_local) not in (0, 30)
      or extract(second from v_pickup_local) <> 0 then
     raise exception '取餐時間請以每 30 分鐘為單位選擇';
   end if;
-  if v_pickup_local::time < time '17:00'
+  if v_pickup_local::time < (v_closing - interval '5 hours')
      or v_pickup_local::time > (v_closing - interval '1 hour') then
-    raise exception '剩食取餐時間為 17:00 到打烊前 1 小時，請重新選擇';
+    raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
   end if;
   if p_pickup_at < now() - interval '1 minute' then
     raise exception '選的取餐時間已經過了，請重新選擇';
@@ -1002,7 +983,7 @@ begin
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
 
-  -- 取餐日須為最早保存期限當日（保存期限早於 17:00 的商品在剩食時段賣不了）
+  -- 取餐日須為最早保存期限當日（保存期限早於剩食時段開始（打烊前 5 小時）的商品賣不了）
   if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
     raise exception '取餐日期需為保存期限當日，請重新選擇取餐時間';
   end if;
@@ -1028,12 +1009,10 @@ begin
 end $$;
 
 -- 3) 示範資料：三明治保存至 18:00、其他保存至打烊，示範取餐時間受保存期限限制。
--- 只動固定 id 示範商品；已過 18:00 則整批順延明日，避免一上線就過期或無時段可選。
+-- 只動固定 id 示範商品；只設今日保存期限；已過今日取餐時段就不再販售，不順延明日、不開放預約。
 update public.products p
    set expires_at = (
-     (case when (now() at time zone 'Asia/Taipei')::time < time '18:00'
-        then (now() at time zone 'Asia/Taipei')::date
-        else (now() at time zone 'Asia/Taipei')::date + 1 end)
+     (now() at time zone 'Asia/Taipei')::date
      + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end
    ) at time zone 'Asia/Taipei'
   from public.stores s
@@ -1632,13 +1611,11 @@ where store_id in (
   '22222222-2222-2222-2222-222222222222',
   '33333333-3333-3333-3333-333333333333');
 
--- 4) 示範商品保存時限依新門市打烊時間刷新（三明治至 18:00、其他至打烊；已過 18:00 順延明日）
+-- 4) 示範商品保存時限依新門市打烊時間刷新（三明治至 18:00、其他至打烊；只設今日，不順延明日）
 --    只動固定 id 示範商品，避免健行門市（21:00 打烊）的商品保存期限晚於打烊。
 update public.products p
    set expires_at = (
-     (case when (now() at time zone 'Asia/Taipei')::time < time '18:00'
-        then (now() at time zone 'Asia/Taipei')::date
-        else (now() at time zone 'Asia/Taipei')::date + 1 end)
+     (now() at time zone 'Asia/Taipei')::date
      + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end
    ) at time zone 'Asia/Taipei'
   from public.stores s
@@ -1667,7 +1644,7 @@ where id in (
 -- ============================================================
 -- 修正示範訂單取餐時間＋清理驗證測試商品（可重複執行）
 -- 示範訂單只認 customer_id is null 且 order_no like 'L-DEMO-%'，不動真實訂單。
--- 取餐規則：17:00–打烊前 1 小時，且不晚於商品保存期限
+-- 取餐規則：打烊前 5 小時–打烊前 1 小時，且不晚於商品保存期限
 -- （輕食三明治保存至 18:00、其他品項保存至門市打烊）。
 -- ============================================================
 
@@ -1705,7 +1682,7 @@ calc as (
     d.*,
     (now() at time zone 'Asia/Taipei') as now_local,
     greatest(
-      time '17:00',
+      d.closing_time - interval '5 hours',
       (date_trunc('hour', now() at time zone 'Asia/Taipei')
         + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time
     ) as next_slot
@@ -1719,10 +1696,10 @@ resolved as (
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)
-          else ((c.now_local::date + 1) + time '17:00')
+          else (c.now_local::date + c.latest_time)
         end
       else ((c.created_at at time zone 'Asia/Taipei')::date
-            + least(time '17:30', c.latest_time))
+            + least(c.closing_time - interval '4 hours 30 minutes', c.latest_time))
     end as pickup_local
   from calc c
 )
@@ -2021,3 +1998,474 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 grant execute on function public.daily_listings_recent(int) to anon, authenticated;
+
+-- ============================================================
+-- 第 14 段：惜食只賣當天，不能預約明日
+-- （以下原文來自 fix-today-pickup.sql）
+-- ============================================================
+-- ============================================================
+-- 惜食只賣當天：不能預約明日（可重複執行；upgrade-all.sql 第 14 段已含本檔）
+-- ------------------------------------------------------------
+-- 1) place_order 後端驗證：取餐日與商品保存期限都必須是今日（台北日期）。
+-- 2) 固定 id 示範商品保存期限拉回今日（三明治 18:00、其他今日打烊），
+--    不再自動順延明日；今日取餐時段已過就不再販售。
+-- 3) 示範訂單若取餐日被舊版排到明日，拉回今日最晚時段，不動真實訂單。
+-- ============================================================
+
+-- ---------- RPC：下單（原子扣庫存＋折價券＋自選取餐時間驗證） ----------
+drop function if exists public.place_order(uuid, jsonb);
+drop function if exists public.place_order(uuid, jsonb, uuid);
+drop function if exists public.place_order(uuid, jsonb, uuid, text);
+drop function if exists public.place_order(uuid, jsonb, uuid, text, timestamptz);
+create or replace function public.place_order(
+  p_store_id uuid, p_items jsonb, p_coupon_id uuid default null,
+  p_payment_method text default 'pay_at_store', p_pickup_at timestamptz default null,
+  p_note text default '')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_customer public.profiles;
+  v_order public.orders;
+  v_item jsonb;
+  v_product public.products;
+  v_coupon public.coupons;
+  v_total int := 0;
+  v_discount int := 0;
+  v_qty int;
+  v_closing time;
+  v_pickup_local timestamp;
+  v_effective_expiry timestamptz;
+  v_earliest_expiry timestamptz;
+begin
+  select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
+  if not found then raise exception '請先以消費者帳號登入再下單'; end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
+  if p_payment_method is null or p_payment_method not in ('line_pay', 'pxpay_plus', 'jkopay', 'pay_at_store') then
+    p_payment_method := 'pay_at_store';
+  end if;
+  select closing_time into v_closing from public.stores where id = p_store_id;
+  if not found then raise exception '找不到門市'; end if;
+
+  -- 取餐時間驗證：打烊前 5 小時–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
+  v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
+  if extract(minute from v_pickup_local) not in (0, 30)
+     or extract(second from v_pickup_local) <> 0 then
+    raise exception '取餐時間請以每 30 分鐘為單位選擇';
+  end if;
+  if v_pickup_local::time < (v_closing - interval '5 hours')
+     or v_pickup_local::time > (v_closing - interval '1 hour') then
+    raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
+  end if;
+  if p_pickup_at < now() - interval '1 minute' then
+    raise exception '選的取餐時間已經過了，請重新選擇';
+  end if;
+  if v_pickup_local::date <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '惜食只賣當天，取餐時間只能選今日，不能預約明日';
+  end if;
+  if length(coalesce(p_note, '')) > 100 then
+    raise exception '備註請在 100 字以內';
+  end if;
+
+  if p_coupon_id is not null then
+    select * into v_coupon from public.coupons where id = p_coupon_id for update;
+    if not found or v_coupon.customer_id <> v_customer.id then
+      raise exception '找不到這張折價券';
+    end if;
+    if v_coupon.status <> 'available' then raise exception '這張折價券已使用或已過期'; end if;
+    if v_coupon.expires_at is not null and v_coupon.expires_at <= now() then
+      raise exception '這張折價券已過期';
+    end if;
+  end if;
+
+  insert into public.orders (
+    order_no, customer_id, customer_name, store_id, status, total, pickup_code,
+    payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
+  values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          v_customer.id, v_customer.name, p_store_id, 'pending', 0,
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
+          p_payment_method,
+          case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
+          p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
+  returning * into v_order;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty <= 0 then raise exception '數量不正確'; end if;
+    update public.products
+       set stock = stock - v_qty, sold_count = sold_count + v_qty
+     where id = (v_item->>'product_id')::uuid
+       and store_id = p_store_id and is_on_shelf and stock >= v_qty
+       and (expires_at is null or expires_at > now())
+    returning * into v_product;
+    if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
+
+    -- 保存期限驗證：取餐時間不得晚於任一商品保存期限（null 視為今日打烊）
+    v_effective_expiry := coalesce(v_product.expires_at,
+      (((now() at time zone 'Asia/Taipei')::date + v_closing) at time zone 'Asia/Taipei'));
+    if (v_effective_expiry at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+      raise exception '「%」不是今日惜食，不能預約明日', v_product.name;
+    end if;
+    if p_pickup_at > v_effective_expiry then
+      raise exception '取餐時間超過「%」的保存期限（%），請選較早的取餐時間',
+        v_product.name,
+        to_char(v_effective_expiry at time zone 'Asia/Taipei', 'HH24:MI');
+    end if;
+    v_earliest_expiry := least(coalesce(v_earliest_expiry, v_effective_expiry), v_effective_expiry);
+
+    insert into public.order_items (
+      order_id, product_id, name_snapshot, category_snapshot, price, qty,
+      expires_at_snapshot, pickup_start_at, pickup_end_at)
+    values (v_order.id, v_product.id, v_product.name, v_product.category, v_product.rescue_price, v_qty,
+            v_product.expires_at, p_pickup_at, p_pickup_at);
+    v_total := v_total + v_product.rescue_price * v_qty;
+
+    insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
+    values (p_store_id, current_date, 0, v_qty)
+    on conflict (store_id, listing_date)
+    do update set sold_count = public.daily_listings.sold_count + v_qty;
+  end loop;
+
+  -- 取餐日與保存期限都必須是今日（惜食只賣當天，不能預約明日）
+  if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
+    raise exception '惜食只賣當天，取餐日期只能選今日';
+  end if;
+
+  if p_coupon_id is not null then
+    v_discount := least(v_coupon.amount, v_total);
+    update public.coupons
+       set status = 'used', used_at = now(), used_order_id = v_order.id
+     where id = v_coupon.id and status = 'available';
+    if not found then raise exception '這張折價券已使用或已過期'; end if;
+  end if;
+
+  update public.orders
+     set total = v_total - v_discount, discount_amount = v_discount, coupon_id = p_coupon_id
+   where id = v_order.id returning * into v_order;
+  return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
+                            'pickup_code', v_order.pickup_code, 'total', v_order.total,
+                            'discount_amount', v_discount, 'payment_method', v_order.payment_method,
+                            'payment_status', v_order.payment_status,
+                            'pickup_at', v_order.pickup_at, 'note', v_order.note,
+                            'pickup_start_at', v_order.pickup_start_at,
+                            'pickup_end_at', v_order.pickup_end_at);
+end $$;
+
+-- 示範商品只設今日保存期限（固定 id，不動店家自己上架商品）
+update public.products p
+   set expires_at = (((now() at time zone 'Asia/Taipei')::date
+     + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end)
+     at time zone 'Asia/Taipei')
+  from public.stores s
+ where s.id = p.store_id
+   and p.id in (
+     'a0000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000002',
+     'a0000000-0000-4000-8000-000000000003','a0000000-0000-4000-8000-000000000004',
+     'a0000000-0000-4000-8000-000000000005','a0000000-0000-4000-8000-000000000006',
+     'a0000000-0000-4000-8000-000000000007','a0000000-0000-4000-8000-000000000008',
+     'a0000000-0000-4000-8000-000000000009','a0000000-0000-4000-8000-000000000010',
+     'a0000000-0000-4000-8000-000000000011','a0000000-0000-4000-8000-000000000012',
+     'a0000000-0000-4000-8000-000000000013','a0000000-0000-4000-8000-000000000014'
+   );
+
+-- 舊版示範訂單取餐日若在明日以後，拉回今日最晚可取時段（只動 L-DEMO 示範訂單）
+with demo as (
+  select o.id,
+         least(s.closing_time - interval '1 hour',
+               coalesce(min(case when i.category_snapshot = '輕食三明治'
+                                 then time '18:00' else s.closing_time end), s.closing_time)) as latest_time
+    from public.orders o
+    join public.stores s on s.id = o.store_id
+    left join public.order_items i on i.order_id = o.id
+   where o.customer_id is null
+     and o.order_no like 'L-DEMO-%'
+     and o.status in ('pending', 'ready', 'preparing')
+     and (o.pickup_at at time zone 'Asia/Taipei')::date
+         > (now() at time zone 'Asia/Taipei')::date
+   group by o.id, s.closing_time
+)
+update public.orders o
+   set pickup_at = (((now() at time zone 'Asia/Taipei')::date + d.latest_time)
+                    at time zone 'Asia/Taipei'),
+       pickup_start_at = (((now() at time zone 'Asia/Taipei')::date + d.latest_time)
+                          at time zone 'Asia/Taipei'),
+       pickup_end_at = (((now() at time zone 'Asia/Taipei')::date + d.latest_time)
+                        at time zone 'Asia/Taipei')
+  from demo d
+ where o.id = d.id;
+
+-- ============================================================
+-- 第 15 段：商家取消訂單通知（記錄取消者，消費者鈴鐺通知）
+-- ============================================================
+-- ============================================================
+-- 商家取消訂單通知（可重複執行；upgrade-all.sql 第 15 段已含本檔）
+-- 1) orders 記錄取消者與取消時間，消費者端只對商家取消發鈴鐺通知；
+--    消費者自己取消不通知自己，舊訂單沒有紀錄時不推測、不誤發。
+-- 2) cancel_order 依登入身分寫入 cancelled_by，庫存加回、折價券退回維持原邏輯。
+-- ============================================================
+
+alter table public.orders
+  add column if not exists cancelled_by text,
+  add column if not exists cancelled_at timestamptz;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'orders_cancelled_by_check'
+       and conrelid = 'public.orders'::regclass
+  ) then
+    alter table public.orders
+      add constraint orders_cancelled_by_check
+      check (cancelled_by is null or cancelled_by in ('customer', 'merchant'));
+  end if;
+end $$;
+
+create or replace function public.cancel_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_item record;
+  v_actor_role text;
+  v_is_merchant boolean;
+  v_is_customer boolean;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+
+  select role into v_actor_role from public.profiles where id = auth.uid();
+  v_is_merchant := v_actor_role = 'merchant' and public.can_manage_store(v_order.store_id);
+  v_is_customer := v_order.customer_id = auth.uid();
+  if not (v_is_merchant or v_is_customer) then
+    raise exception '沒有權限取消這筆訂單';
+  end if;
+  if v_order.status in ('completed', 'cancelled') then
+    raise exception '訂單已完成或已取消';
+  end if;
+
+  for v_item in select * from public.order_items where order_id = p_order_id loop
+    update public.products
+       set stock = stock + v_item.qty, sold_count = greatest(0, sold_count - v_item.qty)
+     where id = v_item.product_id;
+    update public.daily_listings
+       set sold_count = greatest(0, sold_count - v_item.qty)
+     where store_id = v_order.store_id and listing_date = v_order.created_at::date;
+  end loop;
+
+  -- 折價券退回帳戶；兌換券所用的點數不另外退回，避免同一張券重複得利。
+  if v_order.coupon_id is not null then
+    update public.coupons
+       set status = 'available', used_at = null, used_order_id = null
+     where id = v_order.coupon_id and used_order_id = p_order_id;
+  end if;
+
+  update public.orders
+     set status = 'cancelled',
+         cancelled_by = case when v_is_merchant then 'merchant' else 'customer' end,
+         cancelled_at = now()
+   where id = p_order_id;
+end $$;
+
+-- ============================================================
+-- 第 16 段：修正商品分類一致性（無夾餡歸麵包糕點、夾餡歸輕食三明治）
+-- ============================================================
+-- ============================================================
+-- 修正商品分類一致性（可重複執行；upgrade-all.sql 第 16 段已含本檔）
+-- 分類規則依食用型態、不依麵包基底：
+--   無夾餡烘焙（原味貝果、可頌、肉桂捲）→ 麵包糕點
+--   夾餡即食（燻雞起司貝果、三明治）→ 輕食三明治
+-- 只修正已知品名與示範商品，不動店家自訂品項的成分與價格。
+-- ============================================================
+
+update public.products
+   set category = '麵包糕點'
+ where name = '原味貝果'
+   and category <> '麵包糕點';
+
+update public.products
+   set category = '輕食三明治'
+ where name = '燻雞起司貝果'
+   and category <> '輕食三明治';
+
+-- 示範商品與快速上架模板對齊（成分／過敏原／熱量／品名）
+update public.products
+   set category = '輕食三明治',
+       ingredients = '貝果、燻雞肉、起司、生菜、番茄、美乃滋',
+       allergens = '麩質、蛋、奶、大豆',
+       calories = 460
+ where id = 'a0000000-0000-4000-8000-000000000005';
+
+update public.products
+   set name = '熱拿鐵',
+       category = '咖啡飲品',
+       ingredients = '咖啡豆、牛奶',
+       allergens = '奶',
+       calories = 150
+ where id = 'a0000000-0000-4000-8000-000000000008';
+
+-- ============================================================
+-- 第 17 段：剩食時段改打烊前 5 小時–前 1 小時＋沒賣出去向記錄
+-- ============================================================
+-- ============================================================
+-- 剩食時段改版＋沒賣出去向記錄（可重複執行；upgrade-all.sql 第 17 段已含本檔）
+-- 1) 剩食時段：各店打烊前 5 小時到打烊前 1 小時
+--    （21:00 打烊=16:00–20:00；17:30 打烊=12:30–16:30），
+--    消費者自選取餐時間且不得超過保存期限；時段結束前端直接下架。
+-- 2) products 新增去向欄位：時段結束沒賣掉，店家記錄報廢/員工餐/捐贈，
+--    報表依此計算報廢份數、報廢率與真正浪費 kg/碳排。
+-- ============================================================
+
+alter table public.products add column if not exists disposal_status text;
+alter table public.products add column if not exists disposal_qty int;
+alter table public.products add column if not exists disposed_at timestamptz;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'products_disposal_status_check'
+       and conrelid = 'public.products'::regclass
+  ) then
+    alter table public.products
+      add constraint products_disposal_status_check
+      check (disposal_status is null or disposal_status in ('scrap', 'donation', 'staff_meal'));
+  end if;
+end $$;
+
+-- place_order 後端驗證同步新時段（其餘下單/折價券/保存期限邏輯不變）
+drop function if exists public.place_order(uuid, jsonb);
+drop function if exists public.place_order(uuid, jsonb, uuid);
+drop function if exists public.place_order(uuid, jsonb, uuid, text);
+drop function if exists public.place_order(uuid, jsonb, uuid, text, timestamptz);
+create or replace function public.place_order(
+  p_store_id uuid, p_items jsonb, p_coupon_id uuid default null,
+  p_payment_method text default 'pay_at_store', p_pickup_at timestamptz default null,
+  p_note text default '')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_customer public.profiles;
+  v_order public.orders;
+  v_item jsonb;
+  v_product public.products;
+  v_coupon public.coupons;
+  v_total int := 0;
+  v_discount int := 0;
+  v_qty int;
+  v_closing time;
+  v_pickup_local timestamp;
+  v_effective_expiry timestamptz;
+  v_earliest_expiry timestamptz;
+begin
+  select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
+  if not found then raise exception '請先以消費者帳號登入再下單'; end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
+  if p_payment_method is null or p_payment_method not in ('line_pay', 'pxpay_plus', 'jkopay', 'pay_at_store') then
+    p_payment_method := 'pay_at_store';
+  end if;
+  select closing_time into v_closing from public.stores where id = p_store_id;
+  if not found then raise exception '找不到門市'; end if;
+
+  -- 取餐時間驗證：打烊前 5 小時–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
+  v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
+  if extract(minute from v_pickup_local) not in (0, 30)
+     or extract(second from v_pickup_local) <> 0 then
+    raise exception '取餐時間請以每 30 分鐘為單位選擇';
+  end if;
+  if v_pickup_local::time < (v_closing - interval '5 hours')
+     or v_pickup_local::time > (v_closing - interval '1 hour') then
+    raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
+  end if;
+  if p_pickup_at < now() - interval '1 minute' then
+    raise exception '選的取餐時間已經過了，請重新選擇';
+  end if;
+  if v_pickup_local::date <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '惜食只賣當天，取餐時間只能選今日，不能預約明日';
+  end if;
+  if length(coalesce(p_note, '')) > 100 then
+    raise exception '備註請在 100 字以內';
+  end if;
+
+  if p_coupon_id is not null then
+    select * into v_coupon from public.coupons where id = p_coupon_id for update;
+    if not found or v_coupon.customer_id <> v_customer.id then
+      raise exception '找不到這張折價券';
+    end if;
+    if v_coupon.status <> 'available' then raise exception '這張折價券已使用或已過期'; end if;
+    if v_coupon.expires_at is not null and v_coupon.expires_at <= now() then
+      raise exception '這張折價券已過期';
+    end if;
+  end if;
+
+  insert into public.orders (
+    order_no, customer_id, customer_name, store_id, status, total, pickup_code,
+    payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
+  values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          v_customer.id, v_customer.name, p_store_id, 'pending', 0,
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
+          p_payment_method,
+          case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
+          p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
+  returning * into v_order;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty <= 0 then raise exception '數量不正確'; end if;
+    update public.products
+       set stock = stock - v_qty, sold_count = sold_count + v_qty
+     where id = (v_item->>'product_id')::uuid
+       and store_id = p_store_id and is_on_shelf and stock >= v_qty
+       and (expires_at is null or expires_at > now())
+    returning * into v_product;
+    if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
+
+    -- 保存期限驗證：取餐時間不得晚於任一商品保存期限（null 視為今日打烊）
+    v_effective_expiry := coalesce(v_product.expires_at,
+      (((now() at time zone 'Asia/Taipei')::date + v_closing) at time zone 'Asia/Taipei'));
+    if (v_effective_expiry at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+      raise exception '「%」不是今日惜食，不能預約明日', v_product.name;
+    end if;
+    if p_pickup_at > v_effective_expiry then
+      raise exception '取餐時間超過「%」的保存期限（%），請選較早的取餐時間',
+        v_product.name,
+        to_char(v_effective_expiry at time zone 'Asia/Taipei', 'HH24:MI');
+    end if;
+    v_earliest_expiry := least(coalesce(v_earliest_expiry, v_effective_expiry), v_effective_expiry);
+
+    insert into public.order_items (
+      order_id, product_id, name_snapshot, category_snapshot, price, qty,
+      expires_at_snapshot, pickup_start_at, pickup_end_at)
+    values (v_order.id, v_product.id, v_product.name, v_product.category, v_product.rescue_price, v_qty,
+            v_product.expires_at, p_pickup_at, p_pickup_at);
+    v_total := v_total + v_product.rescue_price * v_qty;
+
+    insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
+    values (p_store_id, current_date, 0, v_qty)
+    on conflict (store_id, listing_date)
+    do update set sold_count = public.daily_listings.sold_count + v_qty;
+  end loop;
+
+  -- 取餐日與保存期限都必須是今日（惜食只賣當天，不能預約明日）
+  if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
+    raise exception '惜食只賣當天，取餐日期只能選今日';
+  end if;
+
+  if p_coupon_id is not null then
+    v_discount := least(v_coupon.amount, v_total);
+    update public.coupons
+       set status = 'used', used_at = now(), used_order_id = v_order.id
+     where id = v_coupon.id and status = 'available';
+    if not found then raise exception '這張折價券已使用或已過期'; end if;
+  end if;
+
+  update public.orders
+     set total = v_total - v_discount, discount_amount = v_discount, coupon_id = p_coupon_id
+   where id = v_order.id returning * into v_order;
+  return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
+                            'pickup_code', v_order.pickup_code, 'total', v_order.total,
+                            'discount_amount', v_discount, 'payment_method', v_order.payment_method,
+                            'payment_status', v_order.payment_status,
+                            'pickup_at', v_order.pickup_at, 'note', v_order.note,
+                            'pickup_start_at', v_order.pickup_start_at,
+                            'pickup_end_at', v_order.pickup_end_at);
+end $$;

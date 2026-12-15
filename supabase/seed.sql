@@ -21,10 +21,10 @@ insert into public.products (id, store_id, name, category, description, original
   ('a0000000-0000-4000-8000-000000000002', 'e3bb68b0-567d-5800-839a-393b61c2413b', '火腿起司三明治', '輕食三明治', '火腿起司配生菜番茄，清爽剛好', 125, 75, 6, 38, true, '吐司、火腿、起司、生菜、番茄、美乃滋', '麩質、蛋、奶、大豆', '1 份・約 180g', 420),
   ('a0000000-0000-4000-8000-000000000003', 'e3bb68b0-567d-5800-839a-393b61c2413b', '焦糖千層蛋糕', '甜點蛋糕', '冷藏保存，當日食用', 135, 80, 4, 27, true, '酥皮、奶油、牛奶、雞蛋、糖、焦糖', '麩質、蛋、奶', '1 片・約 90g', 360),
   ('a0000000-0000-4000-8000-000000000004', 'e3bb68b0-567d-5800-839a-393b61c2413b', '冰美式咖啡', '咖啡飲品', '大杯，取餐時現做', 75, 45, 10, 51, true, '咖啡豆、水、冰塊', '無常見過敏原', '大杯・約 480ml', 15),
-  ('a0000000-0000-4000-8000-000000000005', '5fd9aad6-5212-5960-8510-3af74340dbc8', '燻雞起司貝果', '輕食三明治', '貝果夾燻雞與起司', 120, 70, 7, 33, true, '貝果、燻雞、起司、生菜、美乃滋', '麩質、蛋、奶、大豆', '1 個・約 190g', 450),
+  ('a0000000-0000-4000-8000-000000000005', '5fd9aad6-5212-5960-8510-3af74340dbc8', '燻雞起司貝果', '輕食三明治', '貝果夾燻雞與起司', 120, 70, 7, 33, true, '貝果、燻雞肉、起司、生菜、番茄、美乃滋', '麩質、蛋、奶、大豆', '1 個・約 190g', 460),
   ('a0000000-0000-4000-8000-000000000006', '5fd9aad6-5212-5960-8510-3af74340dbc8', '丹麥菠蘿麵包', '麵包糕點', '酥皮菠蘿，今日出爐', 80, 48, 9, 29, true, '麵粉、奶油、雞蛋、牛奶、糖', '麩質、蛋、奶', '1 個・約 100g', 340),
   ('a0000000-0000-4000-8000-000000000007', '5fd9aad6-5212-5960-8510-3af74340dbc8', '提拉米蘇', '甜點蛋糕', '冷藏甜點，當日食用', 140, 85, 3, 22, true, '馬斯卡彭起司、手指餅乾、咖啡、可可粉、雞蛋、糖', '麩質、蛋、奶', '1 片・約 95g', 380),
-  ('a0000000-0000-4000-8000-000000000008', '5fd9aad6-5212-5960-8510-3af74340dbc8', '拿鐵咖啡', '咖啡飲品', '中杯，取餐時現做', 95, 55, 12, 47, true, '咖啡豆、牛奶', '奶', '中杯・約 360ml', 150),
+  ('a0000000-0000-4000-8000-000000000008', '5fd9aad6-5212-5960-8510-3af74340dbc8', '熱拿鐵', '咖啡飲品', '中杯，取餐時現做', 95, 55, 12, 47, true, '咖啡豆、牛奶', '奶', '中杯・約 360ml', 150),
   ('a0000000-0000-4000-8000-000000000009', '84350c95-92a1-541c-b044-978b06ededa0', '香烤雞腿三明治', '輕食三明治', '雞腿排與生菜', 130, 78, 5, 31, true, '吐司、雞腿排、生菜、番茄、美乃滋', '麩質、蛋、大豆', '1 份・約 200g', 480),
   ('a0000000-0000-4000-8000-000000000010', '84350c95-92a1-541c-b044-978b06ededa0', '田園蔬食三明治', '輕食三明治', '蔬食輕食，清爽無負擔', 115, 68, 6, 24, true, '吐司、生菜、番茄、小黃瓜、起司、美乃滋', '麩質、蛋、奶、大豆', '1 份・約 170g', 380),
   ('a0000000-0000-4000-8000-000000000011', '84350c95-92a1-541c-b044-978b06ededa0', '肉桂捲', '麵包糕點', '肉桂香氣，今日出爐', 90, 52, 0, 36, false, '麵粉、奶油、雞蛋、牛奶、糖、肉桂', '麩質、蛋、奶', '1 個・約 110g', 390),
@@ -81,22 +81,22 @@ begin
                       else now() - ((i % 28) || ' days')::interval - ((i % 5) || ' hours')::interval end;
     v_expiry_time := case when v_product.category = '輕食三明治' then time '18:00' else v_product.closing_time end;
     v_latest := least(v_product.closing_time - interval '1 hour', v_expiry_time);
-    -- 取餐時間合規：17:00–打烊前 1 小時且不晚於保存期限；處理中訂單取下一個半小時時段，過了最晚時段順延明日 17:00
+    -- 取餐時間合規：打烊前 5 小時–打烊前 1 小時且不晚於保存期限；處理中訂單取今日下一個半小時時段；過了最晚時段仍留在今日，不順延明日
     v_pickup := case
       when i <= 8 then
         case
           when (now() at time zone 'Asia/Taipei')::time <= v_latest
-           and greatest(time '17:00',
+           and greatest(v_product.closing_time - interval '5 hours',
                  (date_trunc('hour', now() at time zone 'Asia/Taipei')
                    + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time) <= v_latest
           then ((now() at time zone 'Asia/Taipei')::date
-                + greatest(time '17:00',
+                + greatest(v_product.closing_time - interval '5 hours',
                     (date_trunc('hour', now() at time zone 'Asia/Taipei')
                       + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time)
                ) at time zone 'Asia/Taipei'
-          else (((now() at time zone 'Asia/Taipei')::date + 1) + time '17:00') at time zone 'Asia/Taipei'
+          else ((now() at time zone 'Asia/Taipei')::date + v_latest) at time zone 'Asia/Taipei'
         end
-      else (((v_created at time zone 'Asia/Taipei')::date + least(time '17:30', v_latest)) at time zone 'Asia/Taipei')
+      else (((v_created at time zone 'Asia/Taipei')::date + least(v_product.closing_time - interval '4 hours 30 minutes', v_latest)) at time zone 'Asia/Taipei')
     end;
     insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, created_at, completed_at, pickup_at, pickup_start_at, pickup_end_at)
     values (
@@ -119,12 +119,10 @@ begin
 end $$;
 
 -- 3) 示範資料：三明治保存至 18:00、其他保存至打烊，示範取餐時間受保存期限限制。
--- 只動固定 id 示範商品；已過 18:00 則整批順延明日，避免一上線就過期或無時段可選。
+-- 只動固定 id 示範商品；只設今日保存期限；已過今日取餐時段就不再販售，不順延明日、不開放預約。
 update public.products p
    set expires_at = (
-     (case when (now() at time zone 'Asia/Taipei')::time < time '18:00'
-        then (now() at time zone 'Asia/Taipei')::date
-        else (now() at time zone 'Asia/Taipei')::date + 1 end)
+     (now() at time zone 'Asia/Taipei')::date
      + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end
    ) at time zone 'Asia/Taipei'
   from public.stores s
@@ -140,7 +138,7 @@ update public.products p
 -- ============================================================
 -- 修正示範訂單取餐時間＋清理驗證測試商品（可重複執行）
 -- 示範訂單只認 customer_id is null 且 order_no like 'L-DEMO-%'，不動真實訂單。
--- 取餐規則：17:00–打烊前 1 小時，且不晚於商品保存期限
+-- 取餐規則：打烊前 5 小時–打烊前 1 小時，且不晚於商品保存期限
 -- （輕食三明治保存至 18:00、其他品項保存至門市打烊）。
 -- ============================================================
 
@@ -178,7 +176,7 @@ calc as (
     d.*,
     (now() at time zone 'Asia/Taipei') as now_local,
     greatest(
-      time '17:00',
+      d.closing_time - interval '5 hours',
       (date_trunc('hour', now() at time zone 'Asia/Taipei')
         + (ceil(extract(minute from (now() at time zone 'Asia/Taipei')) / 30) * 30 || ' minutes')::interval)::time
     ) as next_slot
@@ -192,10 +190,10 @@ resolved as (
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)
-          else ((c.now_local::date + 1) + time '17:00')
+          else (c.now_local::date + c.latest_time)
         end
       else ((c.created_at at time zone 'Asia/Taipei')::date
-            + least(time '17:30', c.latest_time))
+            + least(c.closing_time - interval '4 hours 30 minutes', c.latest_time))
     end as pickup_local
   from calc c
 )

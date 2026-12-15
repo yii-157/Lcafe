@@ -134,23 +134,12 @@ begin
                             'pickup_end_at', v_order.pickup_end_at);
 end $$;
 
--- 4) 示範分段效果：三明治保存到下一個 16:00、麵包保存到下一個打烊。
--- 只動固定 id 示範商品；若現在已過 16:00，三明治改明日 16:00，避免一上線就過期。
+-- 4) 示範商品保存期限只設今日：三明治至今日 18:00、其他至今日打烊。
+-- 只動固定 id 示範商品；今日時段已過就不再販售，不順延明日、不開放預約。
 update public.products p
-   set expires_at = case
-     when p.category = '輕食三明治' then
-       case
-         when (now() at time zone 'Asia/Taipei')::time < time '16:00'
-           then (((now() at time zone 'Asia/Taipei')::date + time '16:00') at time zone 'Asia/Taipei')
-         else (((now() at time zone 'Asia/Taipei')::date + 1 + time '16:00') at time zone 'Asia/Taipei')
-       end
-     else
-       case
-         when (now() at time zone 'Asia/Taipei')::time < s.closing_time
-           then (((now() at time zone 'Asia/Taipei')::date + s.closing_time) at time zone 'Asia/Taipei')
-         else (((now() at time zone 'Asia/Taipei')::date + 1 + s.closing_time) at time zone 'Asia/Taipei')
-       end
-   end
+   set expires_at = (((now() at time zone 'Asia/Taipei')::date
+     + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end)
+     at time zone 'Asia/Taipei')
   from public.stores s
  where s.id = p.store_id
    and p.id in (

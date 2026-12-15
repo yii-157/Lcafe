@@ -66,13 +66,11 @@ where store_id in (
   '22222222-2222-2222-2222-222222222222',
   '33333333-3333-3333-3333-333333333333');
 
--- 4) 示範商品保存時限依新門市打烊時間刷新（三明治至 18:00、其他至打烊；已過 18:00 順延明日）
+-- 4) 示範商品保存時限依新門市打烊時間刷新（三明治至 18:00、其他至打烊；只設今日，不順延明日）
 --    只動固定 id 示範商品，避免健行門市（21:00 打烊）的商品保存期限晚於打烊。
 update public.products p
    set expires_at = (
-     (case when (now() at time zone 'Asia/Taipei')::time < time '18:00'
-        then (now() at time zone 'Asia/Taipei')::date
-        else (now() at time zone 'Asia/Taipei')::date + 1 end)
+     (now() at time zone 'Asia/Taipei')::date
      + case when p.category = '輕食三明治' then time '18:00' else s.closing_time end
    ) at time zone 'Asia/Taipei'
   from public.stores s

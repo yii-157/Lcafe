@@ -33,6 +33,9 @@ export interface Product {
   ingredients?: string | null; // 成分（舊資料可能沒有，前端依分類給預設提示）
   allergens?: string | null; // 過敏原
   calories?: number | null; // 熱量 kcal（估算）
+  disposal_status?: 'scrap' | 'donation' | 'staff_meal' | null; // 沒賣出去向：報廢/捐贈/員工餐
+  disposal_qty?: number | null; // 去向記錄份數
+  disposed_at?: string | null; // 去向記錄時間
   created_at: string;
 }
 
@@ -101,12 +104,14 @@ export interface Order {
   payment_method?: string | null; // 付款方式（舊訂單可能沒有）
   payment_status?: string | null; // demo_paid=示範付款 / pay_at_store=取餐時付款
   pickup_code: string; // 只編進 QR 驗證內容，消費者畫面不顯示數字
-  pickup_at?: string | null; // 客人選定的取餐時間（17:00–打烊前 1 小時，且不晚於保存期限）
+  pickup_at?: string | null; // 客人選定的取餐時間（打烊前 5 小時–打烊前 1 小時，且不晚於保存期限）
   pickup_start_at?: string | null; // 相容欄位：新版與 pickup_at 相同；舊訂單為分段取餐窗
   pickup_end_at?: string | null;
   note?: string | null; // 客人備註（給門市的話）
   created_at: string;
   completed_at: string | null;
+  cancelled_by?: 'customer' | 'merchant' | null; // 誰取消（舊訂單可能沒有，不推測）
+  cancelled_at?: string | null;
   order_items?: OrderItem[];
 }
 
