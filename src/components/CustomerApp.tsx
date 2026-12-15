@@ -211,10 +211,13 @@ export default function CustomerApp() {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
       if (o.status === 'preparing' || o.status === 'ready') {
+        const pk = orderPickupInfo(o, store, products);
         list.push({
           id: `order-status-${o.id}-${o.status}`, icon: o.status === 'ready' ? '🛍️' : '🧾',
-          title: o.status === 'ready' ? '餐點可以取貨了' : '店家已確認訂單',
-          body: `${store?.name ?? '門市'}・${itemsLabel}`,
+          title: o.status === 'ready'
+            ? '餐點可以取貨了，帶 QR 到門市取餐'
+            : `店家已確認訂單，${pk.shortLabel}`,
+          body: `${store?.name ?? '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: o.status === 'ready' ? 1 : 3,
           target: 'orders',
         });
@@ -225,8 +228,8 @@ export default function CustomerApp() {
         if (mins <= 30 && pk.state !== 'after') {
           list.push({
             id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
-            title: '快到取餐時間了',
-            body: `${store?.name ?? '門市'}・${pk.shortLabel}・${pk.countdownLabel}`,
+            title: mins > 0 ? `取餐提醒：還有 ${mins} 分鐘` : '取餐時間到了，帶 QR 到門市取餐',
+            body: `${pk.shortLabel}・${store?.name ?? '門市'}・${itemsLabel}`,
             at: pk.startAt.getTime(), priority: 0, target: 'orders',
           });
         }
@@ -235,7 +238,7 @@ export default function CustomerApp() {
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
           id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
-          body: `${store?.name ?? '門市'}・${itemsLabel}`,
+          body: `${store?.name ?? '門市'}・${itemsLabel}・目前共 ${points} 點`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
         });
       }
@@ -245,7 +248,8 @@ export default function CustomerApp() {
         if (t.done && !t.claimed) {
           list.push({
             id: `task-${taipeiWeekKey()}-${t.key}`, icon: t.icon,
-            title: `任務可領取：${t.name}`, body: `獎勵 +${t.reward} 點，去惜食頁領取。`,
+            title: `任務完成，可領 +${t.reward} 點：${t.name}`,
+            body: `${t.desc}（${t.progress}/${t.target}）・去惜食頁領取`,
             at: now, priority: 2, target: 'rewards',
           });
         }
@@ -253,9 +257,14 @@ export default function CustomerApp() {
       for (const c of coupons) {
         const createdAt = new Date(c.created_at).getTime();
         if (createdAt >= recent) {
+          // 依兌換階梯回推扣點（20元=50點、45元=100點、100元=200點）；
+          // 對應不到的券（示範/贈送）只寫入帳金額，不假裝扣了點。
+          const redeemed = REDEEM_OPTIONS.find((opt) => opt.amount === c.amount);
           list.push({
             id: `coupon-redeemed-${c.id}`, icon: '🎟️',
-            title: '折價券已入帳',
+            title: redeemed
+              ? `已扣除 ${redeemed.points} 點，兌換 NT$${c.amount} 折價券`
+              : `折價券已入帳 NT$${c.amount}`,
             body: `${c.title}折 ${nt(c.amount)}${c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 前可用` : ''}`,
             at: createdAt, priority: 4, target: 'rewards',
           });
@@ -263,10 +272,13 @@ export default function CustomerApp() {
         if (c.status !== 'available' || !c.expires_at) continue;
         const exp = new Date(c.expires_at).getTime();
         if (exp > now && exp - now <= 3 * 86400000) {
+          const daysLeft = Math.ceil((exp - now) / 86400000);
           list.push({
             id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: '🎟️',
-            title: '折價券快到期了',
-            body: `${c.title}折 ${nt(c.amount)}・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期`,
+            title: daysLeft <= 1
+              ? `NT$${c.amount} 折價券今天到期`
+              : `NT$${c.amount} 折價券 ${daysLeft} 天後到期`,
+            body: `${c.title}折 ${nt(c.amount)}・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期，結帳時記得使用`,
             at: now, priority: 2, target: 'rewards',
           });
         }
