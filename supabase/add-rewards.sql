@@ -75,7 +75,8 @@ declare
   v_portions int;
   v_points int;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
@@ -88,7 +89,8 @@ begin
 
   update public.orders
      set status = 'completed', completed_at = now(), points_earned = v_points
-   where id = p_order_id and status not in ('completed', 'cancelled');
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
   if not found then raise exception '訂單已完成'; end if;
 
   if v_points > 0 then

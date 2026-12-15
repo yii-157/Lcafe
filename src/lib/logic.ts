@@ -57,6 +57,14 @@ function closingMinusHour(date: string, closingTime: string): Date {
 export function pickupWindowStart(date: string, closingTime: string): Date {
   return closingMinus(date, closingTime, PICKUP_START_BEFORE_CLOSING_MIN);
 }
+/** 某日某店剩食時段結束：打烊前 1 小時（21:00 打烊=20:00、17:30 打烊=16:30） */
+export function pickupWindowEnd(date: string, closingTime: string): Date {
+  return closingMinusHour(date, closingTime);
+}
+/** Asia/Taipei 時分標籤（HH:mm），供後台依各店打烊時間顯示 */
+export function taipeiTimeLabel(d: Date): string {
+  return taipeiParts(d).time;
+}
 function floorHalfHour(d: Date): Date {
   return new Date(Math.floor(d.getTime() / (30 * 60000)) * 30 * 60000);
 }
@@ -412,9 +420,10 @@ export function taipeiClosingInstant(closingTime: string, dayOffset = 0): Date {
   return new Date(`${date}T${time}+08:00`);
 }
 
-export type ShelfLifeChoice = 'today14' | 'today16' | 'today18' | 'today20' | 'closing' | '2h' | '4h' | 'tomorrow';
-/** 店家選保存時限 → 存入 expires_at 的時刻 */
+export type ShelfLifeChoice = 'today14' | 'today16' | 'today18' | 'today20' | 'windowEnd' | 'closing' | '2h' | '4h' | 'tomorrow';
+/** 店家選保存時限 → 存入 expires_at 的時刻；windowEnd 依各店打烊時間算剩食時段結束（打烊前 1 小時） */
 export function expiryFromChoice(choice: ShelfLifeChoice, closingTime: string): string {
+  if (choice === 'windowEnd') return pickupWindowEnd(taipeiDateStr(), closingTime).toISOString();
   if (choice === '2h') return new Date(Date.now() + 2 * 3600000).toISOString();
   if (choice === '4h') return new Date(Date.now() + 4 * 3600000).toISOString();
   if (choice === 'tomorrow') return taipeiClosingInstant(closingTime, 0).toISOString(); // 舊偏好相容：惜食只賣當天，不再順延明日

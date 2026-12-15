@@ -375,7 +375,8 @@ declare
   v_portions int;
   v_points int;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
@@ -389,7 +390,8 @@ begin
   -- 條件式更新搶完成狀態，兩邊同時核銷也只會發一次點
   update public.orders
      set status = 'completed', completed_at = now(), points_earned = v_points
-   where id = p_order_id and status not in ('completed', 'cancelled');
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
   if not found then raise exception '訂單已完成'; end if;
 
   if v_points > 0 then
@@ -601,7 +603,8 @@ declare
   v_portions int;
   v_points int;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
@@ -614,7 +617,8 @@ begin
 
   update public.orders
      set status = 'completed', completed_at = now(), points_earned = v_points
-   where id = p_order_id and status not in ('completed', 'cancelled');
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
   if not found then raise exception '訂單已完成'; end if;
 
   if v_points > 0 then
@@ -2304,32 +2308,29 @@ update public.products
  where id = 'a0000000-0000-4000-8000-000000000008';
 
 -- ============================================================
--- 第 17 段：剩食時段改打烊前 5 小時–前 1 小時＋沒賣出去向記錄
+-- 第 17 段：剩食時段改打烊前 5 小時–前 1 小時＋沒賣掉直接報廢記錄
 -- ============================================================
 -- ============================================================
--- 剩食時段改版＋沒賣出去向記錄（可重複執行；upgrade-all.sql 第 17 段已含本檔）
+-- 剩食時段改版＋沒賣掉直接報廢記錄（可重複執行；upgrade-all.sql 第 17 段已含本檔）
 -- 1) 剩食時段：各店打烊前 5 小時到打烊前 1 小時
 --    （21:00 打烊=16:00–20:00；17:30 打烊=12:30–16:30），
 --    消費者自選取餐時間且不得超過保存期限；時段結束前端直接下架。
--- 2) products 新增去向欄位：時段結束沒賣掉，店家記錄報廢/員工餐/捐贈，
+-- 2) products 新增報廢欄位：時段結束沒賣掉，店家直接報廢，
 --    報表依此計算報廢份數、報廢率與真正浪費 kg/碳排。
 -- ============================================================
 
 alter table public.products add column if not exists disposal_status text;
 alter table public.products add column if not exists disposal_qty int;
 alter table public.products add column if not exists disposed_at timestamptz;
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint
-     where conname = 'products_disposal_status_check'
-       and conrelid = 'public.products'::regclass
-  ) then
-    alter table public.products
-      add constraint products_disposal_status_check
-      check (disposal_status is null or disposal_status in ('scrap', 'donation', 'staff_meal'));
-  end if;
-end $$;
+-- 舊版其他去向紀錄統一改為報廢，限制收緊為只接受 scrap
+update public.products
+   set disposal_status = 'scrap'
+ where disposal_status is not null and disposal_status <> 'scrap';
+alter table public.products
+  drop constraint if exists products_disposal_status_check;
+alter table public.products
+  add constraint products_disposal_status_check
+  check (disposal_status is null or disposal_status = 'scrap');
 
 -- place_order 後端驗證同步新時段（其餘下單/折價券/保存期限邏輯不變）
 drop function if exists public.place_order(uuid, jsonb);
@@ -2469,3 +2470,77 @@ begin
                             'pickup_start_at', v_order.pickup_start_at,
                             'pickup_end_at', v_order.pickup_end_at);
 end $$;
+
+-- ============================================================
+-- 第 18 段：修正點數入帳冪等（掃 QR 只發一次點）
+-- ============================================================
+-- ============================================================
+-- 修正點數入帳冪等（可重複執行；upgrade-all.sql 第 18 段已含本檔）
+-- 問題：通知若顯示「目前共 N 點」，歷史通知會共用現在餘額而看似重複；
+--       前端已改為只顯示本筆 +N 點與來源。本檔再強化後端核銷：
+--       鎖定訂單列，且只在訂單第一次轉為 completed、points_earned 仍為 0
+--       時發點，兩台裝置同時掃 QR 也不會重複入帳。
+-- ============================================================
+
+alter table public.customer_points
+  add column if not exists lifetime_points int not null default 0 check (lifetime_points >= 0);
+
+create or replace function public.verify_pickup(p_order_id uuid, p_code text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_portions int;
+  v_points int;
+begin
+  -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+  if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
+  if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
+  if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
+  if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
+  if coalesce(v_order.points_earned, 0) > 0 then raise exception '訂單已完成'; end if;
+
+  select coalesce(sum(qty), 0) into v_portions
+    from public.order_items where order_id = p_order_id;
+  v_points := case when v_order.customer_id is null then 0 else v_portions * 10 end;
+
+  -- 條件式更新搶完成狀態：只有第一次轉 completed 且尚未發點才會成功。
+  update public.orders
+     set status = 'completed', completed_at = now(), points_earned = v_points
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
+  if not found then raise exception '訂單已完成'; end if;
+
+  if v_points > 0 then
+    insert into public.customer_points (customer_id, balance, lifetime_points)
+    values (v_order.customer_id, v_points, v_points)
+    on conflict (customer_id) do update
+      set balance = public.customer_points.balance + v_points,
+          lifetime_points = public.customer_points.lifetime_points + v_points,
+          updated_at = now();
+  end if;
+end $$;
+
+-- ============================================================
+-- 第 19 段：剩食去向只留直接報廢（舊紀錄統一轉報廢＋限制收緊）
+-- ============================================================
+-- ============================================================
+-- 剩食去向只留直接報廢（可重複執行；upgrade-all.sql 第 19 段已含本檔）
+-- 時段結束沒賣掉一律直接報廢，不再提供其他去向選項；
+-- 舊版其他去向紀錄統一改為報廢，報表只統計報廢份數/報廢率/真正浪費。
+-- ============================================================
+
+alter table public.products add column if not exists disposal_status text;
+alter table public.products add column if not exists disposal_qty int;
+alter table public.products add column if not exists disposed_at timestamptz;
+
+update public.products
+   set disposal_status = 'scrap'
+ where disposal_status is not null and disposal_status <> 'scrap';
+
+alter table public.products
+  drop constraint if exists products_disposal_status_check;
+alter table public.products
+  add constraint products_disposal_status_check
+  check (disposal_status is null or disposal_status = 'scrap');

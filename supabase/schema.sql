@@ -43,9 +43,9 @@ create table if not exists public.products (
   allergens text not null default '',    -- 過敏原
   serving text not null default '',      -- 份量
   calories int,                          -- 熱量 kcal（估算）
-  disposal_status text check (disposal_status is null or disposal_status in ('scrap','donation','staff_meal')), -- 沒賣出去向
-  disposal_qty int,                      -- 去向記錄份數（報廢量計算）
-  disposed_at timestamptz,               -- 去向記錄時間
+  disposal_status text check (disposal_status is null or disposal_status = 'scrap'), -- 沒賣掉直接報廢
+  disposal_qty int,                      -- 報廢記錄份數（報廢量計算）
+  disposed_at timestamptz,               -- 報廢記錄時間
   created_at timestamptz not null default now()
 );
 -- 已有資料庫補欄位（重跑 schema 也安全）
@@ -501,7 +501,8 @@ declare
   v_portions int;
   v_points int;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
   if v_order.pickup_code <> p_code then raise exception 'QR Code 驗證不正確'; end if;
@@ -515,7 +516,8 @@ begin
   -- 條件式更新搶完成狀態，兩邊同時核銷也只會發一次點
   update public.orders
      set status = 'completed', completed_at = now(), points_earned = v_points
-   where id = p_order_id and status not in ('completed', 'cancelled');
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
   if not found then raise exception '訂單已完成'; end if;
 
   if v_points > 0 then

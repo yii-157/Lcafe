@@ -33,9 +33,9 @@ export interface Product {
   ingredients?: string | null; // 成分（舊資料可能沒有，前端依分類給預設提示）
   allergens?: string | null; // 過敏原
   calories?: number | null; // 熱量 kcal（估算）
-  disposal_status?: 'scrap' | 'donation' | 'staff_meal' | null; // 沒賣出去向：報廢/捐贈/員工餐
-  disposal_qty?: number | null; // 去向記錄份數
-  disposed_at?: string | null; // 去向記錄時間
+  disposal_status?: 'scrap' | null; // 沒賣出去向：只留直接報廢
+  disposal_qty?: number | null; // 報廢記錄份數
+  disposed_at?: string | null; // 報廢記錄時間
   created_at: string;
 }
 

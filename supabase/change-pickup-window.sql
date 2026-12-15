@@ -3,25 +3,22 @@
 -- 1) 剩食時段：各店打烊前 5 小時到打烊前 1 小時
 --    （21:00 打烊=16:00–20:00；17:30 打烊=12:30–16:30），
 --    消費者自選取餐時間且不得超過保存期限；時段結束前端直接下架。
--- 2) products 新增去向欄位：時段結束沒賣掉，店家記錄報廢/員工餐/捐贈，
+-- 2) products 新增報廢欄位：時段結束沒賣掉，店家直接報廢，
 --    報表依此計算報廢份數、報廢率與真正浪費 kg/碳排。
 -- ============================================================
 
 alter table public.products add column if not exists disposal_status text;
 alter table public.products add column if not exists disposal_qty int;
 alter table public.products add column if not exists disposed_at timestamptz;
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint
-     where conname = 'products_disposal_status_check'
-       and conrelid = 'public.products'::regclass
-  ) then
-    alter table public.products
-      add constraint products_disposal_status_check
-      check (disposal_status is null or disposal_status in ('scrap', 'donation', 'staff_meal'));
-  end if;
-end $$;
+-- 舊版其他去向紀錄統一改為報廢，限制收緊為只接受 scrap
+update public.products
+   set disposal_status = 'scrap'
+ where disposal_status is not null and disposal_status <> 'scrap';
+alter table public.products
+  drop constraint if exists products_disposal_status_check;
+alter table public.products
+  add constraint products_disposal_status_check
+  check (disposal_status is null or disposal_status = 'scrap');
 
 -- place_order 後端驗證同步新時段（其餘下單/折價券/保存期限邏輯不變）
 drop function if exists public.place_order(uuid, jsonb);

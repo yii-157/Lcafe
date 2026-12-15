@@ -340,7 +340,7 @@ export default function CustomerApp() {
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
           id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
-          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・目前共 ${points} 點`,
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・完成取貨入帳`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
         });
       }
@@ -386,11 +386,13 @@ export default function CustomerApp() {
         }
       }
     }
-    return list
+    // 同一事件只通知一次，避免即時同步或重複訂單列造成重複通知。
+    const unique = [...new Map(list.map((n) => [n.id, n])).values()];
+    return unique
       .sort((a, b) => a.priority - b.priority || b.at - a.at)
       .slice(0, 30);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, orders, storeById, products, points, taskClaims, coupons, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);
+  }, [profile, orders, storeById, products, taskClaims, coupons, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);
   const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
   function saveReadIds(next: Set<string>) {
     setReadNotificationIds(next);

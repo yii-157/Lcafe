@@ -4,8 +4,9 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, COEFFICIENTS, CO2_PER_TREE_YEAR, DEFAULT_COEF, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store, effectiveStatus, isActiveOrder, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   expiryFromChoice, expiryInfo, impactFromOrders, nt, oneDecimal,
-  orderPickupInfo, orderTaipeiDate, productPickupRange, productUnavailableReason,
-  ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, weeklyTrendFromRows,
+  orderPickupInfo, orderTaipeiDate, pickupWindowEnd, pickupWindowStart,
+  productPickupRange, productUnavailableReason,
+  ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
@@ -26,9 +27,9 @@ const QUICK_TEMPLATES: QuickTemplate[] = [
   { name: '原味貝果', category: '麵包糕點', description: '今日現烤，售完為止', original_price: 75,
     ingredients: '麵粉、水、酵母、糖、鹽', allergens: '麩質', calories: 280, shelfLife: 'closing' },
   { name: '火腿起司三明治', category: '輕食三明治', description: '今日現做，請於保存期限內取餐', original_price: 125,
-    ingredients: '吐司、火腿、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 420, shelfLife: 'today18' },
+    ingredients: '吐司、火腿、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 420, shelfLife: 'windowEnd' },
   { name: '燻雞起司貝果', category: '輕食三明治', description: '今日現做，請於保存期限內取餐', original_price: 120,
-    ingredients: '貝果、燻雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 460, shelfLife: 'today18' },
+    ingredients: '貝果、燻雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 460, shelfLife: 'windowEnd' },
   { name: '法式千層蛋糕', category: '甜點蛋糕', description: '今日甜點，售完為止', original_price: 120,
     ingredients: '麵粉、雞蛋、奶油、牛奶、糖、香草', allergens: '麩質、蛋、奶', calories: 350, shelfLife: 'closing' },
   { name: '提拉米蘇', category: '甜點蛋糕', description: '今日甜點，售完為止', original_price: 140,
@@ -114,16 +115,55 @@ function rescueFromOriginal(original: number, ratio = 0.6): number {
   return Math.max(0, Math.round((original * ratio) / 5) * 5);
 }
 
-/** 依分類給合理保存期限；惜食只賣當天，最晚只選到今日打烊前，不順延明日。 */
+/** 短保存品項（三明治等夾餡即食）：保存期限不得超過該店剩食時段結束（打烊前 1 小時）。 */
+function isShortShelfCategory(category: string): boolean {
+  return category === '輕食三明治';
+}
+function closingLabel(closingTime = '22:00'): string {
+  return closingTime.slice(0, 5);
+}
+function storeWindowLabel(closingTime = '22:00'): string {
+  const today = taipeiDateStr();
+  return `${taipeiTimeLabel(pickupWindowStart(today, closingTime))}–${taipeiTimeLabel(pickupWindowEnd(today, closingTime))}`;
+}
+/** 某保存選項在某店是否可用：今日、未過期、至少留一個可選取餐時段；短保存品項不超過時段結束。 */
+function shelfChoiceAllowed(choice: ShelfLifeChoice, category: string, closingTime = '22:00'): boolean {
+  const expiresAt = new Date(expiryFromChoice(choice, closingTime));
+  if (expiresAt.getTime() <= Date.now()) return false;
+  if (taipeiDateStr(expiresAt) !== taipeiDateStr()) return false;
+  if (isShortShelfCategory(category)
+    && expiresAt.getTime() > pickupWindowEnd(taipeiDateStr(), closingTime).getTime()) return false;
+  const range = productPickupRange(
+    { expires_at: expiresAt.toISOString() } as Product, { closing_time: closingTime } as Store);
+  return range.available;
+}
+function shelfChoiceLabel(choice: ShelfLifeChoice, closingTime = '22:00'): string {
+  const expiry = taipeiTimeLabel(new Date(expiryFromChoice(choice, closingTime)));
+  if (choice === 'windowEnd') return `時段結束 ${expiry} 前`;
+  if (choice === 'closing') return `打烊 ${closingLabel(closingTime)} 前`;
+  if (choice === '2h') return `2 小時內（${expiry}）`;
+  if (choice === '4h') return `4 小時內（${expiry}）`;
+  return `今日 ${expiry} 前`;
+}
+/**
+ * 依門市打烊時間＋分類給保存期限預設值；惜食只賣當天，不順延明日。
+ * 三明治等短保存品項預設到該店剩食時段結束（打烊前 1 小時），
+ * 不再固定 18:00——17:30 打烊的店會自動變 16:30，21:00 打烊變 20:00。
+ * 記住的上次選項若不合這家店（超過時段結束／已過／留不到取餐時段）就不用，改回分類預設。
+ */
 function defaultShelfLife(category: string, closingTime = '22:00', preferred?: ShelfLifeChoice): ShelfLifeChoice {
-  const first = preferred ?? (category === '輕食三明治' ? 'today18' : 'closing');
-  const candidates = [...new Set<ShelfLifeChoice>([first, 'today20', 'closing'])];
+  const short = isShortShelfCategory(category);
+  const fallback: ShelfLifeChoice = short ? 'windowEnd' : 'closing';
+  const normalized = preferred === 'tomorrow' ? fallback : preferred;
+  const candidates = [...new Set<ShelfLifeChoice>([
+    ...(normalized ? [normalized] : []), fallback,
+    ...(short ? [] : ['windowEnd' as ShelfLifeChoice]),
+  ])];
   for (const choice of candidates) {
-    const expires_at = expiryFromChoice(choice, closingTime);
-    const range = productPickupRange({ expires_at } as Product, { closing_time: closingTime } as Store);
-    if (range.available) return choice;
+    if (shelfChoiceAllowed(choice, category, closingTime)) return choice;
   }
-  return 'closing';
+  // 時段已結束等情況：回分類預設，讓預覽正確顯示已結束，不偷偷跳到別的時間
+  return fallback;
 }
 const TABS: { id: Tab; label: string; short: string; icon: () => JSX.Element }[] = [
   { id: 'overview', label: '總覽', short: '總覽', icon: () => <HomeIcon /> },
@@ -259,16 +299,8 @@ export default function MerchantApp() {
         {tab === 'overview' && (
           <>
             <h2 className="admin-title">總覽</h2>
-            {unavailable.length > 0 && (
-              <div className="alert-banner unavailable-banner" role="alert">
-                有 {unavailable.length} 項商品消費者買不到，消費者端看不到：
-                {unavailable.slice(0, 6).map((x) =>
-                  `${x.name}（${productUnavailableReason(x, storeById[x.store_id])}）`).join('、')}
-                {unavailable.length > 4 ? ` 等 ${unavailable.length} 項` : ''}。
-                請到商品管理補貨、調整保存時限或下架。
-                <button className="ghost" style={{ marginLeft: 10 }} onClick={() => setTab('products')}>去處理</button>
-              </div>
-            )}
+            <UnavailableBanner items={unavailable} storeById={storeById}
+              action={<button type="button" className="ghost unavailable-toggle" onClick={() => setTab('products')}>去處理</button>} />
             <PickupQrPanel orders={orders} stores={stores} products={products} refresh={data.refresh} storeFilter={storeFilter} />
             <div className="kpis" style={{ marginTop: 16 }}>
               <div className="card kpi"><div className="kpi-label">今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
@@ -345,13 +377,54 @@ function waitingCounts(orders: Order[]): Record<string, number> {
 }
 
 /** 選擇分店：全台門市多，改縣市＋關鍵字搜尋（結果上限 30 家），徽章數字由各頁傳入 */
+
+/** 消費者買不到警示：平常只顯示數量，點開才看清單，避免長條文字佔滿畫面。 */
+function UnavailableBanner({ items, storeById, action }: {
+  items: Product[];
+  storeById: Record<string, Store>;
+  action?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) return null;
+  const reasonCounts = new Map<string, number>();
+  for (const item of items) {
+    const reason = productUnavailableReason(item, storeById[item.store_id]) ?? '消費者看不到';
+    reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+  }
+  return (
+    <div className="alert-banner unavailable-banner" role="alert">
+      <div className="unavailable-summary">
+        <strong>⚠ {items.length} 項消費者買不到</strong>
+        <span className="unavailable-reasons">
+          {[...reasonCounts].map(([reason, count]) => `${reason} ${count}`).join('・')}
+        </span>
+        <span className="unavailable-actions-row">
+          <button type="button" className="ghost unavailable-toggle" aria-expanded={open}
+            onClick={() => setOpen(!open)}>{open ? '收起' : '查看清單'}</button>
+          {action}
+        </span>
+      </div>
+      {open && (
+        <ul className="unavailable-list">
+          {items.map((item) => (
+            <li key={item.id}>
+              <strong>{item.name}</strong>
+              <span>{storeShortName(storeById[item.store_id]?.name)}・{productUnavailableReason(item, storeById[item.store_id])}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const StoreChips = memo(function StoreChips({ stores, value, onChange, counts }: {
   stores: Store[];
   value: 'all' | string; onChange: (v: 'all' | string) => void;
   counts?: Record<string, number>;
 }) {
   return (
-    <div style={{ marginTop: 10, maxWidth: 460 }}>
+    <div className="admin-store-filter">
       <StoreSearchSelect stores={stores} value={value} allowAll counts={counts}
         label="選擇分店" onChange={(v) => onChange(v as 'all' | string)} />
     </div>
@@ -758,8 +831,10 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   const [relisting, setRelisting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [formError, setFormError] = useState('');
+  const [timeHint, setTimeHint] = useState('');
   const [saving, setSaving] = useState(false);
   const formRef = useRef<HTMLElement | null>(null);
+  const shelfSyncedStoreRef = useRef('');
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -784,9 +859,22 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   const remainPortions = remaining.reduce((s, p) => s + p.stock, 0);
   const remainOriginal = remaining.reduce((s, p) => s + p.original_price * p.stock, 0);
   const remainRescue = remaining.reduce((s, p) => s + p.rescue_price * p.stock, 0);
+  /** 切換上架門市：保存期限與剩食時段依新門市打烊時間即時重算，並提示店員。 */
+  const changeFormStore = (storeId: string) => {
+    const store = storeById[storeId];
+    const closing = store?.closing_time ?? '22:00';
+    const preferred = form.shelfLife === 'keep' ? undefined : form.shelfLife;
+    const shelfLife = defaultShelfLife(form.category, closing, preferred);
+    shelfSyncedStoreRef.current = storeId;
+    setForm({ ...form, store_id: storeId, shelfLife });
+    if (store) {
+      setTimeHint(`已依${storeShortName(store.name)} ${closingLabel(closing)} 打烊重算：`
+        + `剩食時段 ${storeWindowLabel(closing)}，保存期限改為「${shelfChoiceLabel(shelfLife, closing)}」。`);
+    }
+  };
   const pickStore = (v: 'all' | string) => {
     setStoreFilter(v);
-    if (v !== 'all' && !form.id) setForm({ ...form, store_id: v });
+    if (v !== 'all' && !form.id) changeFormStore(v);
   };
   const recentProducts = [...products].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const branchRecentProducts = storeFilter === 'all'
@@ -801,6 +889,20 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     // 只在昨日商品切換時帶入預設份數，店員手動調整後不要被覆蓋
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yesterdayProduct?.id]);
+  // 門市資料晚載入時，表單預設門市／保存期限要補依該店打烊時間重算一次
+  useEffect(() => {
+    if (form.id || stores.length === 0) return;
+    const storeId = form.store_id && storeById[form.store_id] ? form.store_id : defaultAddStoreId;
+    if (!storeId || shelfSyncedStoreRef.current === storeId) return;
+    shelfSyncedStoreRef.current = storeId;
+    const closing = storeById[storeId]?.closing_time;
+    setForm((prev) => prev.id ? prev : {
+      ...prev, store_id: storeId,
+      shelfLife: defaultShelfLife(prev.category, closing,
+        prev.shelfLife === 'keep' ? listingPrefs.shelfLife : prev.shelfLife),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stores.length, form.store_id, form.id]);
 
   const rememberListing = (next: typeof form) => {
     if (next.id || next.shelfLife === 'keep') return;
@@ -816,6 +918,12 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     setAllergenSelection(parsed.selected);
     setAllergenOther(parsed.other);
     setForm({ ...next, allergens: composeAllergens(parsed.selected, parsed.other) });
+    const nextStore = storeById[next.store_id];
+    setTimeHint(nextStore && next.shelfLife !== 'keep'
+      ? `${storeShortName(nextStore.name)} ${closingLabel(nextStore.closing_time)} 打烊，`
+        + `剩食時段 ${storeWindowLabel(nextStore.closing_time)}，`
+        + `保存期限「${shelfChoiceLabel(next.shelfLife, nextStore.closing_time)}」。`
+      : '');
     setFormError('');
     setDetailsOpen(Boolean(next.id));
     setShowForm(true);
@@ -881,7 +989,12 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     const p = yesterdayProduct;
     const storeId = storeFilter !== 'all' ? storeFilter : (form.store_id || p.store_id || defaultAddStoreId);
     const stock = Math.max(1, Math.floor(yesterdayStock) || 1);
-    const shelfLife = defaultShelfLife(p.category, storeById[storeId]?.closing_time, listingPrefs.shelfLife);
+    const closing = storeById[storeId]?.closing_time ?? '22:00';
+    const shelfLife = defaultShelfLife(p.category, closing, listingPrefs.shelfLife);
+    if (!shelfChoiceAllowed(shelfLife, p.category, closing)) {
+      setNotice(`無法再上架：${storeShortName(storeById[storeId]?.name)}剩食時段 ${storeWindowLabel(closing)} 已結束或留不到取餐時間，請換門市或明天再上架。`);
+      return;
+    }
     setRelisting(true);
     const payload: Record<string, unknown> = {
       store_id: storeId, name: p.name, category: p.category, description: p.description,
@@ -922,10 +1035,28 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       return fail('儲存失敗：價格、份數、熱量請填 0 以上的數字，不要留空。');
     }
     if (!Number.isInteger(stock)) return fail('儲存失敗：可賣份數請填整數。');
-    if (form.shelfLife !== 'keep') {
-      const expiry = new Date(expiryFromChoice(form.shelfLife, storeById[form.store_id]?.closing_time ?? '22:00'));
+    {
+      const store = storeById[form.store_id];
+      const closingTime = store?.closing_time ?? '22:00';
+      const expiryIso = form.shelfLife === 'keep'
+        ? (form.existingExpiresAt || expiryFromChoice('closing', closingTime))
+        : expiryFromChoice(form.shelfLife, closingTime);
+      const expiry = new Date(expiryIso);
+      const windowEnd = pickupWindowEnd(taipeiDateStr(), closingTime);
       if (expiry.getTime() <= Date.now()) {
         return fail('儲存失敗：選的保存時限已經過了，請改選較晚的時段。');
+      }
+      if (taipeiDateStr(expiry) !== taipeiDateStr()) {
+        return fail('儲存失敗：惜食只賣當天，保存期限不能是明日，請改選今日時段。');
+      }
+      if (isShortShelfCategory(form.category) && expiry.getTime() > windowEnd.getTime()) {
+        return fail(`儲存失敗：${form.category}保存期限不能超過${storeShortName(store?.name)}剩食時段結束 ${taipeiTimeLabel(windowEnd)}，請改選「時段結束 ${taipeiTimeLabel(windowEnd)} 前」。`);
+      }
+      const range = productPickupRange({ expires_at: expiryIso } as Product, store);
+      if (stock > 0 && !range.available) {
+        return fail(range.reason === 'too-early'
+          ? `儲存失敗：保存期限早於${storeShortName(store?.name)}剩食時段開始 ${taipeiTimeLabel(pickupWindowStart(taipeiDateStr(), closingTime))}，消費者會看不到，請改選較晚的保存時限。`
+          : `儲存失敗：${storeShortName(store?.name)}剩食時段 ${storeWindowLabel(closingTime)} 已結束，消費者會看不到，請換門市或記錄去向。`);
       }
     }
     setSaving(true);
@@ -992,13 +1123,12 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     await refresh();
   }
 
-  /** 剩食時段結束沒賣掉：記錄去向（報廢/員工餐/捐贈），份數歸零並下架，報表依此計算報廢量。 */
-  async function disposeProduct(p: Product, status: 'scrap' | 'donation' | 'staff_meal') {
+  /** 剩食時段結束沒賣掉：直接報廢，份數歸零並下架，報表依此計算報廢量。 */
+  async function disposeProduct(p: Product) {
     if (!supabase || p.stock <= 0) return;
-    const label = status === 'scrap' ? '報廢' : status === 'donation' ? '捐贈' : '員工餐';
     const patch = {
       stock: 0, is_on_shelf: false,
-      disposal_status: status, disposal_qty: p.stock,
+      disposal_status: 'scrap', disposal_qty: p.stock,
       disposed_at: new Date().toISOString(),
     } as Partial<Product>;
     const { data, error } = await supabase.from('products').update(patch).eq('id', p.id).select('id');
@@ -1008,10 +1138,10 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
         .update({ stock: 0, is_on_shelf: false }).eq('id', p.id).select('id');
       setNotice(fb.error
         ? `操作失敗：${fb.error.message}`
-        : `「${p.name}」已下架（${label} ${p.stock} 份未記錄：請先在 Supabase 跑 upgrade-all.sql）`);
+        : `「${p.name}」已下架（報廢 ${p.stock} 份未記錄：請先在 Supabase 跑 upgrade-all.sql）`);
     } else if (error) setNotice(`操作失敗：${error.message}`);
     else if (!data || data.length === 0) setNotice('操作失敗：沒有更新到商品，可能是帳號沒有這家門市的管理權限。');
-    else setNotice(`「${p.name}」${p.stock} 份已記錄${label}`);
+    else setNotice(`「${p.name}」${p.stock} 份已直接報廢`);
     await refresh();
   }
 
@@ -1019,13 +1149,31 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
     ? Math.round((1 - form.rescue_price / form.original_price) * 100) : 0;
   const actualFold = form.original_price > 0
     ? Math.round((form.rescue_price / form.original_price) * 100) / 10 : 0;
-  const shelfOptions: { value: ShelfLifeChoice | 'keep'; label: string }[] = [
-    ...(form.id ? [{ value: 'keep' as const, label: '不變' }] : []),
-    { value: 'today18', label: '今日 18:00 前' },
-    { value: 'today20', label: '今日 20:00 前' },
-    { value: 'closing', label: '今日打烊前' },
-    { value: '2h', label: '2 小時內' },
-    { value: '4h', label: '4 小時內' },
+  const formStore = storeById[form.store_id];
+  const formClosing = formStore?.closing_time ?? '22:00';
+  const shelfOptions: { value: ShelfLifeChoice | 'keep'; label: string; disabled?: boolean; title?: string }[] = [
+    ...(form.id ? [{
+      value: 'keep' as const,
+      label: form.existingExpiresAt
+        ? `不變（${taipeiTimeLabel(new Date(form.existingExpiresAt))}）` : '不變',
+    }] : []),
+    ...(['windowEnd', 'today18', 'today20', 'closing', '2h', '4h'] as ShelfLifeChoice[])
+      .map((value) => {
+        const expiry = new Date(expiryFromChoice(value, formClosing));
+        const allowed = shelfChoiceAllowed(value, form.category, formClosing);
+        const windowEnd = pickupWindowEnd(taipeiDateStr(), formClosing);
+        return {
+          value,
+          label: shelfChoiceLabel(value, formClosing),
+          disabled: !allowed,
+          title: allowed ? undefined
+            : isShortShelfCategory(form.category) && expiry.getTime() > windowEnd.getTime()
+              ? `${form.category}不能超過剩食時段結束 ${taipeiTimeLabel(windowEnd)}`
+              : expiry.getTime() <= Date.now() ? '這個時間已過'
+                : taipeiDateStr(expiry) !== taipeiDateStr() ? '惜食只賣當天'
+                  : '留不到可選取餐時段',
+        };
+      }),
   ];
 
   return (
@@ -1105,10 +1253,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
               onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="點上方模板或自己填" /></div>
           <div><label>門市（記住上次）</label>
             <StoreSearchSelect stores={stores} value={form.store_id} label="選擇上架門市"
-              onChange={(v) => setForm({ ...form, store_id: v,
-                shelfLife: form.id ? form.shelfLife
-                  : defaultShelfLife(form.category, storeById[v]?.closing_time,
-                    form.shelfLife === 'keep' ? listingPrefs.shelfLife : form.shelfLife) })} /></div>
+              onChange={changeFormStore} /></div>
         </div>
 
         <div className="quick-label" style={{ marginTop: 16 }}>分類</div>
@@ -1116,9 +1261,13 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
           {CATEGORIES.map((c) => (
             <button key={c} type="button" aria-pressed={form.category === c}
               className={`quick-category ${form.category === c ? 'on' : ''}`}
-              onClick={() => setForm({ ...form, category: c,
-                shelfLife: form.id ? form.shelfLife
-                  : defaultShelfLife(c, storeById[form.store_id]?.closing_time) })}>
+              onClick={() => {
+                const shelfLife = defaultShelfLife(c, formClosing,
+                  form.shelfLife === 'keep' ? undefined : form.shelfLife);
+                setForm({ ...form, category: c, shelfLife });
+                setTimeHint(`已依${storeShortName(formStore?.name)} ${closingLabel(formClosing)} 打烊重算：`
+                  + `剩食時段 ${storeWindowLabel(formClosing)}，保存期限「${shelfChoiceLabel(shelfLife, formClosing)}」。`);
+              }}>
               <span className="quick-category-art"><ProductIllustration category={c} /></span>
               <span>{c}</span>
             </button>
@@ -1190,18 +1339,14 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
             </div>
           </div>
           <div>
-            <div className="quick-label">保存期限（已預設）</div>
+            <div className="quick-label">保存期限（依{storeShortName(formStore?.name)} {closingLabel(formClosing)} 打烊預設）</div>
             <div className="quick-shelf-grid" role="group" aria-label="選擇保存期限">
-              {shelfOptions.map((o) => {
-                const disabled = o.value !== 'keep'
-                  && new Date(expiryFromChoice(o.value, storeById[form.store_id]?.closing_time ?? '22:00')).getTime() <= Date.now();
-                return (
-                  <button key={o.value} type="button" disabled={disabled}
-                    aria-pressed={form.shelfLife === o.value}
-                    className={`quick-shelf-btn ${form.shelfLife === o.value ? 'on' : ''}`}
-                    onClick={() => setForm({ ...form, shelfLife: o.value })}>{o.label}</button>
-                );
-              })}
+              {shelfOptions.map((o) => (
+                <button key={o.value} type="button" disabled={o.disabled} title={o.title}
+                  aria-pressed={form.shelfLife === o.value}
+                  className={`quick-shelf-btn ${form.shelfLife === o.value ? 'on' : ''}`}
+                  onClick={() => setForm({ ...form, shelfLife: o.value })}>{o.label}</button>
+              ))}
             </div>
           </div>
         </div>
@@ -1212,19 +1357,29 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
             ? (form.existingExpiresAt || expiryFromChoice('closing', closing))
             : expiryFromChoice(form.shelfLife, closing);
           const preview = productPickupRange({ expires_at: expiryIso } as Product, store);
-          const expired = new Date(expiryIso).getTime() <= Date.now();
+          const expiry = new Date(expiryIso);
+          const expired = expiry.getTime() <= Date.now();
+          const windowEnd = pickupWindowEnd(taipeiDateStr(), closing);
+          const shortExceeds = isShortShelfCategory(form.category) && expiry.getTime() > windowEnd.getTime();
+          const prefix = `${storeShortName(store?.name)} ${closingLabel(closing)} 打烊｜剩食 ${storeWindowLabel(closing)}｜保存至 ${taipeiTimeLabel(expiry)}。`;
           return (
-            <p className={`shelf-preview ${expired || !preview.available ? 'expired' : ''}`} role="status">
-              {expired
-                ? '這個保存時限已經過了，消費者會看不到，請改選較晚時段。'
-                : preview.reason === 'too-early'
-                  ? `保存期限早於剩食時段開始（${closing} 打烊前 5 小時），賣不了，消費者會看不到，請改選較晚的保存時限。`
-                  : preview.reason === 'not-today'
-                    ? '保存期限不是今日，惜食只賣當天、不能預約明日，消費者會看不到。'
-                    : preview.reason === 'no-slot'
-                      ? '剩食時段已結束，商品會直接下架，消費者看不到；沒賣掉請記錄報廢／員工餐／捐贈。'
-                    : `客人可在 ${preview.info?.dateLabel} ${preview.info?.windowLabel} 選取餐時間（不晚於保存期限）。`}
-            </p>
+            <>
+              {timeHint && <p className="shelf-preview" role="status">{timeHint}</p>}
+              <p className={`shelf-preview ${expired || shortExceeds || !preview.available ? 'expired' : ''}`} role="status">
+                {prefix}
+                {expired
+                  ? '這個保存時限已經過了，消費者會看不到，請改選較晚時段。'
+                  : shortExceeds
+                    ? `${form.category}保存期限不能超過時段結束 ${taipeiTimeLabel(windowEnd)}，請改選「時段結束 ${taipeiTimeLabel(windowEnd)} 前」。`
+                    : preview.reason === 'too-early'
+                      ? `保存期限早於剩食時段開始 ${taipeiTimeLabel(pickupWindowStart(taipeiDateStr(), closing))}，賣不了，消費者會看不到，請改選較晚的保存時限。`
+                      : preview.reason === 'not-today'
+                        ? '保存期限不是今日，惜食只賣當天、不能預約明日，消費者會看不到。'
+                        : preview.reason === 'no-slot'
+                          ? '剩食時段已結束，商品會直接下架，消費者看不到；沒賣掉請直接報廢。'
+                          : `客人可在 ${preview.info?.dateLabel} ${preview.info?.windowLabel} 選取餐時間（不晚於保存期限）。`}
+              </p>
+            </>
           );
         })()}
 
@@ -1286,14 +1441,8 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       </section>
       )}
 
-      {unavailableInBranch.length > 0 && (
-        <div className="alert-banner unavailable-banner" role="alert">
-          {unavailableInBranch.length} 項消費者買不到，消費者端不顯示：
-          {unavailableInBranch.map((x) =>
-            `${x.name}（${productUnavailableReason(x, storeById[x.store_id])}）`).join('、')}。
-          時段結束沒賣掉的請記錄報廢／員工餐／捐贈；其他請補貨、調整保存時限或下架。
-        </div>
-      )}
+      <UnavailableBanner items={unavailableInBranch} storeById={storeById} />
+      <div className="product-filter-bar">
       <StoreChips stores={stores} value={storeFilter} onChange={pickStore} counts={productCounts} />
       <div className="chips category-chips" role="group" aria-label="選擇分類">
         {(['all', ...CATEGORIES] as const).map((c) => (
@@ -1304,8 +1453,9 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
           </button>
         ))}
       </div>
+      </div>
 
-      <div className="row" style={{ marginBottom: 12 }}>
+      <div className="row product-search-row">
         <input style={{ flex: 2 }} placeholder="搜尋商品" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select style={{ flex: 1, minWidth: 140 }} value={sort} aria-label="商品排序"
           onChange={(e) => setSort(e.target.value as typeof sort)}>
@@ -1368,17 +1518,14 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
                   };
                   if (ended && p.stock > 0) {
                     return (
-                      <div className="clearance-actions unavailable-actions">
-                        <span>剩食時段已結束・前端已下架，還剩 {p.stock} 份，請記錄去向：</span>
-                        <button type="button" className="clearance-btn" onClick={() => disposeProduct(p, 'scrap')}>🗑 報廢</button>
-                        <button type="button" className="clearance-btn blind" onClick={() => disposeProduct(p, 'staff_meal')}>🍱 員工餐</button>
-                        <button type="button" className="clearance-btn blind" onClick={() => disposeProduct(p, 'donation')}>🤝 捐贈</button>
+                      <div className="clearance-actions unavailable-actions disposal-actions">
+                        <span>時段結束・剩 {p.stock} 份・直接報廢</span>
+                        <button type="button" className="clearance-btn" onClick={() => disposeProduct(p)}>🗑 記錄報廢</button>
                       </div>
                     );
                   }
                   return (
-                    <div className="clearance-actions unavailable-actions">
-                      <span>{unavailableReason}，降價也顯示不了</span>
+                    <div className="clearance-actions unavailable-actions fix-actions">
                       <button type="button" className="clearance-btn" onClick={openEdit}>{editLabel}</button>
                       <button type="button" className="clearance-btn blind"
                         onClick={() => patchProduct(p, { is_on_shelf: false },
@@ -1478,7 +1625,7 @@ interface ReportStoreAgg {
   impact: ReportImpact; monthImpact: ReportImpact;
   monthOriginal: number; monthPromo: number; scrapLoss: number;
   monthListed: number; monthSold: number;
-  monthScrap: number; monthDonation: number; monthStaffMeal: number;
+  monthScrap: number;
   monthWasteKg: number; monthWasteCo2Kg: number;
   daily7Listed: number; daily7Sold: number;
   range7: ReportRangeAgg; range30: ReportRangeAgg;
@@ -1521,7 +1668,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     id, name, active: id === 'all',
     impact: emptyImpact(), monthImpact: emptyImpact(),
     monthOriginal: 0, monthPromo: 0, scrapLoss: 0,
-    monthListed: 0, monthSold: 0, monthScrap: 0, monthDonation: 0, monthStaffMeal: 0,
+    monthListed: 0, monthSold: 0, monthScrap: 0,
     monthWasteKg: 0, monthWasteCo2Kg: 0, daily7Listed: 0, daily7Sold: 0,
     range7: emptyRangeAgg(), range30: emptyRangeAgg(),
     stockByCategory: new Map(), leftover: [], trendByDate: new Map(),
@@ -1602,18 +1749,15 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     if (!hot || prod.sold_count > hot.sold_count) hot = prod;
     const agg = getAgg(prod.store_id);
     agg.active = true;
-    // 沒賣出去向（本月）：報廢才算真正浪費；捐贈/員工餐不算浪費
-    if (prod.disposal_status && (prod.disposal_qty ?? 0) > 0 && prod.disposed_at
+    // 沒賣掉直接報廢（本月）：報廢份數計入真正浪費
+    if (prod.disposal_status === 'scrap' && (prod.disposal_qty ?? 0) > 0 && prod.disposed_at
       && taipeiDateStr(new Date(prod.disposed_at)).startsWith(ym)) {
       const qty = prod.disposal_qty ?? 0;
       const coef = COEFFICIENTS[prod.category] ?? DEFAULT_COEF;
       for (const target of [all, agg]) {
-        if (prod.disposal_status === 'scrap') {
-          target.monthScrap += qty;
-          target.monthWasteKg += coef.foodKg * qty;
-          target.monthWasteCo2Kg += coef.co2Kg * qty;
-        } else if (prod.disposal_status === 'donation') target.monthDonation += qty;
-        else target.monthStaffMeal += qty;
+        target.monthScrap += qty;
+        target.monthWasteKg += coef.foodKg * qty;
+        target.monthWasteCo2Kg += coef.co2Kg * qty;
       }
     }
     if (!prod.is_on_shelf) continue;
@@ -1985,15 +2129,13 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingTop,
         <div className="boss-kpi money"><span>💰 報廢挽回</span><strong>{nt(agg.monthPromo)}</strong><small>促銷收入</small></div>
       </div>
 
-      <div className="boss-kpis" aria-label="本月沒賣出去向">
+      <div className="boss-kpis disposal-kpis" aria-label="本月報廢統計">
         <div className="boss-kpi"><span>🗑 報廢</span><strong>{agg.monthScrap}</strong><small>份</small></div>
         <div className="boss-kpi"><span>📉 報廢率</span><strong>{agg.monthListed ? Math.round((agg.monthScrap / agg.monthListed) * 100) : 0}%</strong><small>本月上架</small></div>
-        <div className="boss-kpi"><span>🤝 捐贈</span><strong>{agg.monthDonation}</strong><small>份</small></div>
-        <div className="boss-kpi"><span>🍱 員工餐</span><strong>{agg.monthStaffMeal}</strong><small>份</small></div>
         <div className="boss-kpi"><span>🗑 真正浪費</span><strong>{oneDecimal(agg.monthWasteKg)}</strong><small>kg</small></div>
         <div className="boss-kpi"><span>🏭 浪費碳排</span><strong>{oneDecimal(agg.monthWasteCo2Kg)}</strong><small>kg CO₂e</small></div>
       </div>
-      <p className="boss-goal-note">沒賣掉去向依店家記錄計算；只有報廢算真正浪費，捐贈與員工餐不算。</p>
+      <p className="boss-goal-note">沒賣掉直接報廢，依店家報廢記錄計算真正浪費。</p>
 
       <div className="boss-grid">
         <section className="boss-panel">
