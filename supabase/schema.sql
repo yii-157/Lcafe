@@ -118,7 +118,7 @@ create table if not exists public.daily_listings (
   listing_date date not null,
   listed_count int not null default 0,
   sold_count int not null default 0,
-  is_demo boolean not null default false,  -- 示範趨勢列標記（只種 3 家示範門市）
+  is_demo boolean not null default false,  -- 示範趨勢列標記（只種 10 家台中示範門市）
   unique (store_id, listing_date)
 );
 

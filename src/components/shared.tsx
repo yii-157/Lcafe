@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
@@ -192,6 +192,24 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
   const [open, setOpen] = useState(false);
   const [city, setCity] = useState('all');
   const [query, setQuery] = useState('');
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const [panelStyle, setPanelStyle] = useState<CSSProperties | undefined>(undefined);
+  // 面板寬度比按鈕寬，靠右對齊時在左側位置會被切掉（店名只剩尾字）：
+  // 開啟時量按鈕位置，把面板夾在畫面左右各留 12px 內，店名完整顯示。
+  useLayoutEffect(() => {
+    if (!open) { setPanelStyle(undefined); return; }
+    const place = () => {
+      const el = pickerRef.current;
+      if (!el || window.innerWidth <= 480) { setPanelStyle(undefined); return; }
+      const rect = el.getBoundingClientRect();
+      const width = Math.min(420, window.innerWidth - 24);
+      const left = Math.min(Math.max(rect.left, 12), window.innerWidth - width - 12);
+      setPanelStyle({ left: left - rect.left, right: 'auto', width });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
   // 選單沒打開時不要掃 496 家門市；縣市清單也只在門市資料變動時算一次。
   const cities = useMemo(() => open
     ? [...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant')) : [], [open, stores]);
@@ -205,15 +223,16 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
   const selected = useMemo(() => stores.find((s) => s.id === value), [stores, value]);
   const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); };
   return (
-    <div className="store-picker">
+    <div className="store-picker" ref={pickerRef}>
       <button type="button" className="store-picker-btn" aria-label={label} aria-expanded={open}
         onClick={() => setOpen(!open)}>
         <span>{value === 'all' && allowAll ? '全部門市' : selected ? storeShortName(selected.name) : '選門市'}</span>
-        {counts && <span className={`chip-badge ${(counts[value] ?? 0) === 0 ? 'zero' : ''}`}>{counts[value] ?? 0}</span>}
+        {/* 全部門市不顯示總數：各門市數字加總就是總數，不重複 */}
+        {counts && value !== 'all' && <span className={`chip-badge ${(counts[value] ?? 0) === 0 ? 'zero' : ''}`}>{counts[value] ?? 0}</span>}
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="store-picker-panel">
+        <div className="store-picker-panel" style={panelStyle}>
           {nearby && (
             <div className="store-picker-nearby">
               <NearbyButton status={nearby.status} compact onLocate={() => { setCity('all'); setQuery(''); nearby.locate(); }} />
@@ -232,12 +251,11 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
             {allowAll && (
               <button type="button" className={value === 'all' ? 'on' : ''} onClick={() => pick('all')}>
                 <strong>全部門市</strong>
-                {counts && <span className="chip-badge">{counts.all ?? 0}</span>}
               </button>
             )}
             {results.slice(0, 30).map(({ store: s, km, approximate }) => (
               <button key={s.id} type="button" className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
-                <span><strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong><small>{s.address}</small></span>
+                <span className="store-picker-item-main"><strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong><small>{s.address}</small></span>
                 {counts && <span className={`chip-badge ${(counts[s.id] ?? 0) === 0 ? 'zero' : ''}`}>{counts[s.id] ?? 0}</span>}
               </button>
             ))}

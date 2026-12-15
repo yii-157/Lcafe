@@ -8,7 +8,7 @@
 -- 修法：1) daily_listings 加 is_demo 標記示範列；
 --       2) 去重（同門市同日多列合併）並補唯一索引；
 --       3) 清理非示範門市的舊示範列（有真實訂單者改回真實賣出份數）；
---       4) 只重建 3 家示範門市近 30 日合理數據（每週合計數百份），
+--       4) 只重建 10 家台中示範門市近 30 日合理數據（每店每日上架 9–14 份），
 --          以固定公式 upsert，重跑不累積、不加總；
 --       5) 新增 daily_listings_recent RPC，前端一次拿完整趨勢不被截斷。
 -- 真實訂單、點數、折價券不受影響。
@@ -72,7 +72,14 @@ bogus as (
    where d.store_id not in (
            'e3bb68b0-567d-5800-839a-393b61c2413b',
            '5fd9aad6-5212-5960-8510-3af74340dbc8',
-           '84350c95-92a1-541c-b044-978b06ededa0')
+           '84350c95-92a1-541c-b044-978b06ededa0',
+           '901aaeed-2778-5fcf-94be-96976c0aebeb',
+           '9d9781e7-a692-5024-ad53-ee36bf8d098f',
+           '5c3168b7-5077-5d1b-ae04-3e00845827db',
+           '3d055066-1796-5e58-bc07-08a0eb97f6fd',
+           '0aea8352-3307-552a-8c6d-115fa6e4349e',
+           'f134efca-f827-5997-8141-b61e3c943e33',
+           '52cbadee-caa1-577f-b35a-6feb0028bd01')
      and d.listing_date >= (now() at time zone 'Asia/Taipei')::date - interval '90 days'
      and d.listed_count between 18 and 26
      and (d.sold_count - coalesce(r.qty, 0)) between 13 and 20
@@ -97,7 +104,14 @@ delete from public.daily_listings d
  where d.store_id not in (
          'e3bb68b0-567d-5800-839a-393b61c2413b',
          '5fd9aad6-5212-5960-8510-3af74340dbc8',
-         '84350c95-92a1-541c-b044-978b06ededa0')
+         '84350c95-92a1-541c-b044-978b06ededa0',
+         '901aaeed-2778-5fcf-94be-96976c0aebeb',
+         '9d9781e7-a692-5024-ad53-ee36bf8d098f',
+         '5c3168b7-5077-5d1b-ae04-3e00845827db',
+         '3d055066-1796-5e58-bc07-08a0eb97f6fd',
+         '0aea8352-3307-552a-8c6d-115fa6e4349e',
+         'f134efca-f827-5997-8141-b61e3c943e33',
+         '52cbadee-caa1-577f-b35a-6feb0028bd01')
    and d.listing_date >= (now() at time zone 'Asia/Taipei')::date - interval '90 days'
    and d.listed_count between 18 and 26
    and d.sold_count between 13 and 20
@@ -105,14 +119,22 @@ delete from public.daily_listings d
      select 1 from real_sold r
       where r.store_id = d.store_id and r.listing_date = d.listing_date);
 
--- 4) 重建 3 家示範門市近 30 日數據（固定公式 upsert，重跑不累積）：
---    每店每日上架 18–26 份、賣出約 13–20 份且不超過上架；
+-- 4) 重建 10 家台中示範門市近 30 日數據（固定公式 upsert，重跑不累積）：
+--    每店每日上架 9–14 份、剩下 0–5 份，救回率約 65%–96%，
+--    10 家合計近 30 日上架約 3480 份、賣出約 2820 份不爆量；
 --    若當日真實訂單份數更高，以真實份數為準，不被示範值蓋掉。
-with demo_stores(id, seed_offset) as (
+with demo_stores(id, seed_offset, leftover_min, leftover_span) as (
   values
-    ('e3bb68b0-567d-5800-839a-393b61c2413b'::uuid, 11),
-    ('5fd9aad6-5212-5960-8510-3af74340dbc8'::uuid, 9),
-    ('84350c95-92a1-541c-b044-978b06ededa0'::uuid, 5)
+    ('e3bb68b0-567d-5800-839a-393b61c2413b'::uuid, 11, 1, 2),
+    ('5fd9aad6-5212-5960-8510-3af74340dbc8'::uuid, 9, 2, 2),
+    ('84350c95-92a1-541c-b044-978b06ededa0'::uuid, 5, 1, 3),
+    ('901aaeed-2778-5fcf-94be-96976c0aebeb'::uuid, 3, 0, 3),
+    ('9d9781e7-a692-5024-ad53-ee36bf8d098f'::uuid, 7, 3, 2),
+    ('5c3168b7-5077-5d1b-ae04-3e00845827db'::uuid, 4, 1, 2),
+    ('3d055066-1796-5e58-bc07-08a0eb97f6fd'::uuid, 8, 2, 3),
+    ('0aea8352-3307-552a-8c6d-115fa6e4349e'::uuid, 2, 0, 2),
+    ('f134efca-f827-5997-8141-b61e3c943e33'::uuid, 6, 2, 2),
+    ('52cbadee-caa1-577f-b35a-6feb0028bd01'::uuid, 10, 3, 3)
 ),
 real_sold as (
   select o.store_id,
@@ -127,9 +149,9 @@ real_sold as (
 demo_rows as (
   select s.id as store_id,
          (now() at time zone 'Asia/Taipei')::date - d as listing_date,
-         18 + ((d * 7 + s.seed_offset) % 9) as listed_count,
-         least(18 + ((d * 7 + s.seed_offset) % 9) - 2,
-               13 + ((d * 5 + s.seed_offset) % 8)) as sold_count
+         9 + ((d * 3 + s.seed_offset) % 6) as listed_count,
+         (9 + ((d * 3 + s.seed_offset) % 6))
+           - (s.leftover_min + ((d + s.seed_offset) % s.leftover_span)) as sold_count
     from demo_stores s, generate_series(0, 29) as d
    where exists (select 1 from public.stores st where st.id = s.id)
 )
