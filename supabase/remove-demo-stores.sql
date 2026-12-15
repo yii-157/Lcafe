@@ -47,8 +47,9 @@ from (values
 where pr.store_id = m.old_id;
 
 -- 3) 近 30 日趨勢列遷移：同日已有真實分店的列就合併加總，沒有就整列搬過去
-insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
-select m.new_id, d.listing_date, d.listed_count, d.sold_count
+alter table public.daily_listings add column if not exists is_demo boolean not null default false;
+insert into public.daily_listings (store_id, listing_date, listed_count, sold_count, is_demo)
+select m.new_id, d.listing_date, d.listed_count, d.sold_count, true
 from public.daily_listings d
 join (values
   ('11111111-1111-1111-1111-111111111111'::uuid, 'e3bb68b0-567d-5800-839a-393b61c2413b'::uuid),
@@ -56,8 +57,9 @@ join (values
   ('33333333-3333-3333-3333-333333333333'::uuid, '84350c95-92a1-541c-b044-978b06ededa0'::uuid)
 ) as m(old_id, new_id) on d.store_id = m.old_id
 on conflict (store_id, listing_date) do update set
-  listed_count = public.daily_listings.listed_count + excluded.listed_count,
-  sold_count = public.daily_listings.sold_count + excluded.sold_count;
+  listed_count = greatest(public.daily_listings.listed_count, excluded.listed_count),
+  sold_count = greatest(public.daily_listings.sold_count, excluded.sold_count),
+  is_demo = true;
 delete from public.daily_listings
 where store_id in (
   '11111111-1111-1111-1111-111111111111',

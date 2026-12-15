@@ -94,6 +94,7 @@ create table if not exists public.daily_listings (
   listing_date date not null,
   listed_count int not null default 0,
   sold_count int not null default 0,
+  is_demo boolean not null default false,  -- 示範趨勢列標記（只種 3 家示範門市）
   unique (store_id, listing_date)
 );
 
@@ -215,6 +216,25 @@ drop policy if exists daily_write on public.daily_listings;
 create policy daily_write on public.daily_listings for all
   using (public.can_manage_store(store_id))
   with check (public.can_manage_store(store_id));
+
+
+-- 趨勢查詢 RPC：回傳單一 jsonb 陣列，不受 PostgREST 1000 列上限截斷
+create or replace function public.daily_listings_recent(p_days int default 40)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(
+           jsonb_build_object(
+             'id', d.id,
+             'store_id', d.store_id,
+             'listing_date', d.listing_date,
+             'listed_count', d.listed_count,
+             'sold_count', d.sold_count)
+           order by d.listing_date, d.store_id), '[]'::jsonb)
+    from public.daily_listings d
+   where d.listing_date >= (now() at time zone 'Asia/Taipei')::date
+                             - (least(greatest(coalesce(p_days, 40), 1), 62) - 1);
+$$;
+grant execute on function public.daily_listings_recent(int) to anon, authenticated;
 
 -- ---------- RPC：兌換階梯（50 點換 NT$20、100 點換 NT$45、200 點換 NT$100） ----------
 drop function if exists public.redeem_coupon();

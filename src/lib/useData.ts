@@ -81,11 +81,29 @@ export function useData(): AppData {
         // 核心資料（門市/商品）與登入狀態平行載入，不再瀑布式等待；
         // 商品先到就先顯示，訂單/點數在背景補齊。
         const since = new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
+        // 趨勢資料走彙總 RPC（回傳單一 jsonb），避免 PostgREST 預設 1000 列上限
+        // 把最早日期截斷成「第1週超大、其他週 0」；舊資料庫尚無 RPC 時分頁抓取。
+        const dailyTask = (async (): Promise<DailyListing[]> => {
+          const rpcDaily = await client.rpc('daily_listings_recent', { p_days: 40 });
+          if (!rpcDaily.error && Array.isArray(rpcDaily.data)) return rpcDaily.data as DailyListing[];
+          const rows: DailyListing[] = [];
+          for (let from = 0; ; from += 1000) {
+            const page = await client.from('daily_listings')
+              .select('id,store_id,listing_date,listed_count,sold_count')
+              .gte('listing_date', since)
+              .order('listing_date').order('store_id').order('id')
+              .range(from, from + 999);
+            if (page.error || !page.data) break;
+            rows.push(...(page.data as DailyListing[]));
+            if (page.data.length < 1000) break;
+          }
+          return rows;
+        })();
         const coreTask = (async () => {
           const [st, pr, dl, rpc] = await withTimeout(Promise.all([
             client.from('stores').select('id,name,address,city,closing_time,latitude,longitude').order('city').order('name').range(0, 999),
             client.from('products').select('id,store_id,name,category,description,original_price,rescue_price,stock,sold_count,is_on_shelf,expires_at,ingredients,allergens,calories,created_at').order('created_at', { ascending: false }),
-            client.from('daily_listings').select('id,store_id,listing_date,listed_count,sold_count').gte('listing_date', since).order('listing_date'),
+            dailyTask,
             client.rpc('platform_stats'),
           ]));
           if (st.data) setStores(st.data as Store[]);
@@ -103,7 +121,7 @@ export function useData(): AppData {
             const fb = await withTimeout(client.from('products').select('*').order('created_at', { ascending: false }));
             if (fb.data) setProducts(fb.data as Product[]);
           }
-          if (dl.data) setDaily(dl.data as DailyListing[]);
+          if (dl.length > 0) setDaily(dl);
           if (rpc.data) setStats((Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as PlatformStats);
           if (!manualRun) setLoading(false);
         })();

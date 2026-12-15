@@ -35,12 +35,28 @@ on conflict (id) do update set
 
 -- 3) 近 30 日上架/售出示範資料（以執行當天往回推，日期每日更新時趨勢才有資料）
 --    過去 29 天的示範列先刪再補；今天的列保留（可能已有真實下單累計），沒有才補。
+alter table public.daily_listings add column if not exists is_demo boolean not null default false;
 delete from public.daily_listings
-where listing_date >= current_date - interval '29 days' and listing_date < current_date;
-insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
-select s.id, current_date - d, 18 + ((d * 7 + length(s.name)) % 9), 13 + ((d * 5 + length(s.name)) % 8)
-from public.stores s, generate_series(0, 29) as d
-on conflict (store_id, listing_date) do nothing;
+where store_id in ('e3bb68b0-567d-5800-839a-393b61c2413b',
+           '5fd9aad6-5212-5960-8510-3af74340dbc8',
+           '84350c95-92a1-541c-b044-978b06ededa0')
+  and listing_date >= (now() at time zone 'Asia/Taipei')::date - interval '29 days'
+  and listing_date < (now() at time zone 'Asia/Taipei')::date;
+insert into public.daily_listings (store_id, listing_date, listed_count, sold_count, is_demo)
+select s.id, (now() at time zone 'Asia/Taipei')::date - d,
+       18 + ((d * 7 + s.seed_offset) % 9),
+       least(16 + ((d * 7 + s.seed_offset) % 9), 13 + ((d * 5 + s.seed_offset) % 8)),
+       true
+from (values
+  ('e3bb68b0-567d-5800-839a-393b61c2413b'::uuid, 11),
+  ('5fd9aad6-5212-5960-8510-3af74340dbc8'::uuid, 9),
+  ('84350c95-92a1-541c-b044-978b06ededa0'::uuid, 5)
+) as s(id, seed_offset), generate_series(0, 29) as d
+where exists (select 1 from public.stores st where st.id = s.id)
+on conflict (store_id, listing_date) do update set
+  listed_count = greatest(public.daily_listings.listed_count, excluded.listed_count),
+  sold_count = greatest(public.daily_listings.sold_count, excluded.sold_count),
+  is_demo = true;
 
 -- 4) 下單 RPC：加上「已過保存時限不可下單」檢查
 create or replace function public.place_order(p_store_id uuid, p_items jsonb)

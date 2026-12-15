@@ -38,11 +38,24 @@ on conflict (id) do update set
   ingredients = excluded.ingredients, allergens = excluded.allergens,
   serving = excluded.serving, calories = excluded.calories;
 
--- 近 30 日每家門市上架/售出（近7日/近30日趨勢圖用；示範資料）
-insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
-select s.id, current_date - d, 18 + ((d * 7 + length(s.name)) % 9), 13 + ((d * 5 + length(s.name)) % 8)
-from public.stores s, generate_series(0, 29) as d
-on conflict (store_id, listing_date) do nothing;
+-- 近 30 日上架/售出（近7日/近30日趨勢圖用；示範資料只種 3 家示範門市，
+-- 不要寫進全台 496 家，否則趨勢數字會爆量且被查詢上限截斷）
+alter table public.daily_listings add column if not exists is_demo boolean not null default false;
+insert into public.daily_listings (store_id, listing_date, listed_count, sold_count, is_demo)
+select s.id, (now() at time zone 'Asia/Taipei')::date - d,
+       18 + ((d * 7 + s.seed_offset) % 9),
+       least(16 + ((d * 7 + s.seed_offset) % 9), 13 + ((d * 5 + s.seed_offset) % 8)),
+       true
+from (values
+  ('e3bb68b0-567d-5800-839a-393b61c2413b'::uuid, 11),
+  ('5fd9aad6-5212-5960-8510-3af74340dbc8'::uuid, 9),
+  ('84350c95-92a1-541c-b044-978b06ededa0'::uuid, 5)
+) as s(id, seed_offset), generate_series(0, 29) as d
+where exists (select 1 from public.stores st where st.id = s.id)
+on conflict (store_id, listing_date) do update set
+  listed_count = greatest(public.daily_listings.listed_count, excluded.listed_count),
+  sold_count = greatest(public.daily_listings.sold_count, excluded.sold_count),
+  is_demo = true;
 
 -- 歷史示範訂單（customer_id 為 null，重置時可辨識；真實消費者訂單不會被刪）
 do $$

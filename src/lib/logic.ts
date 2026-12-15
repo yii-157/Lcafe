@@ -457,15 +457,15 @@ export function dailyTrend(daily: DailyListing[], days: number, storeId?: string
  */
 export function weeklyTrend30(daily: DailyListing[], storeId?: string): TrendDay[] {
   const rows = dailyTrend(daily, 30, storeId);
-  const labels = ['第1週', '第2週', '第3週', '第4週', '近2天'];
   const sizes = [7, 7, 7, 7, 2];
+  const fmt = (date: string) => date.slice(5).replace('-', '/');
   const out: TrendDay[] = [];
   let start = 0;
   sizes.forEach((size, i) => {
     const slice = rows.slice(start, start + size);
     out.push({
       date: slice[0]?.date ?? `week-${i + 1}`,
-      label: labels[i],
+      label: slice.length ? `${fmt(slice[0].date)}–${fmt(slice[slice.length - 1].date)}` : '',
       listed: slice.reduce((s, d) => s + d.listed, 0),
       sold: slice.reduce((s, d) => s + d.sold, 0),
     });

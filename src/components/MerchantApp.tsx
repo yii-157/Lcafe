@@ -342,7 +342,7 @@ function waitingCounts(orders: Order[]): Record<string, number> {
 function StoreChips({ stores, value, onChange, counts }: {
   stores: Store[];
   value: 'all' | string; onChange: (v: 'all' | string) => void;
-  counts: Record<string, number>;
+  counts?: Record<string, number>;
 }) {
   return (
     <div style={{ marginTop: 10, maxWidth: 460 }}>
@@ -1432,13 +1432,14 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
   const storeRows = stores.filter((st) => storeFilter === 'all' || st.id === storeFilter).map((st) => {
     const list = orders.filter((o) => o.store_id === st.id);
     const imp = impactFromOrders(list);
-    const listed7 = daily.filter((d) => d.store_id === st.id).slice(-7)
+    const start7 = taipeiDateStr(new Date(Date.now() - 6 * 86400000));
+    const listed7 = daily.filter((d) => d.store_id === st.id && d.listing_date >= start7)
       .reduce((s, d) => s + d.listed_count, 0);
-    const sold7 = daily.filter((d) => d.store_id === st.id).slice(-7)
+    const sold7 = daily.filter((d) => d.store_id === st.id && d.listing_date >= start7)
       .reduce((s, d) => s + d.sold_count, 0);
     return { name: storeShortName(st.name), ...imp,
       rate: listed7 ? Math.round((sold7 / listed7) * 100) : 0 };
-  }).filter((r) => r.portions > 0 || storeFilter !== 'all').sort((a, b) => b.portions - a.portions).slice(0, 20);
+  }).filter((r) => r.portions > 0 || storeFilter !== 'all').sort((a, b) => b.portions - a.portions).slice(0, 5);
   const maxStore = Math.max(1, ...storeRows.map((r) => r.portions));
 
   // 近 7/30 天剩食：上架/賣出/剩下 + 下次建議上架（份/天）。
@@ -1450,22 +1451,24 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
     if (sold / listed >= 0.95) return Math.ceil(avgListed * 1.1);
     return Math.max(0, Math.min(Math.round(avgListed), Math.round(avgSold / 0.9)));
   };
+  // 只列有實際商品/訂單的門市（示範趨勢只在 3 家示範門市），排行最多 5 家
+  const activeStoreIds = new Set<string>([
+    ...products.map((prod) => prod.store_id),
+    ...orders.filter((o) => o.status !== 'cancelled').map((o) => o.store_id),
+  ]);
   const surplusStores = stores
-    .filter((st) => storeFilter === 'all' || st.id === storeFilter)
+    .filter((st) => storeFilter === 'all'
+      ? activeStoreIds.has(st.id)
+      : st.id === storeFilter)
     .map((st) => {
       const rows = dailyRange.filter((d) => d.store_id === st.id);
       const listed = rows.reduce((sum, d) => sum + d.listed_count, 0);
       const sold = rows.reduce((sum, d) => sum + d.sold_count, 0);
       return { id: st.id, name: storeShortName(st.name), listed, sold,
         left: Math.max(0, listed - sold), suggest: suggestPerDay(listed, sold) };
-    }).filter((r) => r.listed > 0 || r.sold > 0 || storeFilter !== 'all');
-  const leftoverCounts: Record<string, number> = { all: 0 };
-  for (const st of stores) {
-    const rows = dailyRange.filter((d) => d.store_id === st.id);
-    const left = Math.max(0, rows.reduce((sum, d) => sum + d.listed_count - d.sold_count, 0));
-    leftoverCounts[st.id] = left;
-    leftoverCounts.all += left;
-  }
+    }).filter((r) => r.listed > 0 || r.sold > 0 || storeFilter !== 'all')
+    .sort((a, b) => b.sold - a.sold || b.listed - a.listed)
+    .slice(0, 5);
   const scopeOrdersRange = orders.filter((o) => o.status !== 'cancelled'
     && orderTaipeiDate(o) >= rangeStart
     && (storeFilter === 'all' || o.store_id === storeFilter));
@@ -1651,8 +1654,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
 
       <section className="card" style={{ marginTop: 16 }}>
         <h3>近 {range} 天剩食</h3>
-        <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} counts={leftoverCounts} />
-        <p className="muted surplus-note">選單數字＝{range} 天剩下份數；只列有上架紀錄的門市</p>
+        <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} />
         <StatTiles tiles={[
           { label: '上架', value: `${totalListed} 份` },
           { label: '賣出', value: `${totalSold} 份`, tone: 'leaf' },
@@ -1670,7 +1672,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
               <span className="surplus-fill" style={{ width: `${r.listed ? (r.sold / r.listed) * 100 : 0}%` }} />
             </span>
             <span className="surplus-nums">上架 {r.listed}・賣出 {r.sold}・剩下 {r.left}</span>
-            <span className="surplus-suggest">下次建議上架 <strong>{r.suggest} 份/天</strong></span>
+            <span className="surplus-suggest">下次 <strong>{r.suggest}/天</strong></span>
           </div>
         ))}
         <h4 className="surplus-sub">各分類</h4>
@@ -1681,7 +1683,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
               <span className="surplus-fill" style={{ width: `${r.sold + r.stock ? (r.sold / (r.sold + r.stock)) * 100 : 0}%` }} />
             </span>
             <span className="surplus-nums">賣出 {r.sold}・現在還剩 {r.stock}</span>
-            <span className="surplus-suggest">下次建議上架 <strong>{r.suggest} 份/天</strong></span>
+            <span className="surplus-suggest">下次 <strong>{r.suggest}/天</strong></span>
           </div>
         ))}
       </section>

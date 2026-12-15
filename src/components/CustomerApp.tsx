@@ -592,7 +592,7 @@ export default function CustomerApp() {
     showToast(`✓ 任務完成，+${task.reward} 點`);
   }
 
-  // 頂欄點數膠囊／首頁任務卡 → 跳到惜食頁集點區
+  // 頂欄點數膠囊 → 跳到惜食頁集點區
   const rewardsRef = useRef<HTMLElement | null>(null);
   const [scrollToRewards, setScrollToRewards] = useState(false);
   useEffect(() => {
@@ -785,8 +785,6 @@ export default function CustomerApp() {
 
             <PersonalImpactCard profile={profile} monthImpact={monthImpact} impact={impact}
               onLogin={() => setShowAuth(true)} onOpen={() => setTab('impact')} />
-            <HomeTaskCard profile={profile} tasks={weeklyTasks(orders, taskClaims)}
-              onLogin={() => setShowAuth(true)} onOpen={goRewards} />
           </main>
 
         </>
@@ -934,6 +932,9 @@ export default function CustomerApp() {
           <p className="muted">這是你自己的紀錄，只算完成取貨的餐點。</p>
           {notice && <div className="alert-banner">{notice}</div>}
           {!profile && loginGuide('登入後看你的惜食成果', '成果只算你自己拯救的餐點，還能集點換折價券。下面先給你看完成後會長什麼樣。')}
+          <WeeklyTasksSection profile={profile} tasks={weeklyTasks(orders, taskClaims)}
+            rewardsReady={rewardsReady} claimBusy={claimBusy}
+            onLogin={() => setShowAuth(true)} onClaim={claimTask} />
           <ImpactSections
             orders={profile ? myCompleted : []}
             impact={profile ? impact : impactFromOrders([])}
@@ -944,11 +945,9 @@ export default function CustomerApp() {
           <section ref={rewardsRef} className="rewards-anchor" aria-label="集點獎勵">
             <RewardsSections
               profile={profile} points={points} lifetimePoints={lifetimePoints}
-              rewardsReady={rewardsReady} tasks={weeklyTasks(orders, taskClaims)}
-              coupons={coupons} redeemBusy={redeemBusy} claimBusy={claimBusy}
+              rewardsReady={rewardsReady} coupons={coupons} redeemBusy={redeemBusy}
               onLogin={() => setShowAuth(true)}
               onRedeem={(opt) => redeemCoupon(opt)}
-              onClaim={claimTask}
             />
           </section>
         </main>
@@ -1815,19 +1814,16 @@ function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
   );
 }
 
-/** 集點區：等級＋本週任務＋兌換階梯＋券錢包＋規則（整合在惜食頁下方） */
-function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks, coupons,
-  redeemBusy, claimBusy, onLogin, onRedeem, onClaim }: {
+/** 集點區：等級＋兌換階梯＋券錢包＋規則（惜食頁下方；本週任務在惜食頁最上方） */
+function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupons,
+  redeemBusy, onLogin, onRedeem }: {
   profile: { name: string } | null; points: number; lifetimePoints: number;
-  rewardsReady: boolean; tasks: WeeklyTask[]; coupons: Coupon[];
-  redeemBusy: boolean; claimBusy: string;
+  rewardsReady: boolean; coupons: Coupon[];
+  redeemBusy: boolean;
   onLogin: () => void;
   onRedeem: (opt: { points: number; amount: number }) => void;
-  onClaim: (task: WeeklyTask) => void;
 }) {
   const level = pointsLevel(lifetimePoints);
-  const activeTasks = tasks.filter((t) => !t.claimed);
-  const claimedCount = tasks.length - activeTasks.length;
   const wallet = coupons.filter((c) => c.status === 'available');
   const used = coupons.filter((c) => c.status !== 'available').slice(0, 3);
   return (
@@ -1870,38 +1866,6 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
         )}
       </section>
 
-      <section className="card" style={{ marginTop: 14 }} aria-label="本週任務">
-        <div className="spread">
-          <h3 className="report-sec" style={{ margin: 0 }}>本週任務</h3>
-          <span className="muted">每週一更新</span>
-        </div>
-        <div className="task-list">
-          {activeTasks.map((t) => (
-            <div key={t.key} className="task-row">
-              <span className="task-icon" aria-hidden="true">{t.icon}</span>
-              <div className="task-main">
-                <div className="spread">
-                  <strong>{t.name}</strong>
-                  <span className="task-reward">+{t.reward} 點</span>
-                </div>
-                <span className="muted">{t.desc}・{t.progress}/{t.target}</span>
-                <div className="level-track task-track" aria-hidden="true">
-                  <div className="level-fill" style={{ width: `${(t.progress / t.target) * 100}%` }} />
-                </div>
-              </div>
-              <button className="task-claim" disabled={!profile || !t.done || claimBusy === t.key}
-                onClick={() => onClaim(t)}>
-                {claimBusy === t.key ? '領取中…' : t.done ? '領取' : '未完成'}
-              </button>
-            </div>
-          ))}
-        </div>
-        {claimedCount > 0 && (
-          <p className="muted" style={{ marginTop: 8 }}>
-            ✓ 本週已完成 {claimedCount} 個任務{activeTasks.length === 0 ? '，下週一有新任務' : ''}
-          </p>
-        )}
-      </section>
 
       <section className="card redeem-section" aria-label="點數兌換折價券">
         <h3 className="report-sec" style={{ marginTop: 0 }}>點數換折價券</h3>
@@ -1962,35 +1926,55 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks,
   );
 }
 
-/** 首頁精簡任務卡：顯示下一個未完成（或可領取）任務 */
-function HomeTaskCard({ profile, tasks, onLogin, onOpen }: {
-  profile: { name: string } | null; tasks: WeeklyTask[];
-  onLogin: () => void; onOpen: () => void;
+/** 本週任務：放在惜食頁最上方，進度與領取按鈕清楚可見 */
+function WeeklyTasksSection({ profile, tasks, rewardsReady, claimBusy, onLogin, onClaim }: {
+  profile: { name: string } | null; tasks: WeeklyTask[]; rewardsReady: boolean;
+  claimBusy: string; onLogin: () => void; onClaim: (task: WeeklyTask) => void;
 }) {
-  const next = tasks.find((t) => t.done && !t.claimed) ?? tasks.find((t) => !t.claimed) ?? null;
-  // 本週任務全部領完就隱藏首頁卡，不一直顯示完成提示
-  if (profile && !next) return null;
+  const activeTasks = tasks.filter((t) => !t.claimed);
+  const claimedCount = tasks.length - activeTasks.length;
   return (
-    <section className="card home-task-card" aria-label="本週任務">
-      <span className="task-icon" aria-hidden="true">{next?.icon ?? '🏆'}</span>
-      <div className="task-main">
-        <strong>{next ? `本週任務：${next.name}` : '本週任務全部完成'}</strong>
-        <span className="muted">
-          {!profile
-            ? '登入後完成取貨集點，還能解任務拿獎勵點數。'
-            : next
-              ? `${next.desc}・${next.progress}/${next.target}・獎勵 +${next.reward} 點`
-              : '太厲害了，下週一有新任務。'}
-        </span>
-        {profile && next && (
-          <div className="level-track task-track" aria-hidden="true">
-            <div className="level-fill" style={{ width: `${(next.progress / next.target) * 100}%` }} />
-          </div>
-        )}
+    <section className="card weekly-tasks-card" aria-label="本週任務">
+      <div className="spread">
+        <h3 className="report-sec weekly-tasks-title">🎯 本週任務</h3>
+        <span className="muted">每週一更新</span>
       </div>
-      <button className="ghost" onClick={profile ? onOpen : onLogin}>
-        {profile ? (next?.done && !next.claimed ? '去領取' : '看任務') : '登入'}
-      </button>
+      {!profile && (
+        <p className="muted" style={{ marginTop: 6 }}>登入後完成取貨，就能解任務拿獎勵點數。</p>
+      )}
+      <div className="task-list">
+        {activeTasks.map((t) => (
+          <div key={t.key} className="task-row">
+            <span className="task-icon" aria-hidden="true">{t.icon}</span>
+            <div className="task-main">
+              <div className="spread">
+                <strong>{t.name}</strong>
+                <span className="task-reward">+{t.reward} 點</span>
+              </div>
+              <span className="muted">{t.desc}・{t.progress}/{t.target}</span>
+              <div className="level-track task-track" aria-hidden="true">
+                <div className="level-fill" style={{ width: `${Math.min(100, (t.progress / t.target) * 100)}%` }} />
+              </div>
+            </div>
+            {!profile ? (
+              <button className="task-claim ghost" onClick={onLogin}>登入</button>
+            ) : (
+              <button className="task-claim" disabled={!t.done || claimBusy === t.key}
+                onClick={() => onClaim(t)}>
+                {claimBusy === t.key ? '領取中…' : t.done ? `領取 +${t.reward} 點` : '未完成'}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {claimedCount > 0 && (
+        <p className="muted" style={{ marginTop: 8 }}>
+          ✓ 本週已完成 {claimedCount} 個任務{activeTasks.length === 0 ? '，下週一有新任務' : ''}
+        </p>
+      )}
+      {profile && !rewardsReady && (
+        <p className="muted" style={{ marginTop: 8 }}>任務獎勵尚未開通，領取時會提示需先執行升級 SQL。</p>
+      )}
     </section>
   );
 }

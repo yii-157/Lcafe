@@ -1098,7 +1098,9 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .wallet-coupon.used .wallet-amount, .wallet-coupon.expired .wallet-amount { color: var(--dim); }
 .wallet-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--text); }
 .rules-list { margin: 10px 0 0 18px; display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; }
-.home-task-card { margin-top: 14px; display: flex; align-items: center; gap: 12px; }
+.weekly-tasks-card { margin: 14px 0 16px; padding: 16px; border-color: rgba(183, 121, 31, .45); background: linear-gradient(180deg, var(--sun-soft), var(--surface) 58%); }
+.weekly-tasks-title { margin: 0; font-size: 20px; }
+.weekly-tasks-card .task-claim { min-height: 44px; white-space: nowrap; }
 .me-rewards-row {
   display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 14px;
   font-weight: 800; font-size: 14px;
