@@ -60,7 +60,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'))
+          lpad((floor(random()*900000)+100000)::text, 6, '0'))
   returning * into v_order;
 
   for v_item in select * from jsonb_array_elements(p_items) loop

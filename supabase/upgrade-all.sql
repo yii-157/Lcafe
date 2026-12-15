@@ -82,7 +82,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'))
+          lpad((floor(random()*900000)+100000)::text, 6, '0'))
   returning * into v_order;
 
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -287,7 +287,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'))
+          lpad((floor(random()*900000)+100000)::text, 6, '0'))
   returning * into v_order;
 
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -468,7 +468,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, payment_method, payment_status)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end)
   returning * into v_order;
@@ -775,7 +775,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, payment_method, payment_status)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end)
   returning * into v_order;
@@ -946,7 +946,7 @@ begin
     payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
           p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
@@ -1697,7 +1697,7 @@ resolved as (
   select
     c.id,
     case
-      when c.status in ('pending', 'preparing', 'ready') then
+      when c.status in ('pending', 'ready') then
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)
@@ -1756,3 +1756,78 @@ update public.stores
  where name = 'L咖啡廳 文心一店' and address like '%文心路一段376號%';
 
 -- 台中科大門市尚無查證到的精確座標，維持 null，前端以北區中心近似並標示「約」。
+
+-- ============================================================
+-- 第 11 段：拿掉訂單「準備中」狀態（舊 preparing 訂單轉可取貨）
+-- （以下原文來自 remove-preparing-status.sql）
+-- ============================================================
+
+-- ============================================================
+-- 拿掉訂單「準備中」狀態（剩食本來就是剩下的食物，不用現做）
+-- 可重複執行。訂單流程改為：待確認 →（店家確認）→ 可取貨 →（掃 QR）→ 已取貨。
+-- 舊訂單若還停在 preparing，一律轉成 ready（可取貨），不會壞掉。
+-- 執行順序：upgrade-all.sql 第 11 段已含本檔，跑 upgrade-all.sql 一次即可。
+-- ============================================================
+
+-- 1) 舊 preparing 訂單轉為可取貨
+update public.orders set status = 'ready' where status = 'preparing';
+
+-- 2) 店家推進狀態 RPC：只接受確認為可取貨；
+--    舊版前端若還送 preparing，相容轉成 ready；已完成/已取消不可再改。
+create or replace function public.update_order_status(p_order_id uuid, p_status text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_order public.orders; v_status text;
+begin
+  select * into v_order from public.orders where id = p_order_id;
+  if not found then raise exception '找不到訂單'; end if;
+  if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
+  v_status := case when p_status = 'preparing' then 'ready' else p_status end;
+  if v_status <> 'ready' then raise exception '狀態不正確（確認訂單後直接可取貨，完成取貨請掃 QR）'; end if;
+  if v_order.status in ('completed', 'cancelled') then raise exception '訂單已完成或已取消'; end if;
+  update public.orders set status = 'ready' where id = p_order_id;
+end $$;
+
+-- ============================================================
+-- 第 12 段：備用取餐碼改 6 碼（同分店未取貨不重複，舊 4 碼相容）
+-- （以下原文來自 pickup-code-6.sql）
+-- ============================================================
+-- ============================================================
+-- 備用取餐碼改 6 碼（QR 仍以唯一訂單 id 為主要識別）
+-- 可重複執行。新訂單一律 6 碼，且同一分店未取貨訂單不重複；
+-- 舊訂單既有 4 碼不更動，前端 QR 掃描與手動備案都相容。
+-- 執行順序：upgrade-all.sql 第 12 段已含本檔，跑 upgrade-all.sql 一次即可。
+-- ============================================================
+
+create or replace function public.ensure_pickup_code_6()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_code text;
+begin
+  -- 同一分店同時下單時序列化產生備用碼，避免撞碼
+  perform pg_advisory_xact_lock(hashtext('lcafe-pickup-code:' || new.store_id::text));
+
+  v_code := new.pickup_code;
+  if v_code is null or v_code !~ '^\d{6}$' or exists (
+    select 1 from public.orders o
+    where o.store_id = new.store_id
+      and o.pickup_code = v_code
+      and o.status in ('pending', 'ready', 'preparing')
+  ) then
+    loop
+      v_code := lpad((floor(random() * 900000) + 100000)::text, 6, '0');
+      exit when not exists (
+        select 1 from public.orders o
+        where o.store_id = new.store_id
+          and o.pickup_code = v_code
+          and o.status in ('pending', 'ready', 'preparing')
+      );
+    end loop;
+    new.pickup_code := v_code;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists orders_pickup_code_6 on public.orders;
+create trigger orders_pickup_code_6
+before insert on public.orders
+for each row execute function public.ensure_pickup_code_6();

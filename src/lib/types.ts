@@ -36,7 +36,17 @@ export interface Product {
   created_at: string;
 }
 
+// 'preparing' 為舊版狀態（剩食不用現做，已取消此狀態）；舊訂單仍可能有此值，顯示與邏輯一律當 'ready'（可取貨）
 export type OrderStatus = 'pending' | 'preparing' | 'ready' | 'completed' | 'cancelled';
+
+/** 舊版 preparing 訂單相容：有效狀態一律視為 ready */
+export function effectiveStatus(status: OrderStatus): Exclude<OrderStatus, 'preparing'> {
+  return status === 'preparing' ? 'ready' : status;
+}
+/** 處理中（尚未取貨/取消）訂單，含舊版 preparing */
+export function isActiveOrder(status: OrderStatus): boolean {
+  return status === 'pending' || status === 'preparing' || status === 'ready';
+}
 
 /** 付款方式（行動支付為課堂示範，未串接真實金流扣款） */
 export type PaymentMethod = 'line_pay' | 'pxpay_plus' | 'jkopay' | 'pay_at_store';
@@ -131,7 +141,7 @@ export const CO2_PER_TREE_YEAR = 12;
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: '待確認',
-  preparing: '準備中',
+  preparing: '可取貨', // 舊狀態相容顯示
   ready: '可取貨',
   completed: '已完成',
   cancelled: '已取消',

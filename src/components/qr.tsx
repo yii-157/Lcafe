@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/** QR 內容只含訂單 id 與內部驗證碼；消費者畫面不顯示 4 位數字。 */
+/** QR 內容含訂單 id 與備用驗證碼；平常只出示 QR，掃不了才點開備用碼。 */
 export function pickupQrValue(orderId: string, pickupCode: string): string {
   return `lcafe:order:${orderId}:${pickupCode}`;
 }
@@ -36,5 +36,21 @@ export function PickupQrCode({ orderId, pickupCode, size = 196 }: {
   return (
     <img className="pickup-qr" src={src} width={size} height={size}
       alt="取貨 QR Code，請出示給店家掃描" />
+  );
+}
+
+/**
+ * 低調折疊的備用取餐碼：平常只顯示一行小字入口，
+ * 點開才顯示大字 6 碼（舊訂單 4 碼相容），方便念給店員手動輸入。
+ */
+export function BackupPickupCode({ pickupCode }: { pickupCode: string }) {
+  const code = (pickupCode ?? '').trim();
+  if (!code) return null;
+  return (
+    <details className="backup-code">
+      <summary>掃不了？顯示備用取餐碼</summary>
+      <strong aria-label={`備用取餐碼 ${code.split('').join(' ')}`}>{code}</strong>
+      <span>把這組數字念給店員</span>
+    </details>
   );
 }

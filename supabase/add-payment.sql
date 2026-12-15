@@ -42,7 +42,7 @@ begin
   insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, payment_method, payment_status)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end)
   returning * into v_order;

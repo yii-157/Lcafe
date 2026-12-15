@@ -59,7 +59,7 @@ create table if not exists public.orders (
   customer_name text not null default '',
   store_id uuid not null references public.stores(id),
   status text not null default 'pending'
-    check (status in ('pending','preparing','ready','completed','cancelled')),
+    check (status in ('pending','ready','completed','cancelled')), -- 無「準備中」：剩食不用現做，確認後直接可取貨
   total int not null default 0,  -- 折價後實付
   discount_amount int not null default 0,
   coupon_id uuid,  -- FK 在 coupons 建表後補（見下方）
@@ -316,7 +316,7 @@ begin
     payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
           p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
@@ -410,16 +410,18 @@ begin
   update public.orders set status = 'cancelled' where id = p_order_id;
 end $$;
 
--- ---------- RPC：店家推進訂單狀態 ----------
+-- ---------- RPC：店家確認訂單（確認後直接可取貨，無準備中） ----------
 create or replace function public.update_order_status(p_order_id uuid, p_status text)
 returns void language plpgsql security definer set search_path = public as $$
-declare v_order public.orders;
+declare v_order public.orders; v_status text;
 begin
   select * into v_order from public.orders where id = p_order_id;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
-  if p_status not in ('pending','preparing','ready') then raise exception '狀態不正確（完成取貨請掃 QR 核銷）'; end if;
-  update public.orders set status = p_status where id = p_order_id;
+  v_status := case when p_status = 'preparing' then 'ready' else p_status end;
+  if v_status <> 'ready' then raise exception '狀態不正確（確認訂單後直接可取貨，完成取貨請掃 QR）'; end if;
+  if v_order.status in ('completed', 'cancelled') then raise exception '訂單已完成或已取消'; end if;
+  update public.orders set status = 'ready' where id = p_order_id;
 end $$;
 
 -- ---------- RPC：掃 QR 核銷（完成取貨發點：每 1 份 10 點，只發一次） ----------
@@ -543,6 +545,48 @@ language sql stable security definer set search_path = public as $$
   from public.orders o join public.order_items i on i.order_id = o.id
   where o.status <> 'cancelled';
 $$;
+
+-- ---------- 備用取餐碼 6 碼 ----------
+-- ============================================================
+-- 備用取餐碼改 6 碼（QR 仍以唯一訂單 id 為主要識別）
+-- 可重複執行。新訂單一律 6 碼，且同一分店未取貨訂單不重複；
+-- 舊訂單既有 4 碼不更動，前端 QR 掃描與手動備案都相容。
+-- 執行順序：upgrade-all.sql 第 12 段已含本檔，跑 upgrade-all.sql 一次即可。
+-- ============================================================
+
+create or replace function public.ensure_pickup_code_6()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_code text;
+begin
+  -- 同一分店同時下單時序列化產生備用碼，避免撞碼
+  perform pg_advisory_xact_lock(hashtext('lcafe-pickup-code:' || new.store_id::text));
+
+  v_code := new.pickup_code;
+  if v_code is null or v_code !~ '^\d{6}$' or exists (
+    select 1 from public.orders o
+    where o.store_id = new.store_id
+      and o.pickup_code = v_code
+      and o.status in ('pending', 'ready', 'preparing')
+  ) then
+    loop
+      v_code := lpad((floor(random() * 900000) + 100000)::text, 6, '0');
+      exit when not exists (
+        select 1 from public.orders o
+        where o.store_id = new.store_id
+          and o.pickup_code = v_code
+          and o.status in ('pending', 'ready', 'preparing')
+      );
+    end loop;
+    new.pickup_code := v_code;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists orders_pickup_code_6 on public.orders;
+create trigger orders_pickup_code_6
+before insert on public.orders
+for each row execute function public.ensure_pickup_code_6();
 
 -- ---------- Realtime ----------
 do $$ begin

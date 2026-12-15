@@ -471,7 +471,7 @@ export function SustainabilityCard({ stats, daily, orders, products, categoryTit
 }
 
 
-/** 訂單狀態時間軸：已下單 → 店家確認 → 準備中 → 可取貨 → 已取貨；取消顯示已取消 */
+/** 訂單狀態時間軸：已下單 → 店家確認・可取貨 → 已取貨（剩食不用現做，無準備中）；取消顯示已取消 */
 export function OrderTimeline({ order, compact }: { order: Order; compact?: boolean }) {
   const fmt = (iso: string | null) => iso
     ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -487,22 +487,21 @@ export function OrderTimeline({ order, compact }: { order: Order; compact?: bool
   }
   const steps = [
     { label: '已下單', time: fmt(order.created_at) },
-    { label: '店家確認', time: '' },
-    { label: '準備中', time: '' },
-    { label: '可取貨', time: '' },
+    { label: '店家確認・可取貨', time: '' },
     { label: '已取貨', time: fmt(order.completed_at) },
   ];
   // doneCount = 已完成步驟數；current = 目前進行中的步驟（-1 = 全部完成）
+  // 舊版 preparing 訂單相容：與 ready 相同（已確認、可取貨）
   const progress: Record<string, { done: number; current: number }> = {
     pending: { done: 1, current: 1 },
-    preparing: { done: 2, current: 2 },
-    ready: { done: 3, current: 3 },
-    completed: { done: 5, current: -1 },
+    preparing: { done: 2, current: 1 },
+    ready: { done: 2, current: 1 },
+    completed: { done: 3, current: -1 },
   };
   const { done, current } = progress[order.status] ?? { done: 1, current: 1 };
   return (
     <ol className={`order-timeline ${compact ? 'compact' : ''}`}
-      aria-label={`訂單狀態：${steps[Math.min(current < 0 ? 4 : current, 4)].label}`}>
+      aria-label={`訂單狀態：${steps[Math.min(current < 0 ? 2 : current, 2)].label}`}>
       {steps.map((st, i) => {
         const state = i < done ? 'done' : i === current ? 'current' : 'todo';
         return (

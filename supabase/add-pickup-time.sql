@@ -90,7 +90,7 @@ begin
     payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
-          lpad((floor(random()*9000)+1000)::text, 4, '0'),
+          lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
           case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
           p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))

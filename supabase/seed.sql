@@ -90,9 +90,9 @@ begin
       'L-DEMO-' || lpad(i::text, 4, '0'), null,
       v_names[1 + (i % array_length(v_names, 1))],
       v_product.store_id,
-      case when i <= 4 then 'pending' when i <= 6 then 'preparing' when i <= 8 then 'ready' else 'completed' end,
+      case when i <= 4 then 'pending' when i <= 8 then 'ready' else 'completed' end,
       v_product.rescue_price * (1 + (i % 2)),
-      lpad((1000 + i * 37 % 9000)::text, 4, '0'),
+      lpad((100000 + i * 3709 % 900000)::text, 6, '0'),
       v_created,
       case when i > 8 then now() - ((i % 28) || ' days')::interval else null end,
       v_pickup, v_pickup, v_pickup
@@ -175,7 +175,7 @@ resolved as (
   select
     c.id,
     case
-      when c.status in ('pending', 'preparing', 'ready') then
+      when c.status in ('pending', 'ready') then
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)

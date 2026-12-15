@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, Profile, REDEEM_OPTIONS, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
+import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, Profile, REDEEM_OPTIONS, STATUS_LABEL, Store, effectiveStatus, isActiveOrder, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
   last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
@@ -9,7 +9,7 @@ import {
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, LoadingSkeleton, MiniTrend, OrderTimeline, RetryButton, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
 import { formatDistance, sortStoresByDistance } from '../lib/nearby';
-import { PickupQrCode } from './qr';
+import { BackupPickupCode, PickupQrCode } from './qr';
 import {
   BagIcon, BellIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
@@ -273,7 +273,7 @@ export default function CustomerApp() {
     }, 0), 0);
 
   // 即將取餐的訂單（依設定提醒時間）：頁面內提醒，關閉取餐通知就不顯示
-  const activeOrders = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
+  const activeOrders = orders.filter((o) => isActiveOrder(o.status));
   const upcoming = !settings.notifyPickup ? [] : activeOrders
     .map((o) => ({ order: o, store: storeById[o.store_id], pk: orderPickupInfo(o, storeById[o.store_id], products) }))
     .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= settings.pickupReminderMinutes && x.pk.state !== 'after')
@@ -292,19 +292,17 @@ export default function CustomerApp() {
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
-      if (settings.notifyOrders && (o.status === 'preparing' || o.status === 'ready')) {
+      if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
         const pk = orderPickupInfo(o, store, products);
         list.push({
-          id: `order-status-${o.id}-${o.status}`, icon: o.status === 'ready' ? '🛍️' : '🧾',
-          title: o.status === 'ready'
-            ? '餐點可以取貨了，帶 QR 到門市取餐'
-            : `店家已確認訂單，${pk.shortLabel}`,
+          id: `order-status-${o.id}-ready`, icon: '🛍️',
+          title: '店家已確認，餐點可以取貨了，帶 QR 到門市取餐',
           body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
-          at: new Date(o.created_at).getTime(), priority: o.status === 'ready' ? 1 : 3,
+          at: new Date(o.created_at).getTime(), priority: 1,
           target: 'orders',
         });
       }
-      if (settings.notifyPickup && ['pending', 'preparing', 'ready'].includes(o.status)) {
+      if (settings.notifyPickup && isActiveOrder(o.status)) {
         const pk = orderPickupInfo(o, store, products);
         const mins = minutesUntilPickupWindow(pk);
         if (mins <= settings.pickupReminderMinutes && pk.state !== 'after') {
@@ -878,14 +876,14 @@ export default function CustomerApp() {
             ) : orders.map((o) => {
               const store = storeById[o.store_id];
               const pk = orderPickupInfo(o, store, products);
-              const soon = ['pending', 'preparing', 'ready'].includes(o.status)
+              const soon = isActiveOrder(o.status)
                 && minutesUntilPickupWindow(pk) <= settings.pickupReminderMinutes && pk.state !== 'after';
               return (
                 <article key={o.id} className={`card ${soon ? 'order-soon' : ''}`} style={{ marginBottom: 12 }}>
                   <div className="spread">
                     <strong className="serif">{o.order_no}</strong>
-                    <span className={`badge ${o.status === 'cancelled' ? 'gray' : o.status === 'ready' ? '' : o.status === 'completed' ? 'done' : o.status === 'pending' ? 'warn' : 'amber'}`}>
-                      {STATUS_LABEL[o.status]}
+                    <span className={`badge ${o.status === 'cancelled' ? 'gray' : effectiveStatus(o.status) === 'ready' ? '' : o.status === 'completed' ? 'done' : 'warn'}`}>
+                      {STATUS_LABEL[effectiveStatus(o.status)]}
                     </span>
                   </div>
                   <p className="muted" style={{ marginTop: 4 }}>{storeShortName(store?.name)}・{new Date(o.created_at).toLocaleString('zh-TW')}</p>
@@ -905,10 +903,11 @@ export default function CustomerApp() {
                       {pk.shortLabel}・{pk.countdownLabel}
                     </span>
                   </div>
-                  {['pending', 'preparing', 'ready'].includes(o.status) && (
+                  {isActiveOrder(o.status) && (
                     <div className="order-qr">
                       <PickupQrCode orderId={o.id} pickupCode={o.pickup_code} size={176} />
                       <span>到店出示 QR Code 掃描取貨</span>
+                      <BackupPickupCode pickupCode={o.pickup_code} />
                     </div>
                   )}
                   <p className="muted" style={{ marginTop: 4 }}>
@@ -920,7 +919,7 @@ export default function CustomerApp() {
                   )}
                   <OrderTimeline order={o} />
                   {soon && <p className="pickup urgent" style={{ marginTop: 6 }}>快到你選的取餐時間了，記得準時到店。</p>}
-                  {(o.status === 'pending' || o.status === 'preparing') && (
+                  {o.status === 'pending' && (
                     <button className="ghost" style={{ marginTop: 12 }} onClick={() => setCancelTarget(o)}>取消訂單</button>
                   )}
                 </article>
@@ -1359,6 +1358,7 @@ export default function CustomerApp() {
                 <span className="muted">訂單 {successOrder.orderNo}・{successOrder.itemsLabel}</span>
                 <PickupQrCode orderId={successOrder.id} pickupCode={successOrder.pickupCode} size={188} />
                 <span>到店出示 QR Code 掃描取貨</span>
+                <BackupPickupCode pickupCode={successOrder.pickupCode} />
               </section>
             </div>
             <p style={{ textAlign: 'center', marginTop: 6, fontWeight: 800 }}>
@@ -1506,7 +1506,13 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         </div>
         <div className="report-rows" style={{ marginTop: 14 }}>
           <div className="report-row detail-row"><span>成分</span><strong>{info.ingredients}</strong></div>
-          <div className="report-row detail-row"><span>過敏原</span><strong>{info.allergens}</strong></div>
+          <div className="report-row detail-row allergen-row"><span>過敏原</span>
+            <span className="allergen-tags">
+              {info.allergens.split(/[、,，;；]+/).map((a) => a.trim()).filter(Boolean).map((a) => (
+                <strong key={a} className="allergen-tag">{a}</strong>
+              ))}
+            </span>
+          </div>
           <div className="report-row detail-row"><span>熱量</span>
             <strong>{info.calories != null ? `約 ${info.calories} kcal` : '—'}</strong></div>
         </div>

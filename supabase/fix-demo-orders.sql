@@ -49,7 +49,7 @@ resolved as (
   select
     c.id,
     case
-      when c.status in ('pending', 'preparing', 'ready') then
+      when c.status in ('pending', 'ready') then
         case
           when c.now_local::time <= c.latest_time and c.next_slot <= c.latest_time
             then (c.now_local::date + c.next_slot)
