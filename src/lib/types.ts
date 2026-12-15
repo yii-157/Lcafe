@@ -12,6 +12,7 @@ export interface Store {
   id: string;
   name: string;
   address: string;
+  city?: string | null; // 縣市（門市搜尋篩選用；舊資料可由地址推導）
   closing_time: string; // "22:00:00"
 }
 
@@ -29,7 +30,6 @@ export interface Product {
   expires_at: string | null; // 保存時限；null = 今日打烊前（舊資料預設）
   ingredients?: string | null; // 成分（舊資料可能沒有，前端依分類給預設提示）
   allergens?: string | null; // 過敏原
-  serving?: string | null; // 份量，例如「1 份・約 120g」
   calories?: number | null; // 熱量 kcal（估算）
   created_at: string;
 }
@@ -70,6 +70,9 @@ export interface OrderItem {
   category_snapshot: string;
   price: number;
   qty: number;
+  expires_at_snapshot?: string | null; // 下單當下保存期限（舊訂單可能沒有）
+  pickup_start_at?: string | null; // 舊版分段取餐窗快照（相容保留）
+  pickup_end_at?: string | null;
 }
 
 export interface Order {
@@ -85,7 +88,11 @@ export interface Order {
   points_earned?: number | null; // 完成取貨後獲得的點數
   payment_method?: string | null; // 付款方式（舊訂單可能沒有）
   payment_status?: string | null; // demo_paid=示範付款 / pay_at_store=取餐時付款
-  pickup_code: string;
+  pickup_code: string; // 只編進 QR 驗證內容，消費者畫面不顯示數字
+  pickup_at?: string | null; // 客人選定的取餐時間（17:00–打烊前 1 小時，且不晚於保存期限）
+  pickup_start_at?: string | null; // 相容欄位：新版與 pickup_at 相同；舊訂單為分段取餐窗
+  pickup_end_at?: string | null;
+  note?: string | null; // 客人備註（給門市的話）
   created_at: string;
   completed_at: string | null;
   order_items?: OrderItem[];
@@ -140,17 +147,38 @@ export interface Coupon {
   used_order_id: string | null;
 }
 
-/** 集點規則：完成取貨每 1 份得 10 點，50 點兌換 NT$20 折價券（後端 RPC 需一致） */
+/** 集點規則：完成取貨每 1 份得 10 點（後端 RPC 需一致） */
 export const POINTS_PER_PORTION = 10;
 export const POINTS_PER_COUPON = 50;
 export const COUPON_AMOUNT = 20;
+/** 兌換階梯：點數換越多、每點價值略高（後端 redeem_coupon 需一致） */
+export const REDEEM_OPTIONS = [
+  { points: 50, amount: 20 },
+  { points: 100, amount: 45 },
+  { points: 200, amount: 100 },
+] as const;
+/** 等級：依「累計獲得點數」判定（換券扣的是可用點數，不影響等級） */
+export const POINTS_LEVELS = [
+  { at: 0, name: '種子', icon: '🌱' },
+  { at: 200, name: '幼苗', icon: '🌿' },
+  { at: 600, name: '小樹', icon: '🌳' },
+  { at: 1500, name: '大樹', icon: '🌲' },
+] as const;
+
+export interface TaskClaim {
+  customer_id: string;
+  task_key: string;
+  week_key: string; // 台北週一日期 YYYY-MM-DD
+  points: number;
+  claimed_at: string;
+}
 
 /** 商品沒填成分/過敏原時的分類預設提示（避免詳情空白；正式標示以店家填寫為準） */
-export const CATEGORY_FOOD_INFO: Record<string, { ingredients: string; allergens: string; serving: string; calories: number }> = {
-  '麵包糕點': { ingredients: '麵粉、奶油、雞蛋、牛奶、糖、酵母', allergens: '麩質、蛋、奶', serving: '1 份・約 100g', calories: 320 },
-  '輕食三明治': { ingredients: '吐司或貝果、火腿或雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', serving: '1 份・約 180g', calories: 420 },
-  '甜點蛋糕': { ingredients: '麵粉、雞蛋、奶油、牛奶、糖、可可或焦糖', allergens: '麩質、蛋、奶', serving: '1 片・約 90g', calories: 350 },
-  '咖啡飲品': { ingredients: '咖啡豆、水（拿鐵另含牛奶）', allergens: '奶（拿鐵）；美式無常見過敏原', serving: '1 杯・約 360ml', calories: 120 },
-  '盲包': { ingredients: '隨機組合當日剩餘麵包、甜點或飲品，內容以取餐時為準', allergens: '可能含麩質、蛋、奶、堅果，過敏者請先詢問店員', serving: '1 袋・約 2–3 項', calories: 550 },
+export const CATEGORY_FOOD_INFO: Record<string, { ingredients: string; allergens: string; calories: number }> = {
+  '麵包糕點': { ingredients: '麵粉、奶油、雞蛋、牛奶、糖、酵母', allergens: '麩質、蛋、奶', calories: 320 },
+  '輕食三明治': { ingredients: '吐司或貝果、火腿或雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 420 },
+  '甜點蛋糕': { ingredients: '麵粉、雞蛋、奶油、牛奶、糖、可可或焦糖', allergens: '麩質、蛋、奶', calories: 350 },
+  '咖啡飲品': { ingredients: '咖啡豆、水（拿鐵另含牛奶）', allergens: '奶（拿鐵）；美式無常見過敏原', calories: 120 },
+  '盲包': { ingredients: '隨機組合當日剩餘麵包、甜點或飲品，內容以取餐時為準', allergens: '可能含麩質、蛋、奶、堅果，過敏者請先詢問店員', calories: 550 },
 };
-export const DEFAULT_FOOD_INFO = { ingredients: '成分請洽店員確認', allergens: '過敏原請洽店員確認', serving: '1 份', calories: 300 };
+export const DEFAULT_FOOD_INFO = { ingredients: '成分請洽店員確認', allergens: '過敏原請洽店員確認', calories: 300 };

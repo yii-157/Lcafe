@@ -1,4 +1,4 @@
-import { CATEGORY_FOOD_INFO, COEFFICIENTS, DEFAULT_COEF, DEFAULT_FOOD_INFO, CO2_PER_TREE_YEAR, DailyListing, Order, Product, Store } from './types';
+import { CATEGORY_FOOD_INFO, COEFFICIENTS, DEFAULT_COEF, DEFAULT_FOOD_INFO, CO2_PER_TREE_YEAR, DailyListing, Order, POINTS_LEVELS, Product, Store, TaskClaim } from './types';
 
 /** 取得 Asia/Taipei 目前時間（時、分） */
 export function taipeiNow(): { h: number; m: number; label: string } {
@@ -11,35 +11,255 @@ export function taipeiNow(): { h: number; m: number; label: string } {
 }
 
 export interface PickupInfo {
-  windowLabel: string; // 21:00–22:00
-  shortLabel: string; // 21:30–22:30 取餐
+  windowLabel: string; // 17:00–21:00（可選範圍）或 18:00（客人選定時間）
+  shortLabel: string; // 今日 17:00–18:00 可取餐／今日 18:00 取餐
+  dateLabel: string; // 今日／明日／12/16
   state: 'before' | 'during' | 'after';
-  countdownLabel: string; // 短標籤：25分後開始／取餐中 · 剩55分／今日已結束
-  urgent: boolean; // 取餐中且剩不到 15 分鐘
+  countdownLabel: string;
+  urgent: boolean;
+  startAt: Date;
+  endAt: Date;
 }
 
-/** 取餐時段 = 打烊前 1 小時 */
-export function pickupInfo(closingTime: string): PickupInfo {
-  const [ch, cm] = closingTime.split(':').map(Number);
-  const closeMin = ch * 60 + (cm || 0);
-  const startMin = closeMin - 60;
-  const fmt = (t: number) => `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
-  const { h, m } = taipeiNow();
-  const nowMin = h * 60 + m;
-  const windowLabel = `${fmt(startMin)}–${fmt(closeMin)}`;
-  const shortLabel = `${windowLabel} 取餐`;
-  if (nowMin < startMin) {
-    const diff = startMin - nowMin;
-    const h = Math.floor(diff / 60); const m = diff % 60;
-    return { windowLabel, shortLabel, state: 'before', urgent: false,
-      countdownLabel: h > 0 ? `${h}小時${m ? `${m}分` : ''}後開始` : `${m}分後開始` };
+/** 剩食營業時間：每天 17:00 到打烊前 1 小時，客人自選取餐時間（不分段、不拆單） */
+export const PICKUP_OPEN_TIME = '17:00';
+
+function taipeiParts(d: Date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    time: `${String(Number(get('hour')) % 24).padStart(2, '0')}:${get('minute')}`,
+  };
+}
+function pickupDateLabel(date: string): string {
+  const today = taipeiDateStr();
+  if (date === today) return '今日';
+  const tomorrow = taipeiDateStr(new Date(Date.now() + 86400000));
+  if (date === tomorrow) return '明日';
+  return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+}
+function taipeiInstant(date: string, time: string): Date {
+  const t = time.length === 5 ? `${time}:00` : time;
+  return new Date(`${date}T${t}+08:00`);
+}
+function closingMinusHour(date: string, closingTime: string): Date {
+  return new Date(taipeiInstant(date, closingTime).getTime() - 60 * 60000);
+}
+function floorHalfHour(d: Date): Date {
+  return new Date(Math.floor(d.getTime() / (30 * 60000)) * 30 * 60000);
+}
+function ceilHalfHour(d: Date): Date {
+  return new Date(Math.ceil(d.getTime() / (30 * 60000)) * 30 * 60000);
+}
+function durationLabel(minutes: number): string {
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60); const m = minutes % 60;
+  if (d > 0) return `${d}天${h ? `${h}小時` : ''}`;
+  return h > 0 ? `${h}小時${m ? `${m}分` : ''}` : `${m}分`;
+}
+
+/** 可選取餐範圍（17:00–打烊前 1 小時，且不晚於保存期限） */
+function makeRangeInfo(startAt: Date, endAt: Date): PickupInfo {
+  const start = taipeiParts(startAt);
+  const end = taipeiParts(endAt);
+  const dateLabel = pickupDateLabel(start.date);
+  const windowLabel = start.time === end.time ? start.time : `${start.time}–${end.time}`;
+  const shortLabel = `${dateLabel} ${windowLabel} 可取餐`;
+  const now = Date.now();
+  if (now < startAt.getTime()) {
+    return { windowLabel, shortLabel, dateLabel, state: 'before', urgent: false, startAt, endAt,
+      countdownLabel: `${dateLabel === '今日' ? '' : `${dateLabel} `}${start.time} 開始` };
   }
-  if (nowMin < closeMin) {
-    const diff = closeMin - nowMin;
-    return { windowLabel, shortLabel, state: 'during', urgent: diff <= 15,
-      countdownLabel: `取餐中 · 剩${diff}分` };
+  if (now <= endAt.getTime()) {
+    const diff = Math.ceil((endAt.getTime() - now) / 60000);
+    return { windowLabel, shortLabel, dateLabel, state: 'during', urgent: diff <= 30, startAt, endAt,
+      countdownLabel: `可選到 ${end.time}` };
   }
-  return { windowLabel, shortLabel, state: 'after', urgent: false, countdownLabel: '今日已結束' };
+  return { windowLabel, shortLabel, dateLabel, state: 'after', urgent: false, startAt, endAt,
+    countdownLabel: '取餐時間已過' };
+}
+
+/** 客人選定的取餐時間 */
+function makeChosenInfo(at: Date): PickupInfo {
+  const parts = taipeiParts(at);
+  const dateLabel = pickupDateLabel(parts.date);
+  const shortLabel = `${dateLabel} ${parts.time} 取餐`;
+  const now = Date.now();
+  const diffMin = Math.ceil((at.getTime() - now) / 60000);
+  if (now < at.getTime()) {
+    return { windowLabel: parts.time, shortLabel, dateLabel, state: 'before',
+      urgent: diffMin <= 30, startAt: at, endAt: at,
+      countdownLabel: `還有 ${durationLabel(diffMin)}` };
+  }
+  if (now < at.getTime() + 30 * 60000) {
+    return { windowLabel: parts.time, shortLabel, dateLabel, state: 'during',
+      urgent: true, startAt: at, endAt: at, countdownLabel: '取餐時間到了' };
+  }
+  return { windowLabel: parts.time, shortLabel, dateLabel, state: 'after',
+    urgent: false, startAt: at, endAt: at, countdownLabel: '取餐時間已過' };
+}
+
+export interface ProductPickupRange {
+  info: PickupInfo | null;
+  available: boolean; // 剩食營業時間內還有可選時段（且在保存期限內）
+  reason: 'ok' | 'expired' | 'too-early' | 'no-slot';
+  label: string; // 今日 17:00–18:00 可取餐／保存期限太早・剩食時段賣不了
+  expiresAt: Date;
+  startAt: Date;
+  lastSlotAt: Date;
+}
+
+/**
+ * 單一商品可選取餐範圍：保存期限當日 17:00 起，
+ * 最晚選到「打烊前 1 小時」與「保存期限」較早者（每 30 分鐘一個時段）。
+ * 保存期限早於 17:00 的商品在剩食營業時間內無法取餐。
+ */
+export function productPickupRange(product: Product, store?: Store | null): ProductPickupRange {
+  const closing = store?.closing_time ?? '22:00';
+  const expiresAt = expiryInfo(product, store).expiresAt;
+  const date = taipeiDateStr(expiresAt);
+  const startAt = taipeiInstant(date, PICKUP_OPEN_TIME);
+  const lastSlotAt = new Date(Math.min(
+    closingMinusHour(date, closing).getTime(), floorHalfHour(expiresAt).getTime()));
+  const base = { expiresAt, startAt, lastSlotAt };
+  if (expiresAt.getTime() <= Date.now()) {
+    return { ...base, info: null, available: false, reason: 'expired', label: '已過保存時限' };
+  }
+  if (lastSlotAt.getTime() < startAt.getTime()) {
+    return { ...base, info: null, available: false, reason: 'too-early',
+      label: '保存期限太早・剩食時段賣不了' };
+  }
+  const info = makeRangeInfo(startAt, lastSlotAt);
+  const firstAvailable = new Date(Math.max(startAt.getTime(), ceilHalfHour(new Date()).getTime()));
+  if (firstAvailable.getTime() > lastSlotAt.getTime()) {
+    return { ...base, info, available: false, reason: 'no-slot', label: '取餐時間已過・消費者看不到' };
+  }
+  return { ...base, info, available: true, reason: 'ok', label: info.shortLabel };
+}
+
+/** 門市今日剩食營業時間（地圖頁顯示用）：17:00–打烊前 1 小時 */
+export function storePickupInfo(closingTime: string): PickupInfo {
+  const today = taipeiDateStr();
+  return makeRangeInfo(
+    taipeiInstant(today, PICKUP_OPEN_TIME), closingMinusHour(today, closingTime));
+}
+export const pickupInfo = storePickupInfo;
+
+export interface PickupOption {
+  at: Date; iso: string; label: string; disabled: boolean; reason: string;
+}
+export interface CheckoutPickup {
+  dateLabel: string;
+  earliestProductName: string;
+  earliestExpiry: Date;
+  options: PickupOption[];
+  availableOptions: PickupOption[];
+  note: string;
+}
+
+/**
+ * 結帳取餐時間選項：以購物車最早到期的商品保存期限當日為取餐日，
+ * 17:00 到打烊前 1 小時每 30 分鐘一個時段；
+ * 超過最早保存期限或已過的時間停用，確保取餐在保存期限內。
+ */
+export function checkoutPickupOptions(
+  items: { product: Product }[], store?: Store | null,
+): CheckoutPickup | null {
+  if (items.length === 0) return null;
+  const closing = store?.closing_time ?? '22:00';
+  const withExpiry = items.map(({ product }) => ({
+    product, expiresAt: expiryInfo(product, store).expiresAt,
+  })).sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime());
+  const earliest = withExpiry[0];
+  const date = taipeiDateStr(earliest.expiresAt);
+  const dateLabel = pickupDateLabel(date);
+  const startAt = taipeiInstant(date, PICKUP_OPEN_TIME);
+  const lastAt = closingMinusHour(date, closing);
+  const options: PickupOption[] = [];
+  for (let t = startAt.getTime(); t <= lastAt.getTime(); t += 30 * 60000) {
+    const at = new Date(t);
+    const label = taipeiParts(at).time;
+    const past = t < Date.now() - 60000;
+    const afterExpiry = t > earliest.expiresAt.getTime();
+    options.push({
+      at, iso: at.toISOString(), label,
+      disabled: past || afterExpiry,
+      reason: afterExpiry ? '超過保存期限' : past ? '時間已過' : '',
+    });
+  }
+  const availableOptions = options.filter((o) => !o.disabled);
+  const expiryTime = taipeiParts(earliest.expiresAt).time;
+  const lastValid = [...options].reverse().find((o) => o.at.getTime() <= earliest.expiresAt.getTime());
+  let note = '';
+  if (availableOptions.length === 0) {
+    note = earliest.expiresAt.getTime() < startAt.getTime()
+      ? `「${earliest.product.name}」保存至 ${expiryTime}，早於 17:00 剩食營業時間，無法取餐，請移除這項商品。`
+      : '今天可選的取餐時間都過了，請移除已過保存期限的商品或明天再來。';
+  } else if (lastValid && lastValid.at.getTime() < lastAt.getTime()) {
+    note = `「${earliest.product.name}」保存至 ${expiryTime}，請選 ${lastValid.label} 前取餐。`;
+  }
+  return {
+    dateLabel, earliestProductName: earliest.product.name,
+    earliestExpiry: earliest.expiresAt, options, availableOptions, note,
+  };
+}
+
+/**
+ * 訂單取餐時間：優先用客人選定的 pickup_at；
+ * 舊訂單退回 pickup_start_at（新版與 pickup_at 相同），再退回保存期限推算範圍。
+ */
+export function orderPickupInfo(order: Order, store?: Store | null, products: Product[] = []): PickupInfo {
+  const closing = store?.closing_time ?? '22:00';
+  if (order.pickup_at) return makeChosenInfo(new Date(order.pickup_at));
+  if (order.pickup_start_at && order.pickup_end_at
+    && order.pickup_start_at === order.pickup_end_at) {
+    return makeChosenInfo(new Date(order.pickup_start_at));
+  }
+  if (order.pickup_start_at && order.pickup_end_at) {
+    // 上一版分段取餐窗的舊訂單：照舊顯示時段
+    const startAt = new Date(order.pickup_start_at);
+    const endAt = new Date(order.pickup_end_at);
+    const info = makeRangeInfo(startAt, endAt);
+    return { ...info, shortLabel: `${info.dateLabel} ${info.windowLabel} 取餐` };
+  }
+  const itemEnds = (order.order_items ?? [])
+    .map((it) => it.expires_at_snapshot)
+    .filter((x): x is string => Boolean(x))
+    .map((x) => new Date(x).getTime());
+  const productEnds = (order.order_items ?? [])
+    .map((it) => products.find((p) => p.id === it.product_id))
+    .filter((p): p is Product => Boolean(p))
+    .map((p) => expiryInfo(p, store).expiresAt.getTime());
+  const ends = itemEnds.length > 0 ? itemEnds : productEnds;
+  if (ends.length > 0) {
+    const earliest = new Date(Math.min(...ends));
+    const date = taipeiDateStr(earliest);
+    const lastSlot = new Date(Math.min(
+      closingMinusHour(date, closing).getTime(), floorHalfHour(earliest).getTime()));
+    return makeRangeInfo(taipeiInstant(date, PICKUP_OPEN_TIME), lastSlot);
+  }
+  const orderDate = taipeiDateStr(new Date(order.created_at));
+  return makeRangeInfo(
+    taipeiInstant(orderDate, PICKUP_OPEN_TIME), closingMinusHour(orderDate, closing));
+}
+
+/** 距離選定取餐時間還有幾分鐘（負數 = 已到） */
+export function minutesUntilPickupWindow(info: PickupInfo): number {
+  return Math.floor((info.startAt.getTime() - Date.now()) / 60000);
+}
+
+/** 消費者買不到的原因（後台提示用）；買得到回傳 null */
+export function productUnavailableReason(product: Product, store?: Store | null): string | null {
+  if (product.stock <= 0) return '已賣完';
+  const range = productPickupRange(product, store);
+  if (range.reason === 'expired') return '已過保存時限';
+  if (range.reason === 'too-early') return '保存期限太早・剩食時段賣不了';
+  if (range.reason === 'no-slot') return '取餐時間已過';
+  return null;
 }
 
 export interface Impact { portions: number; moneySaved: number; foodKg: number; co2Kg: number; trees: number }
@@ -126,7 +346,7 @@ export function last7DayPortions(orders: Order[]): DayPortions[] {
   const byDate = new Map(days.map((d) => [d.date, d]));
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
-    const day = byDate.get(orderTaipeiDate(o));
+    const day = byDate.get(taipeiDateStr(new Date(o.completed_at ?? o.created_at)));
     if (day) day.portions += (o.order_items ?? []).reduce((s, it) => s + it.qty, 0);
   }
   return days;
@@ -171,17 +391,21 @@ export function taipeiClosingInstant(closingTime: string, dayOffset = 0): Date {
   return new Date(`${date}T${time}+08:00`);
 }
 
-export type ShelfLifeChoice = 'closing' | '2h' | '4h' | 'tomorrow';
+export type ShelfLifeChoice = 'today14' | 'today16' | 'today18' | 'today20' | 'closing' | '2h' | '4h' | 'tomorrow';
 /** 店家選保存時限 → 存入 expires_at 的時刻 */
 export function expiryFromChoice(choice: ShelfLifeChoice, closingTime: string): string {
   if (choice === '2h') return new Date(Date.now() + 2 * 3600000).toISOString();
   if (choice === '4h') return new Date(Date.now() + 4 * 3600000).toISOString();
   if (choice === 'tomorrow') return taipeiClosingInstant(closingTime, 1).toISOString();
+  if (choice.startsWith('today')) {
+    const hour = choice.slice(5).padStart(2, '0');
+    return new Date(`${taipeiDateStr()}T${hour}:00:00+08:00`).toISOString();
+  }
   return taipeiClosingInstant(closingTime, 0).toISOString();
 }
 
 export interface ExpiryInfo {
-  label: string; // 保存剩 2小時15分／保存剩 45分／已過保存時限
+  label: string; // 保存至 18:00・剩 2小時15分／已過保存時限
   state: 'ok' | 'soon' | 'expired'; // soon = 不到 1 小時
   minutesLeft: number;
   expiresAt: Date;
@@ -197,7 +421,10 @@ export function expiryInfo(product: Product, store?: Store | null): ExpiryInfo {
   }
   const h = Math.floor(minutesLeft / 60);
   const m = minutesLeft % 60;
-  const label = h > 0 ? `保存剩 ${h}小時${m ? `${m}分` : ''}` : `保存剩 ${m}分`;
+  const expiryParts = taipeiParts(expiresAt);
+  const expiryDay = pickupDateLabel(expiryParts.date);
+  const remain = h > 0 ? `剩 ${h}小時${m ? `${m}分` : ''}` : `剩 ${m}分`;
+  const label = `保存至 ${expiryDay === '今日' ? '' : `${expiryDay} `}${expiryParts.time}・${remain}`;
   return { label, state: minutesLeft < 60 ? 'soon' : 'ok', minutesLeft, expiresAt };
 }
 
@@ -286,25 +513,153 @@ export function categoryAdvice(products: Product[], categories: readonly string[
   }).sort((a, b) => b.stock - a.stock);
 }
 
-/** 今日取餐時段開始時刻（打烊前 1 小時，台北時間） */
-export function pickupStartInstant(closingTime: string): Date {
-  return new Date(taipeiClosingInstant(closingTime, 0).getTime() - 60 * 60000);
+/** 今日剩食營業時間開始時刻（17:00） */
+export function pickupStartInstant(): Date {
+  return taipeiInstant(taipeiDateStr(), PICKUP_OPEN_TIME);
 }
-/** 距離取餐開始還有幾分鐘（負數 = 已開始） */
-export function minutesUntilPickup(closingTime: string): number {
-  return Math.floor((pickupStartInstant(closingTime).getTime() - Date.now()) / 60000);
+/** 距離今日 17:00 還有幾分鐘（負數 = 已開始） */
+export function minutesUntilPickup(): number {
+  return Math.floor((pickupStartInstant().getTime() - Date.now()) / 60000);
 }
 
-export interface FoodInfo { ingredients: string; allergens: string; serving: string; calories: number | null; isDefault: boolean }
-/** 商品成分/過敏原/份量/熱量：店家有填用填的，沒填依分類給預設提示 */
+export interface FoodInfo { ingredients: string; allergens: string; calories: number | null; isDefault: boolean }
+/** 商品成分/過敏原/熱量：店家有填用填的，沒填依分類給預設提示 */
 export function foodInfo(product: Product): FoodInfo {
   const d = CATEGORY_FOOD_INFO[product.category] ?? DEFAULT_FOOD_INFO;
   const has = Boolean(product.ingredients?.trim() || product.allergens?.trim());
   return {
     ingredients: product.ingredients?.trim() || d.ingredients,
     allergens: product.allergens?.trim() || d.allergens,
-    serving: product.serving?.trim() || d.serving,
     calories: product.calories ?? d.calories,
     isDefault: !has,
   };
+}
+
+/* ---------- 個人惜食 / 集點強化 ---------- */
+export const completedOrders = (orders: Order[]) => orders.filter((o) => o.status === 'completed');
+export const orderPortions = (o: Order) => (o.order_items ?? []).reduce((s, it) => s + it.qty, 0);
+/** 完成日期（台北）：以 completed_at 為準，舊資料退回 created_at */
+export const completedTaipeiDate = (o: Order) => taipeiDateStr(new Date(o.completed_at ?? o.created_at));
+
+function addDaysStr(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T12:00:00+08:00`);
+  d.setDate(d.getDate() + days);
+  return taipeiDateStr(d);
+}
+/** 本週週一（台北）日期字串，週任務週期 key */
+export function taipeiWeekKey(d: Date = new Date()): string {
+  const today = taipeiDateStr(d);
+  const dow = new Date(`${today}T12:00:00+08:00`).getDay(); // 0=日
+  return addDaysStr(today, -((dow + 6) % 7));
+}
+
+/** 連續天數：目前連續（到今天或昨天為止）與歷史最長 */
+export function streakInfo(orders: Order[]): { current: number; longest: number } {
+  const days = [...new Set(completedOrders(orders).map(completedTaipeiDate))].sort();
+  if (days.length === 0) return { current: 0, longest: 0 };
+  let longest = 1, run = 1;
+  for (let i = 1; i < days.length; i++) {
+    run = addDaysStr(days[i - 1], 1) === days[i] ? run + 1 : 1;
+    longest = Math.max(longest, run);
+  }
+  const today = taipeiDateStr();
+  const last = days[days.length - 1];
+  let current = 0;
+  if (last === today || last === addDaysStr(today, -1)) {
+    current = 1;
+    for (let i = days.length - 1; i > 0; i--) {
+      if (addDaysStr(days[i - 1], 1) === days[i]) current += 1; else break;
+    }
+  }
+  return { current, longest };
+}
+
+export interface HeatCell { date: string; day: number; portions: number; future: boolean; blank?: boolean }
+/** 本月月曆熱力圖（週一開頭）；portions 依完成日期 */
+export function monthHeatmap(orders: Order[]): { cells: HeatCell[]; monthPortions: number; label: string } {
+  const today = taipeiDateStr();
+  const [y, m] = today.split('-').map(Number);
+  const first = `${y}-${String(m).padStart(2, '0')}-01`;
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const byDate = new Map<string, number>();
+  for (const o of completedOrders(orders)) {
+    const d = completedTaipeiDate(o);
+    if (d.startsWith(today.slice(0, 7))) byDate.set(d, (byDate.get(d) ?? 0) + orderPortions(o));
+  }
+  const lead = (new Date(`${first}T12:00:00+08:00`).getDay() + 6) % 7;
+  const cells: HeatCell[] = Array.from({ length: lead }, (_, i) =>
+    ({ date: `blank-${i}`, day: 0, portions: 0, future: false, blank: true }));
+  let monthPortions = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const date = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const portions = byDate.get(date) ?? 0;
+    monthPortions += portions;
+    cells.push({ date, day: d, portions, future: date > today });
+  }
+  return { cells, monthPortions, label: `${m} 月` };
+}
+
+export interface Achievement { id: string; name: string; condition: string; unlocked: boolean; icon: string }
+/** 成就徽章：份數階梯＋連續天數共 8 個 */
+export function achievements(portions: number, longestStreak: number): Achievement[] {
+  const tiers = [1, 5, 10, 25, 50, 100];
+  const names = ['第一口', '小小守護', '惜食好手', '食物救援隊', '惜食達人', '百份英雄'];
+  const icons = ['🥐', '🌱', '🍞', '🧺', '🏅', '👑'];
+  return [
+    ...tiers.map((t, i) => ({
+      id: `portions-${t}`, name: names[i], condition: `累計 ${t} 份`,
+      unlocked: portions >= t, icon: icons[i],
+    })),
+    { id: 'streak-3', name: '三日不間斷', condition: '連續 3 天', unlocked: longestStreak >= 3, icon: '🔥' },
+    { id: 'streak-7', name: '一週習慣', condition: '連續 7 天', unlocked: longestStreak >= 7, icon: '🌈' },
+  ];
+}
+
+export interface PointsLevelInfo {
+  index: number; name: string; icon: string; nextAt: number | null;
+  toNext: number; progressPct: number;
+}
+/** 等級依累計獲得點數（lifetime），換券不扣等級 */
+export function pointsLevel(lifetime: number): PointsLevelInfo {
+  let idx = 0;
+  POINTS_LEVELS.forEach((l, i) => { if (lifetime >= l.at) idx = i; });
+  const cur = POINTS_LEVELS[idx];
+  const next = POINTS_LEVELS[idx + 1] ?? null;
+  return {
+    index: idx, name: cur.name, icon: cur.icon,
+    nextAt: next?.at ?? null,
+    toNext: next ? Math.max(0, next.at - lifetime) : 0,
+    progressPct: next ? Math.min(100, Math.round(((lifetime - cur.at) / (next.at - cur.at)) * 100)) : 100,
+  };
+}
+
+export interface WeeklyTask {
+  key: string; name: string; desc: string; target: number; progress: number;
+  reward: number; claimed: boolean; done: boolean; icon: string;
+}
+/** 本週任務（台北週一重置）：進度依本週已完成訂單，領取狀態依 task_claims */
+export function weeklyTasks(orders: Order[], claims: TaskClaim[]): WeeklyTask[] {
+  const week = taipeiWeekKey();
+  const weekEnd = addDaysStr(week, 7);
+  const done = completedOrders(orders).filter((o) => {
+    const d = completedTaipeiDate(o);
+    return d >= week && d < weekEnd;
+  });
+  const portions = done.reduce((s, o) => s + orderPortions(o), 0);
+  const stores = new Set(done.map((o) => o.store_id)).size;
+  // 本週內最長連續天數（與後端 claim_weekly_task 一致）
+  const days = [...new Set(done.map(completedTaipeiDate))].sort();
+  let streak = days.length ? 1 : 0, run = 1;
+  for (let i = 1; i < days.length; i++) {
+    run = addDaysStr(days[i - 1], 1) === days[i] ? run + 1 : 1;
+    streak = Math.max(streak, run);
+  }
+  const claimedKeys = new Set(claims.filter((c) => c.week_key === week).map((c) => c.task_key));
+  const defs = [
+    { key: 'first_order', name: '本週第一單', desc: '完成 1 筆訂單', target: 1, progress: Math.min(1, done.length), reward: 30, icon: '🧾' },
+    { key: 'portions_10', name: '拯救十份', desc: '本週累計 10 份', target: 10, progress: Math.min(10, portions), reward: 50, icon: '🧺' },
+    { key: 'streak_3', name: '連續三天', desc: '連續 3 天完成取貨', target: 3, progress: Math.min(3, streak), reward: 80, icon: '🔥' },
+    { key: 'stores_2', name: '探索門市', desc: '在 2 家門市完成取貨', target: 2, progress: Math.min(2, stores), reward: 40, icon: '📍' },
+  ];
+  return defs.map((d) => ({ ...d, claimed: claimedKeys.has(d.key), done: d.progress >= d.target }));
 }

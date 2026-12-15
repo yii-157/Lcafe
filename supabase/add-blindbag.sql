@@ -9,13 +9,20 @@
 -- 1) 商品保存時限欄位（null = 今日打烊前）
 alter table public.products add column if not exists expires_at timestamptz;
 
--- 2) 每家門市各上架一項驚喜盲包（固定 id，重跑只更新不重複）
+-- 2) 示範盲包掛在 3 家台中市真實分店（先確保門市存在，尚未跑 add-all-stores.sql 也能執行）
+insert into public.stores (id, name, address, city, closing_time) values
+  ('e3bb68b0-567d-5800-839a-393b61c2413b', 'L咖啡廳 台中科大門市', '臺中市北區錦平里中華路二段120之3號', '臺中市', '22:00'),
+  ('5fd9aad6-5212-5960-8510-3af74340dbc8', 'L咖啡廳 健行門市', '臺中市北區邱厝里健行路391號', '臺中市', '21:00'),
+  ('84350c95-92a1-541c-b044-978b06ededa0', 'L咖啡廳 文心一店', '臺中市南屯區文心路一段376號', '臺中市', '21:30')
+on conflict (id) do nothing;
+
+-- 3) 每家示範門市各上架一項驚喜盲包（固定 id，重跑只更新不重複）
 insert into public.products (id, store_id, name, category, description, original_price, rescue_price, stock, sold_count, is_on_shelf)
 select v.id, s.id, '驚喜盲包', '盲包', v.description, v.original_price, v.rescue_price, v.stock, v.sold_count, true
 from (values
-  ('a0000000-0000-4000-8000-000000000012'::uuid, 'L咖啡廳 三民店', '隨機組合：麵包＋甜點，拆開才知道', 150, 89, 6, 18),
-  ('a0000000-0000-4000-8000-000000000013'::uuid, 'L咖啡廳 一中店', '隨機組合：三明治＋飲品，拆開才知道', 160, 95, 5, 15),
-  ('a0000000-0000-4000-8000-000000000014'::uuid, 'L咖啡廳 中科大店', '隨機組合：糕點＋咖啡，拆開才知道', 145, 85, 4, 12)
+  ('a0000000-0000-4000-8000-000000000012'::uuid, 'L咖啡廳 台中科大門市', '隨機組合：麵包＋甜點，拆開才知道', 150, 89, 6, 18),
+  ('a0000000-0000-4000-8000-000000000013'::uuid, 'L咖啡廳 健行門市', '隨機組合：三明治＋飲品，拆開才知道', 160, 95, 5, 15),
+  ('a0000000-0000-4000-8000-000000000014'::uuid, 'L咖啡廳 文心一店', '隨機組合：糕點＋咖啡，拆開才知道', 145, 85, 4, 12)
 ) as v(id, store_name, description, original_price, rescue_price, stock, sold_count)
 join public.stores s on s.name = v.store_name
 on conflict (id) do update set

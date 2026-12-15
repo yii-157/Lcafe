@@ -53,6 +53,79 @@ export function useBodyScrollLock(active: boolean) {
   }, [active]);
 }
 
+/** 由地址推導縣市（stores.city 未匯入的舊資料也可用） */
+export function storeCity(store: Pick<Store, 'address' | 'city'>): string {
+  if (store.city) return store.city;
+  const m = (store.address || '').match(/(臺北市|台北市|新北市|桃園市|臺中市|台中市|臺南市|台南市|高雄市|基隆市|新竹市|嘉義市|新竹縣|苗栗縣|彰化縣|南投縣|雲林縣|嘉義縣|屏東縣|宜蘭縣|花蓮縣|臺東縣|台東縣|澎湖縣|金門縣|連江縣)/);
+  return m ? m[1].replace('台北', '臺北').replace('台中', '臺中').replace('台南', '臺南').replace('台東', '臺東') : '其他';
+}
+
+export function filterStores(stores: Store[], city: string, query: string): Store[] {
+  const q = query.trim().toLowerCase();
+  return stores.filter((s) =>
+    (city === 'all' || storeCity(s) === city) &&
+    (!q || `${s.name} ${s.address} ${storeCity(s)}`.toLowerCase().includes(q)));
+}
+
+/**
+ * 可搜尋門市選擇器：縣市篩選＋關鍵字搜尋，結果最多顯示 30 家，
+ * 全台幾百家門市也不會一次渲染造成手機卡頓。
+ */
+export function StoreSearchSelect({ stores, value, onChange, allowAll = false, counts, label = '選擇門市' }: {
+  stores: Store[];
+  value: string;
+  onChange: (v: string) => void;
+  allowAll?: boolean;
+  counts?: Record<string, number>;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [city, setCity] = useState('all');
+  const [query, setQuery] = useState('');
+  const cities = [...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const results = filterStores(stores, city, query);
+  const selected = stores.find((s) => s.id === value);
+  const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); };
+  return (
+    <div className="store-picker">
+      <button type="button" className="store-picker-btn" aria-label={label} aria-expanded={open}
+        onClick={() => setOpen(!open)}>
+        <span>{value === 'all' && allowAll ? '全部門市' : selected ? selected.name.replace('L咖啡廳 ', '') : '選門市'}</span>
+        {counts && <span className={`chip-badge ${(counts[value] ?? 0) === 0 ? 'zero' : ''}`}>{counts[value] ?? 0}</span>}
+        <span aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="store-picker-panel">
+          <div className="store-picker-tools">
+            <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="縣市篩選">
+              <option value="all">全部縣市</option>
+              {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <input placeholder="搜尋分店或地址…" value={query}
+              onChange={(e) => setQuery(e.target.value)} aria-label="搜尋門市" />
+          </div>
+          <div className="store-picker-list" role="listbox" aria-label={label}>
+            {allowAll && (
+              <button type="button" className={value === 'all' ? 'on' : ''} onClick={() => pick('all')}>
+                <strong>全部門市</strong>
+                {counts && <span className="chip-badge">{counts.all ?? 0}</span>}
+              </button>
+            )}
+            {results.slice(0, 30).map((s) => (
+              <button key={s.id} type="button" className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
+                <span><strong>{s.name}</strong><small>{s.address}</small></span>
+                {counts && <span className={`chip-badge ${(counts[s.id] ?? 0) === 0 ? 'zero' : ''}`}>{counts[s.id] ?? 0}</span>}
+              </button>
+            ))}
+            {results.length === 0 && <p className="muted store-picker-empty">找不到門市，換個關鍵字試試。</p>}
+            {results.length > 30 && <p className="muted store-picker-empty">還有 {results.length - 30} 家，請用縣市或關鍵字縮小範圍。</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 各分類份數橫條（少字多圖） */
 export function CategoryBars({ orders, title }: { orders: Order[]; title: string }) {
   const rows = categoryBreakdown(orders, CATEGORIES);
@@ -428,7 +501,7 @@ export function CustomerAuthModal({ onClose, onDone }: { onClose: () => void; on
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>{mode === 'login' ? '會員登入' : '註冊會員'}</h2>
-        <p className="muted" style={{ marginTop: 6 }}>登入後即可下單，取餐時出示取貨碼就好。</p>
+        <p className="muted" style={{ marginTop: 6 }}>登入後即可下單，取餐時出示 QR Code 就好。</p>
         <button type="button" className="demo-btn" disabled={busy} onClick={demoLogin}>
           {busy ? '登入中…' : <><BoltIcon />示範帳號一鍵登入</>}
         </button>

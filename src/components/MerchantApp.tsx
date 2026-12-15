@@ -1,12 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, DailyListing, Order, OrderStatus, Product, STATUS_LABEL, Store, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   expiryFromChoice, expiryInfo, impactFromOrders, monthOrders, nt, oneDecimal,
-  orderTaipeiDate, pickupInfo, ShelfLifeChoice, taipeiDateLabel, taipeiDateStr,
+  orderPickupInfo, orderTaipeiDate, productPickupRange, productUnavailableReason,
+  ShelfLifeChoice, taipeiDateLabel, taipeiDateStr,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, ExpiryPill, ListedSoldTrend, OrderTimeline, StatTiles, SustainabilityCard } from './shared';
+import { CategoryBars, ConfirmModal, ExpiryPill, ListedSoldTrend, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard } from './shared';
 import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -33,9 +34,9 @@ export default function MerchantApp() {
   const todayOrders = orders.filter((o) => orderTaipeiDate(o) === today && o.status !== 'cancelled');
   const processing = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
   const boardProcessing = storeFilter === 'all' ? processing : processing.filter((o) => o.store_id === storeFilter);
-  // 販售中但消費者買不到（已賣完/已過保存時限）：消費者端不顯示，後台要提醒店家處理
+  // 販售中但消費者買不到（賣完/過期/保存期限太早/取餐時間已過）：後台提醒店家處理
   const unavailable = products.filter((x) => x.is_on_shelf &&
-    (x.stock <= 0 || expiryInfo(x, storeById[x.store_id]).state === 'expired'));
+    productUnavailableReason(x, storeById[x.store_id]) !== null);
 
   if (!profile || profile.role !== 'merchant') {
     return <MerchantLogin onDone={() => data.refresh()} />;
@@ -56,7 +57,7 @@ export default function MerchantApp() {
 
   const orderCard = (o: Order) => {
     const store = storeById[o.store_id];
-    const pk = store ? pickupInfo(store.closing_time) : null;
+    const pk = orderPickupInfo(o, store, products);
     return (
       <div key={o.id} className={`order-card ${pk?.urgent && o.status !== 'completed' ? 'urgent' : ''}`}>
         <div className="spread"><strong>{o.customer_name}</strong>
@@ -78,10 +79,11 @@ export default function MerchantApp() {
           <span>合計 <span className="amount">{nt(o.total)}</span></span>
           {(o.points_earned ?? 0) > 0 && <span className="muted">已發 {o.points_earned} 點</span>}
         </div>
+        {o.note && <p className="muted" style={{ marginTop: 6 }}>備註：{o.note}</p>}
         <OrderTimeline order={o} compact />
-        {pk?.urgent && o.status !== 'completed' && o.status !== 'cancelled' && (
-          <p className="pickup urgent">{pk.shortLabel}・{pk.countdownLabel}</p>
-        )}
+        <p className={`pickup ${pk.urgent && o.status !== 'completed' && o.status !== 'cancelled' ? 'urgent' : pk.state === 'during' ? 'now' : ''}`} style={{ marginTop: 8 }}>
+          {pk.shortLabel}・{pk.countdownLabel}
+        </p>
         <div className="row order-actions" style={{ marginTop: 12 }}>
           {o.status === 'pending' && <button className="brown" onClick={() => advance(o, 'preparing')}>確認訂單</button>}
           {o.status === 'preparing' && <button className="brown" onClick={() => advance(o, 'ready')}>完成準備</button>}
@@ -140,15 +142,15 @@ export default function MerchantApp() {
             <h2 className="admin-title">總覽</h2>
             {unavailable.length > 0 && (
               <div className="alert-banner unavailable-banner" role="alert">
-                有 {unavailable.length} 項商品已賣完或已過保存時限，消費者端看不到：
+                有 {unavailable.length} 項商品消費者買不到，消費者端看不到：
                 {unavailable.slice(0, 4).map((x) =>
-                  `${x.name}（${x.stock <= 0 ? '已賣完' : '已過保存時限'}）`).join('、')}
+                  `${x.name}（${productUnavailableReason(x, storeById[x.store_id])}）`).join('、')}
                 {unavailable.length > 4 ? ` 等 ${unavailable.length} 項` : ''}。
                 請到商品管理補貨、調整保存時限或下架。
                 <button className="ghost" style={{ marginLeft: 10 }} onClick={() => setTab('products')}>去處理</button>
               </div>
             )}
-            <PickupCodePanel orders={orders} refresh={data.refresh} />
+            <PickupQrPanel orders={orders} stores={stores} products={products} refresh={data.refresh} />
             <div className="kpis" style={{ marginTop: 16 }}>
               <div className="card kpi"><div className="kpi-label">今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
               <div className="card kpi"><div className="kpi-label">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
@@ -177,7 +179,7 @@ export default function MerchantApp() {
         )}
 
         {tab === 'orders' && (
-          <OrdersTab orders={orders} stores={stores} storeById={storeById} renderCard={orderCard}
+          <OrdersTab orders={orders} stores={stores} products={products} storeById={storeById} renderCard={orderCard}
             refresh={data.refresh} storeFilter={storeFilter} setStoreFilter={setStoreFilter} />
         )}
         {tab === 'products' && (
@@ -223,56 +225,182 @@ function waitingCounts(orders: Order[]): Record<string, number> {
   return counts;
 }
 
-/** 選擇分店 chips：總覽/訂單/商品/報表共用同一選擇，徽章數字由各頁傳入 */
+/** 選擇分店：全台門市多，改縣市＋關鍵字搜尋（結果上限 30 家），徽章數字由各頁傳入 */
 function StoreChips({ stores, value, onChange, counts }: {
-  stores: { id: string; name: string }[];
+  stores: Store[];
   value: 'all' | string; onChange: (v: 'all' | string) => void;
   counts: Record<string, number>;
 }) {
-  const chip = (id: 'all' | string, label: string) => {
-    const count = counts[id] ?? 0;
-    return (
-      <button key={id} className={`chip store-chip ${value === id ? 'on' : ''}`}
-        aria-pressed={value === id} onClick={() => onChange(id)}>
-        {label}
-        <span className={`chip-badge ${count === 0 ? 'zero' : ''}`}>{count}</span>
-      </button>
-    );
-  };
   return (
-    <div className="chips store-chips" role="group" aria-label="選擇分店">
-      {chip('all', '全部門市')}
-      {stores.map((s) => chip(s.id, s.name.replace('L咖啡廳 ', '')))}
+    <div style={{ marginTop: 10, maxWidth: 460 }}>
+      <StoreSearchSelect stores={stores} value={value} allowAll counts={counts}
+        label="選擇分店" onChange={(v) => onChange(v as 'all' | string)} />
     </div>
   );
 }
 
-/** 輸入取貨碼大區塊：總覽最上方與訂單管理共用 */
-function PickupCodePanel({ orders, refresh }: { orders: Order[]; refresh: () => Promise<void> }) {
+/** 掃 QR 取貨大區塊：總覽最上方與訂單管理共用。掃到先看摘要、確認後才完成。 */
+function PickupQrPanel({ orders, stores, products, refresh }: {
+  orders: Order[]; stores: Store[]; products: Product[]; refresh: () => Promise<void>;
+}) {
+  const [scanning, setScanning] = useState(false);
+  const [cameraMsg, setCameraMsg] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string; order?: Order } | null>(null);
+  const [pending, setPending] = useState<Order | null>(null);
   const [candidates, setCandidates] = useState<Order[]>([]);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | undefined>(undefined);
+  const lastScanRef = useRef(0);
+  const handledRef = useRef(false);
+
+  function stopCamera() {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = undefined;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setScanning(false);
+  }
+  useEffect(() => () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+  }, []);
+
+  function chooseOrder(order: Order) {
+    setCandidates([]);
+    if (order.status === 'completed') {
+      setPending(null);
+      setResult({ ok: false, text: `訂單 ${order.order_no} 已完成取貨` });
+      return;
+    }
+    if (order.status === 'cancelled') {
+      setPending(null);
+      setResult({ ok: false, text: `訂單 ${order.order_no} 已取消` });
+      return;
+    }
+    setResult(null);
+    setPending(order);
+  }
+
+  function handleScanned(raw: string) {
+    if (handledRef.current) return;
+    const match = raw.trim().match(/^lcafe:order:([0-9a-fA-F-]{36}):(\d{4})$/);
+    if (!match) {
+      setResult({ ok: false, text: '這不是 L咖啡廳取貨 QR Code，請再掃一次' });
+      return;
+    }
+    handledRef.current = true;
+    stopCamera();
+    const order = orders.find((o) => o.id === match[1]);
+    if (!order) {
+      setPending(null);
+      setResult({ ok: false, text: '找不到這筆訂單，可能不是本門市訂單，請重新整理後再試' });
+      return;
+    }
+    if (order.pickup_code !== match[2]) {
+      setPending(null);
+      setResult({ ok: false, text: 'QR Code 驗證不正確，請請客人重新出示訂單頁 QR' });
+      return;
+    }
+    chooseOrder(order);
+  }
+
+  async function startCamera() {
+    setResult(null);
+    setPending(null);
+    setCandidates([]);
+    setCameraMsg('');
+    handledRef.current = false;
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setCameraMsg('這個瀏覽器或網址不支援相機掃碼（需 HTTPS）。請改用手機 Chrome／Safari 開後台，或用下方手動備案。');
+      setManualOpen(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false,
+      });
+      streamRef.current = stream;
+      setScanning(true);
+      // 等 video 元素渲染後再綁定串流
+      window.setTimeout(async () => {
+        const video = videoRef.current;
+        if (!video || !streamRef.current) return;
+        video.srcObject = streamRef.current;
+        try { await video.play(); } catch { /* 使用者手勢後通常可播放 */ }
+        const Detector = (window as unknown as {
+          BarcodeDetector?: new (opts: { formats: string[] }) => {
+            detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]>;
+          };
+        }).BarcodeDetector;
+        let detector: InstanceType<NonNullable<typeof Detector>> | null = null;
+        try { detector = Detector ? new Detector({ formats: ['qr_code'] }) : null; } catch { detector = null; }
+        // 不支援 BarcodeDetector（例如 iOS Safari）時，動態載入 jsQR 解碼
+        const jsQR = detector ? null : (await import('jsqr')).default;
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const loop = async () => {
+          if (!streamRef.current || handledRef.current) return;
+          const now = performance.now();
+          if (video.readyState >= 2 && now - lastScanRef.current > 220) {
+            lastScanRef.current = now;
+            try {
+              if (detector) {
+                const found = await detector.detect(video);
+                if (found[0]?.rawValue) { handleScanned(found[0].rawValue); return; }
+              } else if (jsQR && ctx && video.videoWidth > 0) {
+                const scale = Math.min(1, 720 / video.videoWidth);
+                canvas.width = Math.round(video.videoWidth * scale);
+                canvas.height = Math.round(video.videoHeight * scale);
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const found = jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' });
+                if (found?.data) { handleScanned(found.data); return; }
+              }
+            } catch { /* 單幀解碼失敗就下一幀再試 */ }
+          }
+          rafRef.current = requestAnimationFrame(loop);
+        };
+        rafRef.current = requestAnimationFrame(loop);
+      }, 60);
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      setCameraMsg(name === 'NotAllowedError'
+        ? '相機權限被拒絕。請到瀏覽器設定允許相機後再掃，或用下方手動備案。'
+        : name === 'NotFoundError'
+          ? '找不到相機。請改用有相機的手機，或用下方手動備案。'
+          : '相機開啟失敗，請重新整理後再試，或用下方手動備案。');
+      setManualOpen(true);
+      stopCamera();
+    }
+  }
 
   async function verify(order: Order) {
-    if (!supabase) return;
+    if (!supabase || busy) return;
     setBusy(true);
-    const { error } = await supabase.rpc('verify_pickup', { p_order_id: order.id, p_code: code.trim() });
+    const { error } = await supabase.rpc('verify_pickup', {
+      p_order_id: order.id, p_code: order.pickup_code,
+    });
     setBusy(false);
     if (error) {
       setResult({ ok: false, text: `無法完成取貨：${error.message}` });
       return;
     }
+    setPending(null);
     setCandidates([]);
-    setResult({ ok: true, text: '取貨完成', order });
     setCode('');
+    setResult({ ok: true, text: '取貨完成', order });
     await refresh();
   }
 
-  async function submit() {
+  function submitManual() {
     const c = code.trim();
     if (!/^\d{4}$/.test(c)) {
-      setResult({ ok: false, text: '請輸入 4 位數取貨碼' });
+      setResult({ ok: false, text: '請輸入 4 位數備案碼' });
       return;
     }
     const rank = (o: Order) => (o.status === 'ready' ? 0 : o.status === 'preparing' ? 1 : 2);
@@ -282,43 +410,59 @@ function PickupCodePanel({ orders, refresh }: { orders: Order[]; refresh: () => 
     if (matches.length === 0) {
       const done = orders.find((o) => o.pickup_code === c && o.status === 'completed');
       const cancelled = orders.find((o) => o.pickup_code === c && o.status === 'cancelled');
+      setPending(null);
       setResult({
         ok: false,
-        text: done ? `訂單 ${done.order_no} 已完成取貨` : cancelled ? `訂單 ${cancelled.order_no} 已取消` : '找不到這個取貨碼，請再確認',
+        text: done ? `訂單 ${done.order_no} 已完成取貨` : cancelled ? `訂單 ${cancelled.order_no} 已取消` : '找不到這筆訂單，請再確認',
       });
       return;
     }
     if (matches.length > 1) {
+      setPending(null);
       setCandidates(matches);
-      setResult({ ok: false, text: '有多筆相同取貨碼，請選正確的訂單' });
+      setResult({ ok: false, text: '有多筆相同備案碼，請選正確的訂單' });
       return;
     }
-    await verify(matches[0]);
+    chooseOrder(matches[0]);
   }
 
+  const pendingStore = pending ? stores.find((s) => s.id === pending.store_id) : undefined;
+  const pendingPk = pending ? orderPickupInfo(pending, pendingStore, products) : null;
+
   return (
-    <section className="card pickup-panel" aria-label="輸入取貨碼">
-      <h3 className="pickup-panel-title">輸入取貨碼</h3>
-      <div className="pickup-panel-row">
-        <input
-          className="pickup-code-input"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          maxLength={4}
-          placeholder="輸入 4 位取貨碼"
-          aria-label="取貨碼"
-          value={code}
-          onChange={(e) => { setCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setResult(null); setCandidates([]); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-        />
-        <button className="pickup-verify-btn" disabled={busy} onClick={submit}>
-          {busy ? '處理中…' : '確認取貨'}
-        </button>
-      </div>
+    <section className="card pickup-panel" aria-label="掃 QR 取貨">
+      <h3 className="pickup-panel-title">掃 QR 取貨</h3>
+      {!scanning ? (
+        <button className="pickup-scan-btn" onClick={startCamera}>📷 開相機掃客人的 QR</button>
+      ) : (
+        <div className="qr-scanner">
+          <video ref={videoRef} playsInline muted aria-label="相機掃描畫面" />
+          <span className="qr-scanner-frame" aria-hidden="true" />
+          <button className="ghost qr-scanner-stop" onClick={stopCamera}>停止掃描</button>
+        </div>
+      )}
+      {cameraMsg && <p className="pickup-camera-msg" role="alert">{cameraMsg}</p>}
+
+      {pending && pendingPk && (
+        <div className="pickup-confirm" role="status">
+          <strong>確認這筆訂單</strong>
+          <span>{pending.order_no}・{pending.customer_name}・{pendingStore?.name}</span>
+          <span>{(pending.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}</span>
+          <span>{pendingPk.shortLabel}・{pendingPk.countdownLabel}・合計 {nt(pending.total)}</span>
+          <span>{paymentLabel(pending.payment_method)}・{paymentStatusLabel(pending.payment_method, pending.payment_status)}</span>
+          {pending.note && <span>備註：{pending.note}</span>}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="pickup-verify-btn" disabled={busy} onClick={() => verify(pending)}>
+              {busy ? '處理中…' : '確認完成取貨'}
+            </button>
+            <button className="ghost" disabled={busy} onClick={() => setPending(null)}>取消</button>
+          </div>
+        </div>
+      )}
       {candidates.length > 1 && (
         <div className="pickup-candidates">
           {candidates.map((o) => (
-            <button key={o.id} className="ghost" disabled={busy} onClick={() => verify(o)}>
+            <button key={o.id} className="ghost" disabled={busy} onClick={() => chooseOrder(o)}>
               {o.order_no}・{o.customer_name}・{STATUS_LABEL[o.status]}
             </button>
           ))}
@@ -337,10 +481,30 @@ function PickupCodePanel({ orders, refresh }: { orders: Order[]; refresh: () => 
           )}
         </div>
       )}
+
+      <button type="button" className="pickup-manual-link" aria-expanded={manualOpen}
+        onClick={() => setManualOpen(!manualOpen)}>
+        掃不到？手動輸入備案
+      </button>
+      {manualOpen && (
+        <div className="pickup-panel-row" style={{ marginTop: 10 }}>
+          <input
+            className="pickup-code-input"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={4}
+            placeholder="輸入 4 位備案碼"
+            aria-label="手動備案碼"
+            value={code}
+            onChange={(e) => { setCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setResult(null); setCandidates([]); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') submitManual(); }}
+          />
+          <button className="pickup-verify-btn" disabled={busy} onClick={submitManual}>找訂單</button>
+        </div>
+      )}
     </section>
   );
 }
-
 
 function MerchantLogin({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
@@ -401,8 +565,8 @@ function MerchantLogin({ onDone }: { onDone: () => void }) {
   );
 }
 
-function OrdersTab({ orders, stores, storeById, renderCard, refresh, storeFilter, setStoreFilter }: {
-  orders: Order[]; stores: { id: string; name: string }[];
+function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, storeFilter, setStoreFilter }: {
+  orders: Order[]; stores: Store[]; products: Product[];
   storeById: Record<string, { name: string }>; renderCard: (o: Order) => JSX.Element;
   refresh: () => Promise<void>;
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
@@ -423,7 +587,7 @@ function OrdersTab({ orders, stores, storeById, renderCard, refresh, storeFilter
       <h2 className="admin-title">訂單管理</h2>
       <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} counts={waitingCounts(orders)} />
       <div style={{ marginTop: 12 }}>
-        <PickupCodePanel orders={orders} refresh={refresh} />
+        <PickupQrPanel orders={orders} stores={stores} products={products} refresh={refresh} />
       </div>
       <div className="chips" style={{ margin: '12px 0' }}>
         {(['all', 'pending', 'preparing', 'ready', 'completed', 'cancelled'] as const).map((s) => (
@@ -455,13 +619,19 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all');
   const [category, setCategory] = useState<'all' | string>('all');
   const [sort, setSort] = useState<'default' | 'expiry' | 'price'>('default');
+  // 新增商品預設門市：綁定門市優先，其次已有商品的門市（示範分店），最後才第一家
+  const defaultAddStoreId = profileStoreId ?? products[0]?.store_id ?? stores[0]?.id ?? '';
   const [form, setForm] = useState({
-    id: '', store_id: profileStoreId ?? stores[0]?.id ?? '', name: '', category: CATEGORIES[0] as string,
+    id: '', store_id: defaultAddStoreId, name: '', category: CATEGORIES[0] as string,
     description: '', original_price: 110, rescue_price: 65, stock: 5,
-    ingredients: '', allergens: '', serving: '', calories: '' as string,
-    shelfLife: 'closing' as ShelfLifeChoice | 'keep',
+    ingredients: '', allergens: '', calories: '' as string,
+    shelfLife: 'closing' as ShelfLifeChoice | 'keep', existingExpiresAt: '' as string,
   });
   const [showForm, setShowForm] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const formRef = useRef<HTMLElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   // 大分類＝分店，小分類＝該分店的商品分類
@@ -481,7 +651,7 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   // 剩餘商品價格列表彙總（目前篩選範圍、販售中）
   const remaining = filtered.filter((p) => p.is_on_shelf);
   const unavailableInBranch = branchProducts.filter((x) => x.is_on_shelf &&
-    (x.stock <= 0 || expiryInfo(x, storeById[x.store_id]).state === 'expired'));
+    productUnavailableReason(x, storeById[x.store_id]) !== null);
   const remainPortions = remaining.reduce((s, p) => s + p.stock, 0);
   const remainOriginal = remaining.reduce((s, p) => s + p.original_price * p.stock, 0);
   const remainRescue = remaining.reduce((s, p) => s + p.rescue_price * p.stock, 0);
@@ -491,36 +661,80 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
   };
 
   async function save() {
-    if (!supabase) return;
-    if (!form.name.trim() || !form.store_id) return setNotice('請填寫商品名稱並選擇門市');
+    if (!supabase || saving) return;
+    const fail = (msg: string) => { setFormError(msg); setNotice(msg); };
+    if (!form.name.trim()) return fail('儲存失敗：請填寫商品名稱。');
+    if (!form.store_id) return fail('儲存失敗：請選擇門市（門市資料尚未載入時請重新整理）。');
+    const original = Number(form.original_price);
+    const rescue = Number(form.rescue_price);
+    const stock = Number(form.stock);
+    const calories = form.calories === '' ? null : Number(form.calories);
+    if (![original, rescue, stock].every((n) => Number.isFinite(n) && n >= 0)
+      || (calories !== null && (!Number.isFinite(calories) || calories < 0))) {
+      return fail('儲存失敗：價格、份數、熱量請填 0 以上的數字，不要留空。');
+    }
+    if (!Number.isInteger(stock)) return fail('儲存失敗：可賣份數請填整數。');
+    if (form.shelfLife !== 'keep') {
+      const expiry = new Date(expiryFromChoice(form.shelfLife, storeById[form.store_id]?.closing_time ?? '22:00'));
+      if (expiry.getTime() <= Date.now()) {
+        return fail('儲存失敗：選的保存時限已經過了，請改選較晚的時段。');
+      }
+    }
+    setSaving(true);
+    setFormError('');
     const closing = storeById[form.store_id]?.closing_time ?? '22:00';
     const payload: Record<string, unknown> = {
       store_id: form.store_id, name: form.name.trim(), category: form.category,
-      description: form.description, original_price: Number(form.original_price),
-      rescue_price: Number(form.rescue_price), stock: Number(form.stock),
+      description: form.description, original_price: original,
+      rescue_price: rescue, stock,
       ingredients: form.ingredients.trim(), allergens: form.allergens.trim(),
-      serving: form.serving.trim(),
-      calories: form.calories === '' ? null : Number(form.calories),
+      calories,
     };
     if (form.shelfLife !== 'keep') {
       payload.expires_at = expiryFromChoice(form.shelfLife, closing);
     }
-    let { error } = form.id
-      ? await supabase.from('products').update(payload).eq('id', form.id)
-      : await supabase.from('products').insert({ ...payload, is_on_shelf: true });
-    let expiryNote = '';
-    if (error && /expires_at|ingredients|allergens|serving|calories/.test(error.message)) {
-      // 資料庫還沒跑升級 SQL：先存其他欄位，保存時限/成分之後補
-      const { expires_at: _drop, ingredients: _i, allergens: _a, serving: _s, calories: _c, ...rest } = payload;
-      ({ error } = form.id
-        ? await supabase.from('products').update(rest).eq('id', form.id)
-        : await supabase.from('products').insert({ ...rest, is_on_shelf: true }));
-      if (!error) expiryNote = '（保存時限/成分未存：請先在 Supabase 執行 add-blindbag.sql 與 add-points.sql）';
+    // 寫入並回讀 id：RLS 擋下時 Supabase 不報錯、只影響 0 筆，必須檢查筆數才不會靜默失敗
+    const write = (body: Record<string, unknown>) => form.id
+      ? supabase!.from('products').update(body).eq('id', form.id).select('id')
+      : supabase!.from('products').insert({ ...body, is_on_shelf: true }).select('id');
+    let { data: written, error } = await write(payload);
+    let droppedNote = '';
+    // 資料庫還沒跑升級 SQL、缺欄位被整筆拒絕：逐一剝除不存在的欄位重試，其餘欄位照樣存
+    const optionalCols = ['expires_at', 'ingredients', 'allergens', 'calories'];
+    const dropped: string[] = [];
+    while (error && optionalCols.some((c) => c in payload && error!.message.includes(c))) {
+      const col = optionalCols.find((c) => c in payload && error!.message.includes(c))!;
+      delete payload[col];
+      dropped.push(col);
+      ({ data: written, error } = await write(payload));
     }
-    setNotice(error ? `儲存失敗：${error.message}`
-      : `${form.id ? '商品已更新' : '商品已開始販售'}${expiryNote}`);
-    setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', serving: '', calories: '', shelfLife: 'closing' });
-    if (!error) setShowForm(false);
+    if (dropped.length > 0 && !error) {
+      droppedNote = `（${dropped.join('、')} 未存：資料庫缺欄位，請在 Supabase 執行 add-blindbag.sql 與 add-points.sql 後再編輯一次）`;
+    }
+    setSaving(false);
+    if (error) {
+      // 失敗不清表單，錯誤直接顯示在表單裡，使用者改完可再按儲存
+      fail(`儲存失敗：${error.message}`);
+      return;
+    }
+    if (!written || written.length === 0) {
+      fail('儲存失敗：沒有更新到任何商品，可能是帳號沒有這家門市的管理權限，請確認登入的店家帳號與門市是否正確。');
+      return;
+    }
+    setNotice(`${form.id ? '商品已更新' : '商品已開始販售'}${droppedNote}`);
+    setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', calories: '', shelfLife: 'closing', existingExpiresAt: '' });
+    setShowForm(false);
+    await refresh();
+  }
+
+  /** 列表列的份數/販售切換：同樣檢查是否真的更新到，失敗要跳提示不要靜默 */
+  async function patchProduct(p: Product, patch: Partial<Product>, okMsg: string) {
+    if (!supabase) return;
+    const { data, error } = await supabase.from('products').update(patch).eq('id', p.id).select('id');
+    if (error) setNotice(`操作失敗：${error.message}`);
+    else if (!data || data.length === 0) {
+      setNotice('操作失敗：沒有更新到商品，可能是帳號沒有這家門市的管理權限。');
+    } else setNotice(okMsg);
     await refresh();
   }
 
@@ -529,22 +743,22 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       <div className="spread">
         <h2 className="admin-title">商品管理</h2>
         <button className="brown" onClick={() => {
-          setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', serving: '', calories: '', shelfLife: 'closing',
-            store_id: storeFilter !== 'all' ? storeFilter : (profileStoreId ?? stores[0]?.id ?? ''),
+          setForm({ ...form, id: '', name: '', description: '', stock: 5, ingredients: '', allergens: '', calories: '', shelfLife: 'closing', existingExpiresAt: '',
+            store_id: storeFilter !== 'all' ? storeFilter : defaultAddStoreId,
             category: category !== 'all' ? category : form.category });
-          setShowForm(!showForm);
+          setFormError(''); setShowForm(!showForm);
         }}>{showForm && !form.id ? '收起' : '＋ 新增商品'}</button>
       </div>
       {showForm && (
-      <section className="card" style={{ margin: '14px 0' }}>
+      <section ref={formRef} className="card product-form-card" style={{ margin: '14px 0' }}>
         <h3>{form.id ? '編輯商品' : '新增商品'}</h3>
+        {formError && <div className="form-error" role="alert">{formError}</div>}
         <div className="row">
           <div style={{ flex: 2, minWidth: 180 }}><label>商品名稱</label>
-            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="經典可頌組合" /></div>
-          <div style={{ flex: 1, minWidth: 140 }}><label>門市</label>
-            <select value={form.store_id} onChange={(e) => setForm({ ...form, store_id: e.target.value })}>
-              {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select></div>
+            <input ref={nameInputRef} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="經典可頌組合" /></div>
+          <div style={{ flex: 1, minWidth: 200 }}><label>門市（可搜尋）</label>
+            <StoreSearchSelect stores={stores} value={form.store_id} label="選擇上架門市"
+              onChange={(v) => setForm({ ...form, store_id: v })} /></div>
           <div style={{ flex: 1, minWidth: 140 }}><label>分類</label>
             <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
               {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -570,38 +784,61 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
             <select value={form.shelfLife}
               onChange={(e) => setForm({ ...form, shelfLife: e.target.value as ShelfLifeChoice | 'keep' })}>
               {form.id && <option value="keep">不變</option>}
+              <option value="today14" disabled={new Date(expiryFromChoice('today14', storeById[form.store_id]?.closing_time ?? '22:00')).getTime() <= Date.now()}>今日 14:00 前</option>
+              <option value="today16" disabled={new Date(expiryFromChoice('today16', storeById[form.store_id]?.closing_time ?? '22:00')).getTime() <= Date.now()}>今日 16:00 前</option>
+              <option value="today18" disabled={new Date(expiryFromChoice('today18', storeById[form.store_id]?.closing_time ?? '22:00')).getTime() <= Date.now()}>今日 18:00 前</option>
+              <option value="today20" disabled={new Date(expiryFromChoice('today20', storeById[form.store_id]?.closing_time ?? '22:00')).getTime() <= Date.now()}>今日 20:00 前</option>
               <option value="closing">今日打烊前</option>
               <option value="2h">2 小時內</option>
               <option value="4h">4 小時內</option>
               <option value="tomorrow">明天打烊前</option>
             </select></div>
         </div>
+        {(() => {
+          const store = storeById[form.store_id];
+          const closing = store?.closing_time ?? '22:00';
+          const expiryIso = form.shelfLife === 'keep'
+            ? (form.existingExpiresAt || expiryFromChoice('closing', closing))
+            : expiryFromChoice(form.shelfLife, closing);
+          const preview = productPickupRange(
+            { expires_at: expiryIso } as Product, store);
+          const expired = new Date(expiryIso).getTime() <= Date.now();
+          return (
+            <p className={`shelf-preview ${expired || !preview.available ? 'expired' : ''}`} role="status">
+              {expired
+                ? '這個保存時限已經過了，消費者會看不到，請改選較晚時段。'
+                : preview.reason === 'too-early'
+                  ? '保存期限早於 17:00，剩食營業時間（17:00 起）賣不了，消費者會看不到，請改選 17:00 之後的保存時限。'
+                  : preview.reason === 'no-slot'
+                    ? '今天可選的取餐時間都過了，消費者會看不到，請改選明天打烊前。'
+                    : `客人可在 ${preview.info?.dateLabel} ${preview.info?.windowLabel} 選取餐時間（不晚於保存期限）。`}
+            </p>
+          );
+        })()}
         <label>商品說明</label>
         <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="今日現烤，售完為止" />
         <label>成分（消費者詳情頁顯示）</label>
         <input value={form.ingredients} onChange={(e) => setForm({ ...form, ingredients: e.target.value })} placeholder="麵粉、奶油、雞蛋、牛奶、糖" />
         <label>過敏原</label>
         <input value={form.allergens} onChange={(e) => setForm({ ...form, allergens: e.target.value })} placeholder="麩質、蛋、奶" />
-        <div className="row">
-          <div style={{ flex: 1, minWidth: 140 }}><label>份量</label>
-            <input value={form.serving} onChange={(e) => setForm({ ...form, serving: e.target.value })} placeholder="1 份・約 120g" /></div>
-          <div style={{ flex: 1, minWidth: 140 }}><label>熱量（kcal，估算）</label>
-            <input type="number" value={form.calories} onChange={(e) => setForm({ ...form, calories: e.target.value })} placeholder="320" /></div>
-        </div>
+        <label>熱量（kcal，估算）</label>
+        <input type="number" value={form.calories} onChange={(e) => setForm({ ...form, calories: e.target.value })} placeholder="320" />
         <p className="muted" style={{ marginTop: 6 }}>成分/過敏原沒填時，消費者端會先顯示該分類的常見內容提示。</p>
         
-        <button className="brown" style={{ marginTop: 12 }} onClick={save}>{form.id ? '儲存修改' : '開始販售'}</button>
+        <button className="brown" style={{ marginTop: 12 }} disabled={saving} onClick={save}>
+          {saving ? '儲存中…' : form.id ? '儲存修改' : '開始販售'}
+        </button>
         {form.id && <button className="ghost" style={{ marginLeft: 8 }}
-          onClick={() => { setForm({ ...form, id: '', name: '', description: '', ingredients: '', allergens: '', serving: '', calories: '' }); setShowForm(false); }}>取消編輯</button>}
+          onClick={() => { setForm({ ...form, id: '', name: '', description: '', ingredients: '', allergens: '', calories: '' }); setFormError(''); setShowForm(false); }}>取消編輯</button>}
       </section>
       )}
 
       {unavailableInBranch.length > 0 && (
         <div className="alert-banner unavailable-banner" role="alert">
-          {unavailableInBranch.length} 項已賣完或已過保存時限，消費者端不顯示：
+          {unavailableInBranch.length} 項消費者買不到，消費者端不顯示：
           {unavailableInBranch.map((x) =>
-            `${x.name}（${x.stock <= 0 ? '已賣完' : '已過保存時限'}）`).join('、')}。
-          請補貨（＋份數）、編輯調整保存時限，或切換為未販售下架。
+            `${x.name}（${productUnavailableReason(x, storeById[x.store_id])}）`).join('、')}。
+          請補貨（＋份數）、編輯調整保存時限（17:00 之後才賣得了），或切換為未販售下架。
         </div>
       )}
       <StoreChips stores={stores} value={storeFilter} onChange={pickStore} counts={productCounts} />
@@ -639,43 +876,43 @@ function ProductsTab({ products, stores, storeById, profileStoreId, refresh, set
       <div className="product-list">
         {filtered.map((p) => (
           <article key={p.id} className={`card product-row ${p.is_on_shelf ? '' : 'off'} ${
-            p.is_on_shelf && (p.stock <= 0 || expiryInfo(p, storeById[p.store_id]).state === 'expired')
+            p.is_on_shelf && productUnavailableReason(p, storeById[p.store_id]) !== null
               ? 'unavailable-row' : ''}`}>
             <span className="product-thumb lg"><ProductIllustration category={p.category} /></span>
             <div className="product-main">
               <strong>{p.name}</strong>
-              {p.is_on_shelf && p.stock <= 0 && <span className="unavailable-tag">已賣完・消費者看不到</span>}
-              {p.is_on_shelf && p.stock > 0 && expiryInfo(p, storeById[p.store_id]).state === 'expired' &&
-                <span className="unavailable-tag">已過保存時限・消費者看不到</span>}
+              {p.is_on_shelf && productUnavailableReason(p, storeById[p.store_id]) &&
+                <span className="unavailable-tag">{productUnavailableReason(p, storeById[p.store_id])}・消費者看不到</span>}
               <div className="muted">{storeById[p.store_id]?.name.replace('L咖啡廳 ', '')}</div>
               <div className="product-price">{nt(p.rescue_price)} <span className="muted">惜食價／原價 {nt(p.original_price)}</span></div>
               <div style={{ marginTop: 6 }}><ExpiryPill product={p} store={storeById[p.store_id]} /></div>
+              <div className="muted" style={{ marginTop: 4 }}>{productPickupRange(p, storeById[p.store_id]).label}</div>
             </div>
             <div className="product-side">
               <span className="stock-stepper" aria-label="還剩份數">
-                <button className="ghost" aria-label="減少份數" onClick={async () => {
-                  await supabase?.from('products').update({ stock: Math.max(0, p.stock - 1) }).eq('id', p.id); refresh();
-                }}>−</button>
+                <button className="ghost" aria-label="減少份數"
+                  onClick={() => patchProduct(p, { stock: Math.max(0, p.stock - 1) }, `「${p.name}」份數已更新`)}>−</button>
                 <strong>{p.stock} 份</strong>
-                <button className="ghost" aria-label="增加份數" onClick={async () => {
-                  await supabase?.from('products').update({ stock: p.stock + 1 }).eq('id', p.id); refresh();
-                }}>＋</button>
+                <button className="ghost" aria-label="增加份數"
+                  onClick={() => patchProduct(p, { stock: p.stock + 1 }, `「${p.name}」份數已更新`)}>＋</button>
               </span>
               <button className={`toggle-pill ${p.is_on_shelf ? 'on' : ''}`} aria-pressed={p.is_on_shelf}
-                onClick={async () => {
-                  await supabase?.from('products').update({ is_on_shelf: !p.is_on_shelf }).eq('id', p.id); refresh();
-                }}>{p.is_on_shelf ? '販售中' : '未販售'}</button>
+                onClick={() => patchProduct(p, { is_on_shelf: !p.is_on_shelf },
+                  `「${p.name}」已${p.is_on_shelf ? '停止販售' : '開始販售'}`)}>{p.is_on_shelf ? '販售中' : '未販售'}</button>
               <span className="row">
                 <button className="ghost" onClick={() => {
                   setForm({
                     id: p.id, store_id: p.store_id, name: p.name, category: p.category,
                     description: p.description, original_price: p.original_price,
-                    rescue_price: p.rescue_price, stock: p.stock, shelfLife: 'keep',
+                    rescue_price: p.rescue_price, stock: p.stock, shelfLife: 'keep', existingExpiresAt: p.expires_at ?? '',
                     ingredients: p.ingredients ?? '', allergens: p.allergens ?? '',
-                    serving: p.serving ?? '', calories: p.calories != null ? String(p.calories) : '',
+                    calories: p.calories != null ? String(p.calories) : '',
                   });
+                  setFormError('');
                   setShowForm(true);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  window.setTimeout(() => {
+                    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 60);
                 }}>編輯</button>
                 <button className="danger" onClick={() => setDeleteTarget(p)}>刪除</button>
               </span>
@@ -710,7 +947,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
   orders: Order[]; products: Product[];
   daily: DailyListing[];
   stats: Parameters<typeof SustainabilityCard>[0]['stats'];
-  stores: { id: string; name: string }[];
+  stores: Store[];
   storeFilter: 'all' | string; setStoreFilter: (v: 'all' | string) => void;
 }) {
   const [range, setRange] = useState<7 | 30>(7);
@@ -735,7 +972,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
   const validOrders = orders.filter((o) => o.status !== 'cancelled').length;
   const hot = [...products].sort((a, b) => b.sold_count - a.sold_count)[0];
 
-  const storeRows = stores.map((st) => {
+  const storeRows = stores.filter((st) => storeFilter === 'all' || st.id === storeFilter).map((st) => {
     const list = orders.filter((o) => o.store_id === st.id);
     const imp = impactFromOrders(list);
     const listed7 = daily.filter((d) => d.store_id === st.id).slice(-7)
@@ -744,7 +981,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
       .reduce((s, d) => s + d.sold_count, 0);
     return { name: st.name.replace('L咖啡廳 ', ''), ...imp,
       rate: listed7 ? Math.round((sold7 / listed7) * 100) : 0 };
-  }).sort((a, b) => b.portions - a.portions);
+  }).filter((r) => r.portions > 0 || storeFilter !== 'all').sort((a, b) => b.portions - a.portions).slice(0, 20);
   const maxStore = Math.max(1, ...storeRows.map((r) => r.portions));
 
   // 近 7/30 天剩食：上架/賣出/剩下 + 下次建議上架（份/天）。
@@ -764,7 +1001,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
       const sold = rows.reduce((sum, d) => sum + d.sold_count, 0);
       return { id: st.id, name: st.name.replace('L咖啡廳 ', ''), listed, sold,
         left: Math.max(0, listed - sold), suggest: suggestPerDay(listed, sold) };
-    });
+    }).filter((r) => r.listed > 0 || r.sold > 0 || storeFilter !== 'all');
   const leftoverCounts: Record<string, number> = { all: 0 };
   for (const st of stores) {
     const rows = dailyRange.filter((d) => d.store_id === st.id);
@@ -860,7 +1097,7 @@ function ReportsTab({ orders, products, daily, stats, stores, storeFilter, setSt
       <section className="card" style={{ marginTop: 16 }}>
         <h3>近 {range} 天剩食</h3>
         <StoreChips stores={stores} value={storeFilter} onChange={setStoreFilter} counts={leftoverCounts} />
-        <p className="muted surplus-note">按鈕數字＝{range} 天剩下份數</p>
+        <p className="muted surplus-note">選單數字＝{range} 天剩下份數；只列有上架紀錄的門市</p>
         <StatTiles tiles={[
           { label: '上架', value: `${totalListed} 份` },
           { label: '賣出', value: `${totalSold} 份`, tone: 'leaf' },

@@ -10,8 +10,10 @@ create table if not exists public.stores (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   address text not null default '',
-  closing_time time not null default '22:00'  -- 取餐時段 = 打烊前 1 小時
+  city text not null default '',  -- 縣市（全台門市搜尋篩選）
+  closing_time time not null default '22:00'  -- 剩食取餐 17:00 到打烊前 1 小時自選
 );
+alter table public.stores add column if not exists city text not null default '';
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -60,7 +62,11 @@ create table if not exists public.orders (
   points_earned int not null default 0,
   payment_method text not null default 'pay_at_store',  -- line_pay/pxpay_plus/jkopay/pay_at_store（行動支付為示範）
   payment_status text not null default 'pay_at_store',  -- demo_paid/pay_at_store
-  pickup_code text not null,
+  pickup_code text not null,  -- 只編進 QR 驗證內容，不顯示數字
+  pickup_at timestamptz,        -- 客人選定的取餐時間（17:00–打烊前 1 小時，不晚於保存期限）
+  pickup_start_at timestamptz,  -- 相容欄位（新版與 pickup_at 相同）
+  pickup_end_at timestamptz,
+  note text not null default '',  -- 客人備註（給門市的話）
   created_at timestamptz not null default now(),
   completed_at timestamptz
 );
@@ -72,7 +78,10 @@ create table if not exists public.order_items (
   name_snapshot text not null,
   category_snapshot text not null,
   price int not null,
-  qty int not null check (qty > 0)
+  qty int not null check (qty > 0),
+  expires_at_snapshot timestamptz,  -- 下單當下保存期限快照
+  pickup_start_at timestamptz,
+  pickup_end_at timestamptz
 );
 
 create table if not exists public.daily_listings (
@@ -122,6 +131,13 @@ alter table public.orders add column if not exists points_earned int not null de
 alter table public.orders add column if not exists coupon_id uuid;
 alter table public.orders add column if not exists payment_method text not null default 'pay_at_store';
 alter table public.orders add column if not exists payment_status text not null default 'pay_at_store';
+alter table public.orders add column if not exists pickup_at timestamptz;
+alter table public.orders add column if not exists note text not null default '';
+alter table public.orders add column if not exists pickup_start_at timestamptz;
+alter table public.orders add column if not exists pickup_end_at timestamptz;
+alter table public.order_items add column if not exists expires_at_snapshot timestamptz;
+alter table public.order_items add column if not exists pickup_start_at timestamptz;
+alter table public.order_items add column if not exists pickup_end_at timestamptz;
 do $$ begin
   alter table public.orders add constraint orders_coupon_fk
     foreign key (coupon_id) references public.coupons(id) on delete set null;
@@ -229,10 +245,15 @@ begin
                             'balance', v_balance - p_points, 'expires_at', v_coupon.expires_at);
 end $$;
 
--- ---------- RPC：下單（原子扣庫存＋可套用折價券，防重複使用） ----------
+-- ---------- RPC：下單（原子扣庫存＋折價券＋自選取餐時間驗證） ----------
 drop function if exists public.place_order(uuid, jsonb);
 drop function if exists public.place_order(uuid, jsonb, uuid);
-create or replace function public.place_order(p_store_id uuid, p_items jsonb, p_coupon_id uuid default null, p_payment_method text default 'pay_at_store')
+drop function if exists public.place_order(uuid, jsonb, uuid, text);
+drop function if exists public.place_order(uuid, jsonb, uuid, text, timestamptz);
+create or replace function public.place_order(
+  p_store_id uuid, p_items jsonb, p_coupon_id uuid default null,
+  p_payment_method text default 'pay_at_store', p_pickup_at timestamptz default null,
+  p_note text default '')
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_customer public.profiles;
@@ -243,12 +264,36 @@ declare
   v_total int := 0;
   v_discount int := 0;
   v_qty int;
+  v_closing time;
+  v_pickup_local timestamp;
+  v_effective_expiry timestamptz;
+  v_earliest_expiry timestamptz;
 begin
   select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
   if not found then raise exception '請先以消費者帳號登入再下單'; end if;
   if p_items is null or jsonb_array_length(p_items) = 0 then raise exception '購物車是空的'; end if;
   if p_payment_method is null or p_payment_method not in ('line_pay', 'pxpay_plus', 'jkopay', 'pay_at_store') then
     p_payment_method := 'pay_at_store';
+  end if;
+  select closing_time into v_closing from public.stores where id = p_store_id;
+  if not found then raise exception '找不到門市'; end if;
+
+  -- 取餐時間驗證：17:00–打烊前 1 小時、每 30 分鐘、不能選已過的時間
+  if p_pickup_at is null then raise exception '請選擇取餐時間'; end if;
+  v_pickup_local := p_pickup_at at time zone 'Asia/Taipei';
+  if extract(minute from v_pickup_local) not in (0, 30)
+     or extract(second from v_pickup_local) <> 0 then
+    raise exception '取餐時間請以每 30 分鐘為單位選擇';
+  end if;
+  if v_pickup_local::time < time '17:00'
+     or v_pickup_local::time > (v_closing - interval '1 hour') then
+    raise exception '剩食取餐時間為 17:00 到打烊前 1 小時，請重新選擇';
+  end if;
+  if p_pickup_at < now() - interval '1 minute' then
+    raise exception '選的取餐時間已經過了，請重新選擇';
+  end if;
+  if length(coalesce(p_note, '')) > 100 then
+    raise exception '備註請在 100 字以內';
   end if;
 
   if p_coupon_id is not null then
@@ -262,12 +307,15 @@ begin
     end if;
   end if;
 
-  insert into public.orders (order_no, customer_id, customer_name, store_id, status, total, pickup_code, payment_method, payment_status)
+  insert into public.orders (
+    order_no, customer_id, customer_name, store_id, status, total, pickup_code,
+    payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
   values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
           lpad((floor(random()*9000)+1000)::text, 4, '0'),
           p_payment_method,
-          case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end)
+          case when p_payment_method = 'pay_at_store' then 'pay_at_store' else 'demo_paid' end,
+          p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
   returning * into v_order;
 
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -281,8 +329,21 @@ begin
     returning * into v_product;
     if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
 
-    insert into public.order_items (order_id, product_id, name_snapshot, category_snapshot, price, qty)
-    values (v_order.id, v_product.id, v_product.name, v_product.category, v_product.rescue_price, v_qty);
+    -- 保存期限驗證：取餐時間不得晚於任一商品保存期限（null 視為今日打烊）
+    v_effective_expiry := coalesce(v_product.expires_at,
+      (((now() at time zone 'Asia/Taipei')::date + v_closing) at time zone 'Asia/Taipei'));
+    if p_pickup_at > v_effective_expiry then
+      raise exception '取餐時間超過「%」的保存期限（%），請選較早的取餐時間',
+        v_product.name,
+        to_char(v_effective_expiry at time zone 'Asia/Taipei', 'HH24:MI');
+    end if;
+    v_earliest_expiry := least(coalesce(v_earliest_expiry, v_effective_expiry), v_effective_expiry);
+
+    insert into public.order_items (
+      order_id, product_id, name_snapshot, category_snapshot, price, qty,
+      expires_at_snapshot, pickup_start_at, pickup_end_at)
+    values (v_order.id, v_product.id, v_product.name, v_product.category, v_product.rescue_price, v_qty,
+            v_product.expires_at, p_pickup_at, p_pickup_at);
     v_total := v_total + v_product.rescue_price * v_qty;
 
     insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
@@ -290,6 +351,11 @@ begin
     on conflict (store_id, listing_date)
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
+
+  -- 取餐日須為最早保存期限當日（保存期限早於 17:00 的商品在剩食時段賣不了）
+  if (v_earliest_expiry at time zone 'Asia/Taipei')::date <> v_pickup_local::date then
+    raise exception '取餐日期需為保存期限當日，請重新選擇取餐時間';
+  end if;
 
   if p_coupon_id is not null then
     v_discount := least(v_coupon.amount, v_total);
@@ -305,8 +371,12 @@ begin
   return jsonb_build_object('id', v_order.id, 'order_no', v_order.order_no,
                             'pickup_code', v_order.pickup_code, 'total', v_order.total,
                             'discount_amount', v_discount, 'payment_method', v_order.payment_method,
-                            'payment_status', v_order.payment_status);
+                            'payment_status', v_order.payment_status,
+                            'pickup_at', v_order.pickup_at, 'note', v_order.note,
+                            'pickup_start_at', v_order.pickup_start_at,
+                            'pickup_end_at', v_order.pickup_end_at);
 end $$;
+
 
 -- ---------- RPC：取消訂單（庫存加回；折價券退回） ----------
 create or replace function public.cancel_order(p_order_id uuid)
@@ -344,11 +414,11 @@ begin
   select * into v_order from public.orders where id = p_order_id;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
-  if p_status not in ('pending','preparing','ready') then raise exception '狀態不正確（完成取貨請用取貨碼核銷）'; end if;
+  if p_status not in ('pending','preparing','ready') then raise exception '狀態不正確（完成取貨請掃 QR 核銷）'; end if;
   update public.orders set status = p_status where id = p_order_id;
 end $$;
 
--- ---------- RPC：取貨碼核銷（完成取貨發點：每 1 份 10 點，只發一次） ----------
+-- ---------- RPC：掃 QR 核銷（完成取貨發點：每 1 份 10 點，只發一次） ----------
 create or replace function public.verify_pickup(p_order_id uuid, p_code text)
 returns void language plpgsql security definer set search_path = public as $$
 declare
@@ -359,7 +429,7 @@ begin
   select * into v_order from public.orders where id = p_order_id;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
-  if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
+  if v_order.pickup_code <> p_code then raise exception 'QR Code 驗證不正確'; end if;
   if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
   if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
 

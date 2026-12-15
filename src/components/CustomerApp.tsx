@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, COUPON_AMOUNT, Order, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
+import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, REDEEM_OPTIONS, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
-  expiryInfo, foodInfo, impactFromOrders, last7DayPortions, levelFromPortions,
-  minutesUntilPickup, monthOrders, nt, oneDecimal, pickupInfo, taipeiDateLabel, taipeiDateStr,
+  achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
+  last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
+  pickupInfo, pointsLevel, productPickupRange, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles, useBodyScrollLock } from './shared';
+import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, MiniTrend, OrderTimeline, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock } from './shared';
+import { PickupQrCode } from './qr';
 import {
   BellIcon, CartIcon, ClockIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
@@ -24,6 +26,7 @@ const NAV: { id: Tab; label: string; icon: (size: number) => JSX.Element }[] = [
 
 const CART_KEY = 'lcafe-cart';
 const NOTIFY_KEY = 'lcafe-notify-pickup';
+const READ_NOTIFICATIONS_KEY = 'lcafe-read-notifications';
 
 /** 購物車只保留當天（台北日期）：載入時若是隔日的舊購物車就清空 */
 function loadCart(): { items: Record<string, number>; cleared: boolean } {
@@ -44,21 +47,32 @@ const NOTIFIED_KEY = 'lcafe-notified-orders';
 export default function CustomerApp() {
   const data = useData();
   const tick = useMinuteTick(); // 每 30 秒重算取餐倒數與提醒
-  const { profile, stores, products, orders, points, coupons } = data;
+  const { profile, stores, products, orders, points, lifetimePoints, taskClaims, rewardsReady, coupons } = data;
   const [tab, setTab] = useState<Tab>('home');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('全部');
   const [storeFilter, setStoreFilter] = useState('all');
+  const [mapCity, setMapCity] = useState('all');
+  const [mapQuery, setMapQuery] = useState('');
+  const [mapLimit, setMapLimit] = useState(30);
   const [initialCart] = useState(loadCart);
   const [cart, setCart] = useState<Record<string, number>>(initialCart.items);
   const cartDateRef = useRef(taipeiDateStr());
   const [showCheckout, setShowCheckout] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
-  const [successOrder, setSuccessOrder] = useState<{ orderNo: string; pickupCode: string; discount: number; points: number; paymentMethod: PaymentMethod; paymentSaved: boolean } | null>(null);
+  const [successOrder, setSuccessOrder] = useState<{
+    id: string; orderNo: string; pickupCode: string; pickupLabel: string; itemsLabel: string;
+    discount: number; points: number; paymentMethod: PaymentMethod;
+    paymentSaved: boolean; pickupSaved: boolean; note: string;
+  } | null>(null);
+  const [pickupAt, setPickupAt] = useState(''); // 客人選定的取餐時間（ISO）
+  const [checkoutStep, setCheckoutStep] = useState<1 | 2>(1); // 1 確認商品、2 結帳決策
+  const [orderNote, setOrderNote] = useState('');
   const [couponId, setCouponId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pay_at_store');
   // 模擬線上付款畫面（課堂示範，不收集帳密、不真的扣款）；付款成功後才建立訂單
-  const [paying, setPaying] = useState<null | { method: PaymentMethod; amount: number; count: number; storeName: string; pickupLabel: string; itemsLabel: string; phase: 'confirm' | 'processing' }>(null);
+  const [paying, setPaying] = useState<null | { method: PaymentMethod; amount: number; count: number; storeName: string; pickupLabel: string; itemsLabel: string; note: string; phase: 'confirm' | 'processing' }>(null);
   const [couponMsg, setCouponMsg] = useState('');
   const [detail, setDetail] = useState<Product | null>(null);
   const [showAuth, setShowAuth] = useState(false);
@@ -108,12 +122,15 @@ export default function CustomerApp() {
       return {};
     });
     setCouponId('');
+    setPickupAt('');
+    setCheckoutStep(1);
+    setOrderNote('');
     setShowCheckout(false);
     setPaying(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
   // 彈窗開啟時鎖住背景捲動（iOS 有效、關閉還原位置）；登入/確認彈窗在 shared 內各自鎖定
-  useBodyScrollLock(showCheckout || !!detail || !!successOrder || !!paying);
+  useBodyScrollLock(showCheckout || !!detail || !!successOrder || !!paying || showNotifications);
   const [busy, setBusy] = useState(false);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
@@ -123,11 +140,17 @@ export default function CustomerApp() {
   });
   const [notifyPerm, setNotifyPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(READ_NOTIFICATIONS_KEY) ?? '[]') as string[];
+      return new Set(saved);
+    } catch { return new Set(); }
+  });
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
-  // 已賣完／已過保存時限：消費者端直接不顯示（首頁/搜尋/分類/地圖統計都只算可購買）
+  // 已賣完／已過保存時限／保存期限早於 17:00 賣不了：消費者端直接不顯示
   const purchasable = (x: Product) =>
-    x.is_on_shelf && x.stock > 0 && expiryInfo(x, storeById[x.store_id]).state !== 'expired';
+    x.is_on_shelf && x.stock > 0 && productPickupRange(x, storeById[x.store_id]).available;
   const visible = products.filter((p) =>
     purchasable(p) &&
     (category === '全部' || p.category === category) &&
@@ -141,28 +164,136 @@ export default function CustomerApp() {
     .filter((x) => x.product && x.qty > 0);
   const cartCount = cartItems.reduce((s, x) => s + x.qty, 0);
   const cartTotal = cartItems.reduce((s, x) => s + x.product.rescue_price * x.qty, 0);
+  const cartOriginalTotal = cartItems.reduce((s, x) => s + x.product.original_price * x.qty, 0);
+  const cartSaved = Math.max(0, cartOriginalTotal - cartTotal);
   const cartStore = cartItems[0]?.product.store_id;
   const cartUnavailable = cartItems.filter(({ product }) => !purchasable(product));
   const availableCoupons = coupons.filter((c) => c.status === 'available');
   const selectedCoupon = availableCoupons.find((c) => c.id === couponId) ?? null;
   const discount = selectedCoupon ? Math.min(selectedCoupon.amount, cartTotal) : 0;
   const payable = Math.max(0, cartTotal - discount);
+  // 取餐時間自選：17:00–打烊前 1 小時每 30 分鐘，超過最早保存期限的時段停用（不拆單）
+  const checkoutPickup = cartStore
+    ? checkoutPickupOptions(cartItems, storeById[cartStore]) : null;
+  const effectivePickup = checkoutPickup?.availableOptions.find((o) => o.iso === pickupAt)
+    ?? checkoutPickup?.availableOptions[0] ?? null;
+  const pickupLabel = checkoutPickup && effectivePickup
+    ? `${checkoutPickup.dateLabel} ${effectivePickup.label} 取餐` : '';
 
-  // 個人惜食成果（只算登入帳號自己的訂單）
-  const impact = impactFromOrders(orders);
-  const monthImpact = impactFromOrders(monthOrders(orders));
-  const moneySaved = orders.filter((o) => o.status !== 'cancelled')
+  // 個人惜食成果（只算登入帳號自己「已完成取貨」的訂單）
+  const myCompleted = completedOrders(orders);
+  const impact = impactFromOrders(myCompleted);
+  const monthImpact = impactFromOrders(myCompleted.filter((o) => completedTaipeiDate(o).slice(0, 7) === taipeiDateStr().slice(0, 7)));
+  const moneySaved = myCompleted
     .reduce((s, o) => s + (o.order_items ?? []).reduce((t, it) => {
       const p = products.find((x) => x.id === it.product_id);
       return t + (p ? (p.original_price - it.price) * it.qty : 0);
     }, 0), 0);
 
-  // 即將取餐的訂單（取餐開始前 30 分鐘內或取餐中）：頁面內提醒
+  // 即將取餐的訂單（選定取餐時間前 30 分鐘內或已到時間）：頁面內提醒
   const activeOrders = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
   const upcoming = activeOrders
-    .map((o) => ({ order: o, store: storeById[o.store_id] }))
-    .filter((x) => x.store && minutesUntilPickup(x.store.closing_time) <= 30
-      && pickupInfo(x.store.closing_time).state !== 'after');
+    .map((o) => ({ order: o, store: storeById[o.store_id], pk: orderPickupInfo(o, storeById[o.store_id], products) }))
+    .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= 30 && x.pk.state !== 'after')
+    .sort((a, b) => a.pk.startAt.getTime() - b.pk.startAt.getTime());
+
+  // 站內通知中心：由現有資料推導（訂單狀態/取餐提醒/點數/任務/折價券/新商品），不是推播
+  interface AppNotification {
+    id: string; icon: string; title: string; body: string;
+    at: number; priority: number; target: Tab | 'rewards'; storeId?: string;
+  }
+  const notifications: AppNotification[] = (() => {
+    const list: AppNotification[] = [];
+    const now = Date.now();
+    const recent = now - 14 * 86400000;
+    for (const o of orders) {
+      const store = storeById[o.store_id];
+      const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
+      if (o.status === 'preparing' || o.status === 'ready') {
+        list.push({
+          id: `order-status-${o.id}-${o.status}`, icon: o.status === 'ready' ? '🛍️' : '🧾',
+          title: o.status === 'ready' ? '餐點可以取貨了' : '店家已確認訂單',
+          body: `${store?.name ?? '門市'}・${itemsLabel}`,
+          at: new Date(o.created_at).getTime(), priority: o.status === 'ready' ? 1 : 3,
+          target: 'orders',
+        });
+      }
+      if (['pending', 'preparing', 'ready'].includes(o.status)) {
+        const pk = orderPickupInfo(o, store, products);
+        const mins = minutesUntilPickupWindow(pk);
+        if (mins <= 30 && pk.state !== 'after') {
+          list.push({
+            id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
+            title: '快到取餐時間了',
+            body: `${store?.name ?? '門市'}・${pk.shortLabel}・${pk.countdownLabel}`,
+            at: pk.startAt.getTime(), priority: 0, target: 'orders',
+          });
+        }
+      }
+      if (o.status === 'completed' && (o.points_earned ?? 0) > 0
+        && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
+        list.push({
+          id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
+          body: `${store?.name ?? '門市'}・${itemsLabel}`,
+          at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
+        });
+      }
+    }
+    if (profile) {
+      for (const t of weeklyTasks(orders, taskClaims)) {
+        if (t.done && !t.claimed) {
+          list.push({
+            id: `task-${taipeiWeekKey()}-${t.key}`, icon: t.icon,
+            title: `任務可領取：${t.name}`, body: `獎勵 +${t.reward} 點，去惜食頁領取。`,
+            at: now, priority: 2, target: 'rewards',
+          });
+        }
+      }
+      for (const c of coupons) {
+        if (c.status !== 'available' || !c.expires_at) continue;
+        const exp = new Date(c.expires_at).getTime();
+        if (exp > now && exp - now <= 3 * 86400000) {
+          list.push({
+            id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: '🎟️',
+            title: '折價券快到期了',
+            body: `${c.title}折 ${nt(c.amount)}・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期`,
+            at: now, priority: 2, target: 'rewards',
+          });
+        }
+      }
+    }
+    // 新上架惜食：近 48 小時上架且還買得到的，最多 3 項避免洗版
+    const newProducts = products
+      .filter((x) => purchasable(x) && new Date(x.created_at).getTime() >= now - 48 * 3600000)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, 3);
+    for (const x of newProducts) {
+      list.push({
+        id: `product-${x.id}`, icon: '🥐', title: '新上架惜食',
+        body: `${storeById[x.store_id]?.name ?? '門市'}・${x.name} ${nt(x.rescue_price)}`,
+        at: new Date(x.created_at).getTime(), priority: 5, target: 'home', storeId: x.store_id,
+      });
+    }
+    return list
+      .sort((a, b) => a.priority - b.priority || b.at - a.at)
+      .slice(0, 30);
+  })();
+  const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
+  function saveReadIds(next: Set<string>) {
+    setReadNotificationIds(next);
+    try {
+      localStorage.setItem(READ_NOTIFICATIONS_KEY, JSON.stringify([...next].slice(-200)));
+    } catch { /* ignore */ }
+  }
+  function openNotification(n: AppNotification) {
+    saveReadIds(new Set([...readNotificationIds, n.id]));
+    setShowNotifications(false);
+    if (n.target === 'rewards') { goRewards(); return; }
+    if (n.storeId) setStoreFilter(n.storeId);
+    setTab(n.target);
+    window.scrollTo({ top: 0 });
+    if (n.target === 'home') scrollToFirstProduct();
+  }
 
   // 取貨前 30 分鐘瀏覽器通知（頁面保持開啟時才會跳；每筆訂單只提醒一次）
   const notifiedRef = useRef<Set<string>>(new Set());
@@ -174,12 +305,11 @@ export default function CustomerApp() {
   }, []);
   useEffect(() => {
     if (!notifyOn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    for (const { order, store } of upcoming) {
+    for (const { order, store, pk } of upcoming) {
       if (notifiedRef.current.has(order.id)) continue;
-      const pk = pickupInfo(store.closing_time);
       try {
         new Notification('L咖啡廳惜食・快到取餐時間了', {
-          body: `${store.name} ${pk.windowLabel} 取餐，取貨碼 ${order.pickup_code}，記得帶手機出示喔。`,
+          body: `${store.name} ${pk.shortLabel}，記得帶手機出示 QR Code 喔。`,
           tag: `lcafe-pickup-${order.id}`,
         });
       } catch { /* 部分瀏覽器需 service worker，失敗就靠頁面內提醒 */ }
@@ -207,8 +337,11 @@ export default function CustomerApp() {
   }
 
   function addToCart(p: Product, qty = 1): boolean {
-    if (expiryInfo(p, storeById[p.store_id]).state === 'expired') {
-      showToast(`「${p.name}」已過保存時限，不能下單`);
+    const range = productPickupRange(p, storeById[p.store_id]);
+    if (!range.available) {
+      showToast(`「${p.name}」${range.reason === 'too-early'
+        ? '保存期限早於 17:00，剩食時段賣不了'
+        : range.reason === 'expired' ? '已過保存時限，不能下單' : '取餐時間已過，不能下單'}`);
       return false;
     }
     if (p.stock <= 0) { showToast(`「${p.name}」已賣完`); return false; }
@@ -225,7 +358,11 @@ export default function CustomerApp() {
   async function checkout() {
     if (!supabase || cartItems.length === 0) return;
     if (cartUnavailable.length > 0) {
-      setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完或已過保存時限，請先移除再結帳。`);
+      setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完、已過保存期限或取餐時間已過，請先移除再結帳。`);
+      return;
+    }
+    if (!effectivePickup) {
+      setCheckoutError(checkoutPickup?.note || '沒有可選的取餐時間，請調整購物車後再試。');
       return;
     }
     if (!profile) { setShowAuth(true); return; }
@@ -236,8 +373,9 @@ export default function CustomerApp() {
       setPaying({
         method: paymentMethod, amount: payable, count: cartCount,
         storeName: store?.name ?? 'L咖啡廳',
-        pickupLabel: store ? pickupInfo(store.closing_time).shortLabel : '',
+        pickupLabel,
         itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
+        note: orderNote.trim(),
         phase: 'confirm',
       });
       return;
@@ -253,27 +391,37 @@ export default function CustomerApp() {
   }
 
   async function placeOrder(fromOnlinePay: boolean) {
-    if (!supabase || cartItems.length === 0) return;
+    if (!supabase || cartItems.length === 0 || !effectivePickup) return;
     setBusy(true);
     setNotice('');
     setCheckoutError('');
+    // 單筆訂單、一個 QR：取餐時間由客人在 17:00–打烊前 1 小時自選，
+    // 後端再驗證不晚於最早保存期限。舊資料庫未跑 upgrade-all.sql 時逐版退回，
+    // 成功畫面會提醒取餐時間/付款方式可能沒存入。
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
+    let pickupSaved = true;
     let paymentSaved = true;
     let { data: result, error } = await supabase.rpc('place_order', {
       p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
-      p_payment_method: paymentMethod,
+      p_payment_method: paymentMethod, p_pickup_at: effectivePickup.iso,
+      p_note: orderNote.trim(),
     });
-    if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)) {
-      // 資料庫還沒跑 add-payment.sql：退回上一版下單（付款方式不會存入，成功畫面會提示）
-      paymentSaved = false;
+    if (error && /p_pickup_at|p_note|place_order|function|schema cache/i.test(error.message)) {
+      pickupSaved = false;
       ({ data: result, error } = await supabase.rpc('place_order', {
         p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
+        p_payment_method: paymentMethod,
       }));
-      if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)) {
-        // 資料庫還沒跑 add-points.sql：退回舊版下單（無折價券）
+      if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)) {
+        paymentSaved = false;
         ({ data: result, error } = await supabase.rpc('place_order', {
-          p_store_id: cartStore, p_items: items,
+          p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
         }));
+        if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)) {
+          ({ data: result, error } = await supabase.rpc('place_order', {
+            p_store_id: cartStore, p_items: items,
+          }));
+        }
       }
     }
     setBusy(false);
@@ -285,29 +433,43 @@ export default function CustomerApp() {
       return;
     }
     const order = Array.isArray(result) ? result[0] : result;
-    const earned = cartCount * POINTS_PER_PORTION;
     setCart({});
     setCouponId('');
+    setPickupAt('');
+    setCheckoutStep(1);
     setDetail(null);
     setShowCheckout(false);
     setPaying(null);
+    setOrderNote('');
     await data.refresh();
     setSuccessOrder({
-      orderNo: order?.order_no ?? '', pickupCode: order?.pickup_code ?? '',
-      discount, points: earned, paymentMethod, paymentSaved,
+      id: order?.id ?? '',
+      orderNo: order?.order_no ?? '',
+      pickupCode: order?.pickup_code ?? '',
+      pickupLabel,
+      itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
+      discount, points: cartCount * POINTS_PER_PORTION,
+      paymentMethod, paymentSaved, pickupSaved, note: orderNote.trim(),
     });
   }
 
-  async function redeemCoupon(fromCheckout = false) {
+  async function redeemCoupon(option: { points: number; amount: number } = { points: POINTS_PER_COUPON, amount: COUPON_AMOUNT }, fromCheckout = false) {
     if (!supabase || redeemBusy) return;
     if (!profile) { setShowAuth(true); return; }
     setRedeemBusy(true);
-    const { data: redeemed, error } = await supabase.rpc('redeem_coupon');
+    let { data: redeemed, error } = await supabase.rpc('redeem_coupon', {
+      p_points: option.points, p_amount: option.amount,
+    });
+    if (error && option.points === POINTS_PER_COUPON
+      && /redeem_coupon|function|schema cache|p_points/i.test(error.message)) {
+      // add-rewards.sql 還沒跑：退回舊版 50 點換 NT$20
+      ({ data: redeemed, error } = await supabase.rpc('redeem_coupon'));
+    }
     setRedeemBusy(false);
     const say = (msg: string) => { if (fromCheckout) setCouponMsg(msg); else setNotice(msg); };
     if (error) {
-      say(/redeem_coupon|function|schema cache/i.test(error.message)
-        ? '集點功能尚未開通：請先在 Supabase 執行 supabase/add-points.sql。'
+      say(/redeem_coupon|function|schema cache|p_points/i.test(error.message)
+        ? '集點功能尚未開通：請先在 Supabase 執行 supabase/add-points.sql 與 supabase/add-rewards.sql。'
         : `兌換失敗：${error.message}`);
       return;
     }
@@ -315,9 +477,38 @@ export default function CustomerApp() {
     const newId = (Array.isArray(redeemed) ? redeemed[0] : redeemed)?.id as string | undefined;
     if (fromCheckout && newId) setCouponId(newId);
     say(fromCheckout
-      ? `兌換成功！已用 ${POINTS_PER_COUPON} 點換到 NT$${COUPON_AMOUNT} 折價券並自動套用。`
-      : `兌換成功！已用 ${POINTS_PER_COUPON} 點換到 NT$${COUPON_AMOUNT} 折價券，結帳時可選用。`);
+      ? `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券並自動套用。`
+      : `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券，結帳時可選用。`);
   }
+
+  const [claimBusy, setClaimBusy] = useState('');
+  async function claimTask(task: WeeklyTask) {
+    if (!supabase || claimBusy) return;
+    if (!profile) { setShowAuth(true); return; }
+    setClaimBusy(task.key);
+    const { error } = await supabase.rpc('claim_weekly_task', { p_task_key: task.key });
+    setClaimBusy('');
+    if (error) {
+      setNotice(/claim_weekly_task|function|schema cache/i.test(error.message)
+        ? '任務獎勵尚未開通：請先在 Supabase 執行 supabase/add-rewards.sql。'
+        : `領取失敗：${error.message}`);
+      return;
+    }
+    await data.refresh();
+    showToast(`✓ 任務完成，+${task.reward} 點`);
+    setNotice(`「${task.name}」獎勵已領取：+${task.reward} 點。`);
+  }
+
+  // 頂欄點數膠囊／首頁任務卡 → 跳到惜食頁集點區
+  const rewardsRef = useRef<HTMLElement | null>(null);
+  const [scrollToRewards, setScrollToRewards] = useState(false);
+  useEffect(() => {
+    if (tab === 'impact' && scrollToRewards) {
+      setScrollToRewards(false);
+      window.setTimeout(() => rewardsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+    }
+  }, [tab, scrollToRewards]);
+  function goRewards() { setTab('impact'); setScrollToRewards(true); }
 
   async function cancelOrder(o: Order) {
     if (!supabase) return;
@@ -346,13 +537,23 @@ export default function CustomerApp() {
               <div className="brand-sub">訂購惜食餐點</div>
             </div>
           </div>
-          {profile ? (
-            <button className="user-pill user-pill-btn" onClick={() => setTab('me')}>
-              {profile.name}・{points} 點
+          <span className="topbar-pills">
+            {profile && (
+              <button className="points-capsule" aria-label={`可用點數 ${points} 點，看集點獎勵`}
+                onClick={goRewards}>⭐ {points}</button>
+            )}
+            <button className="bell-btn"
+              aria-label={unreadCount > 0 ? `通知中心，${unreadCount} 則未讀` : '通知中心'}
+              onClick={() => setShowNotifications(true)}>
+              <BellIcon size={20} />
+              {unreadCount > 0 && (
+                <span className="bell-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
+              )}
             </button>
-          ) : (
-            <button className="brown topbar-btn" onClick={() => setShowAuth(true)}>登入／註冊</button>
-          )}
+            {!profile && (
+              <button className="brown topbar-btn" onClick={() => setShowAuth(true)}>登入／註冊</button>
+            )}
+          </span>
         </div>
       </header>
 
@@ -362,7 +563,7 @@ export default function CustomerApp() {
             <section className="hero">
               <div>
                 <h1>今天的好食物，別讓它被丟掉。</h1>
-                <p>打烊前 1 小時取餐。</p>
+                <p>17:00 到打烊前 1 小時，自選取餐時間。</p>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
@@ -383,10 +584,8 @@ export default function CustomerApp() {
                   <input placeholder="搜尋商品…" value={query}
                     onChange={(e) => setQuery(e.target.value)} aria-label="搜尋商品" />
                 </div>
-                <select className="store-select" value={storeFilter} onChange={(e) => { setStoreFilter(e.target.value); scrollToFirstProduct(); }} aria-label="選擇門市">
-                  <option value="all">全部門市</option>
-                  {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                <StoreSearchSelect stores={stores} value={storeFilter} allowAll
+                  onChange={(v) => { setStoreFilter(v); scrollToFirstProduct(); }} />
               </div>
               <div className="chips">
                 {['全部', ...CATEGORIES].map((c) => (
@@ -403,17 +602,16 @@ export default function CustomerApp() {
                 <BellIcon size={18} />
                 <span>
                   快到取餐時間了：{upcoming[0].store.name}
-                  {pickupInfo(upcoming[0].store.closing_time).shortLabel}・
-                  {pickupInfo(upcoming[0].store.closing_time).countdownLabel}，
-                  取貨碼 <strong>{upcoming[0].order.pickup_code}</strong>
+                  {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
+                  到店出示 QR Code
                 </span>
                 <button className="ghost" onClick={() => setTab('orders')}>看訂單</button>
               </div>
             )}
             {data.loading ? <p className="muted" style={{ marginTop: 20 }}>載入中…</p> : visible.length === 0 ? (
               <div className="empty-note product-list-anchor" ref={productListRef}>
-                <div className="big">目前沒有符合的商品</div>
-                <p>可購買的惜食都賣完或過保存時限了，晚一點再來看看。</p>
+                <div className="big">{storeFilter !== 'all' ? '今日尚無惜食商品' : '目前沒有符合的商品'}</div>
+                <p>{storeFilter !== 'all' ? '這家門市今天還沒有上架惜食，換一家或晚一點再來看看。' : '可購買的惜食都賣完或過保存時限了，晚一點再來看看。'}</p>
               </div>
             ) : (
               <>
@@ -424,7 +622,8 @@ export default function CustomerApp() {
                 <div className="grid">
                   {visible.map((p) => {
                     const store = storeById[p.store_id];
-                    const pk = store ? pickupInfo(store.closing_time) : null;
+                    const range = productPickupRange(p, store);
+                    const pk = range.info;
                     const discountPct = p.original_price > 0
                       ? Math.round((1 - p.rescue_price / p.original_price) * 100) : 0;
                     const inCart = cart[p.id] ?? 0;
@@ -476,6 +675,8 @@ export default function CustomerApp() {
 
             <PersonalImpactCard profile={profile} monthImpact={monthImpact} impact={impact}
               onLogin={() => setShowAuth(true)} onOpen={() => setTab('impact')} />
+            <HomeTaskCard profile={profile} tasks={weeklyTasks(orders, taskClaims)}
+              onLogin={() => setShowAuth(true)} onOpen={goRewards} />
           </main>
 
         </>
@@ -484,10 +685,20 @@ export default function CustomerApp() {
       {tab === 'map' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>門市地圖</h2>
-          <p className="muted">選一家門市看今天的惜食，或開 Google 地圖導航過去。</p>
+          <p className="muted">全台 {stores.length} 家門市，先選縣市或搜尋分店，再看今天的惜食。</p>
           {notice && <div className="alert-banner">{notice}</div>}
+          <div className="store-map-tools">
+            <select value={mapCity} aria-label="縣市篩選"
+              onChange={(e) => { setMapCity(e.target.value); setMapLimit(30); }}>
+              <option value="all">全部縣市</option>
+              {[...new Set(stores.map(storeCity))].sort((a, b) => a.localeCompare(b, 'zh-Hant'))
+                .map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <input placeholder="搜尋分店或地址…" value={mapQuery} aria-label="搜尋門市"
+              onChange={(e) => { setMapQuery(e.target.value); setMapLimit(30); }} />
+          </div>
           <div className="store-list">
-            {stores.map((s) => {
+            {filterStores(stores, mapCity, mapQuery).slice(0, mapLimit).map((s) => {
               const pk = pickupInfo(s.closing_time);
               const storeProducts = onShelf.filter((p) => p.store_id === s.id);
               const portions = storeProducts.reduce((n, p) => n + p.stock, 0);
@@ -499,8 +710,8 @@ export default function CustomerApp() {
                     <span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
                   </div>
                   <p className="store-line"><MapPinIcon size={16} />{s.address || '地址請洽門市'}</p>
-                  <p className="store-line"><ClockIcon size={16} />打烊 {s.closing_time.slice(0, 5)}・{pk.shortLabel}</p>
-                  <p className="store-line"><LeafIcon size={16} />今日惜食 {storeProducts.length} 項・{portions} 份</p>
+                  <p className="store-line"><ClockIcon size={16} />打烊 {s.closing_time.slice(0, 5)}・剩食取餐 {pk.windowLabel} 自選時間</p>
+                  <p className="store-line"><LeafIcon size={16} />{storeProducts.length ? `今日惜食 ${storeProducts.length} 項・${portions} 份` : '今日尚無惜食商品'}</p>
                   <div className="row" style={{ marginTop: 12 }}>
                     <button onClick={() => { setStoreFilter(s.id); setTab('home'); scrollToFirstProduct(); }}>看這家商品</button>
                     <a className="btn-link ghost-link" href={mapsUrl} target="_blank" rel="noreferrer">
@@ -511,7 +722,14 @@ export default function CustomerApp() {
               );
             })}
             {stores.length === 0 && <p className="muted" style={{ marginTop: 16 }}>門市資料載入中…</p>}
+            {stores.length > 0 && filterStores(stores, mapCity, mapQuery).length === 0 &&
+              <p className="muted" style={{ marginTop: 16 }}>找不到門市，換個縣市或關鍵字試試。</p>}
           </div>
+          {filterStores(stores, mapCity, mapQuery).length > mapLimit && (
+            <button className="ghost store-more-btn" onClick={() => setMapLimit(mapLimit + 30)}>
+              顯示更多門市（還有 {filterStores(stores, mapCity, mapQuery).length - mapLimit} 家）
+            </button>
+          )}
         </main>
       )}
 
@@ -524,13 +742,12 @@ export default function CustomerApp() {
               <BellIcon size={18} />
               <span>
                 快到取餐時間了：{upcoming[0].store.name}
-                {pickupInfo(upcoming[0].store.closing_time).shortLabel}・
-                {pickupInfo(upcoming[0].store.closing_time).countdownLabel}，
-                取貨碼 <strong>{upcoming[0].order.pickup_code}</strong>
+                {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
+                到店出示 QR Code
               </span>
             </div>
           )}
-          {!profile ? loginGuide('登入後就能看訂單', '訂單和取貨碼都會綁在你的帳號裡。')
+          {!profile ? loginGuide('登入後就能看訂單', '訂單和取貨 QR Code 都會綁在你的帳號裡。')
             : orders.length === 0 ? (
               <div className="empty-note">
                 <div className="big">還沒有訂單</div>
@@ -539,9 +756,9 @@ export default function CustomerApp() {
               </div>
             ) : orders.map((o) => {
               const store = storeById[o.store_id];
-              const pk = store ? pickupInfo(store.closing_time) : null;
-              const soon = store && ['pending', 'preparing', 'ready'].includes(o.status)
-                && minutesUntilPickup(store.closing_time) <= 30 && pk?.state !== 'after';
+              const pk = orderPickupInfo(o, store, products);
+              const soon = ['pending', 'preparing', 'ready'].includes(o.status)
+                && minutesUntilPickupWindow(pk) <= 30 && pk.state !== 'after';
               return (
                 <article key={o.id} className={`card ${soon ? 'order-soon' : ''}`} style={{ marginBottom: 12 }}>
                   <div className="spread">
@@ -563,20 +780,25 @@ export default function CustomerApp() {
                   )}
                   <div className="spread" style={{ marginTop: 10 }}>
                     <span>合計 <strong>{nt(o.total)}</strong></span>
-                    <span>取貨碼 <strong className="serif" style={{ fontSize: 22 }}>{o.pickup_code}</strong></span>
+                    <span className={`pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : ''}`}>
+                      {pk.shortLabel}・{pk.countdownLabel}
+                    </span>
                   </div>
+                  {['pending', 'preparing', 'ready'].includes(o.status) && (
+                    <div className="order-qr">
+                      <PickupQrCode orderId={o.id} pickupCode={o.pickup_code} size={176} />
+                      <span>到店出示 QR Code 掃描取貨</span>
+                    </div>
+                  )}
                   <p className="muted" style={{ marginTop: 4 }}>
                     付款：{paymentLabel(o.payment_method)}・{paymentStatusLabel(o.payment_method, o.payment_status)}
                   </p>
+                  {o.note && <p className="muted" style={{ marginTop: 4 }}>備註：{o.note}</p>}
                   {(o.points_earned ?? 0) > 0 && (
                     <p className="muted" style={{ marginTop: 4 }}>完成取貨已得 {o.points_earned} 點</p>
                   )}
                   <OrderTimeline order={o} />
-                  {pk && o.status !== 'completed' && o.status !== 'cancelled' && (
-                    <p className={`pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : ''}`} style={{ marginTop: 6 }}>
-                      {soon ? '快到取餐時間了・' : ''}{pk.shortLabel}・{pk.countdownLabel}
-                    </p>
-                  )}
+                  {soon && <p className="pickup urgent" style={{ marginTop: 6 }}>快到你選的取餐時間了，記得準時到店。</p>}
                   {(o.status === 'pending' || o.status === 'preparing') && (
                     <button className="ghost" style={{ marginTop: 12 }} onClick={() => setCancelTarget(o)}>取消訂單</button>
                   )}
@@ -589,92 +811,29 @@ export default function CustomerApp() {
       {tab === 'impact' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>我的惜食</h2>
+          <p className="muted">這是你自己的紀錄，只算完成取貨的餐點。</p>
           {notice && <div className="alert-banner">{notice}</div>}
-          {!profile ? loginGuide('登入後看你的惜食成果', '成果只算你自己拯救的餐點，還能集點換折價券。')
-            : (() => {
-              const level = levelFromPortions(impact.portions);
-              const doneCount = orders.filter((o) => o.status === 'completed').length;
-              const toCoupon = Math.max(0, POINTS_PER_COUPON - points);
-              return (
-                <>
-                  <section className="card level-card">
-                    <div className="level-head">
-                      <span className="level-badge"><LeafIcon size={18} /> Lv.{level.level}</span>
-                      <span className="level-title">{level.title}</span>
-                      <span className="muted">{level.nextAt ? `再 ${level.toNext} 份升級` : '最高等級'}</span>
-                    </div>
-                    <div className="level-track"><div className="level-fill" style={{ width: `${level.progressPct}%` }} /></div>
-                    <div className="tree-row" aria-hidden="true">
-                      {Array.from({ length: Math.min(10, Math.max(1, Math.round(impact.trees))) }).map((_, i) => (
-                        <TreeIcon key={i} size={22} />
-                      ))}
-                      <span className="muted">約種 {oneDecimal(impact.trees)} 棵樹</span>
-                    </div>
-                  </section>
-
-                  <section className="card points-card">
-                    <div className="spread">
-                      <h3 style={{ fontSize: 18 }}><TicketIcon size={18} /> 集點獎勵</h3>
-                      <span className="points-balance">{points} 點</span>
-                    </div>
-                    <p className="muted" style={{ marginTop: 6 }}>
-                      完成取貨每 1 份得 {POINTS_PER_PORTION} 點，{POINTS_PER_COUPON} 點換 NT${COUPON_AMOUNT} 折價券，結帳時可折抵。
-                    </p>
-                    <div className="level-track" aria-hidden="true">
-                      <div className="level-fill points-fill"
-                        style={{ width: `${Math.min(100, (points / POINTS_PER_COUPON) * 100)}%` }} />
-                    </div>
-                    <div className="spread" style={{ marginTop: 12 }}>
-                      <span className="muted">{toCoupon > 0 ? `再 ${toCoupon} 點就能換券` : '可以換券了！'}</span>
-                      <button disabled={redeemBusy || points < POINTS_PER_COUPON} onClick={() => redeemCoupon()}>
-                        {redeemBusy ? '兌換中…' : `${POINTS_PER_COUPON} 點換 NT$${COUPON_AMOUNT} 券`}
-                      </button>
-                    </div>
-                    {coupons.length > 0 && (
-                      <div className="coupon-list">
-                        {coupons.map((c) => (
-                          <div key={c.id} className={`coupon-row ${c.status}`}>
-                            <span><TicketIcon size={16} /> {c.title}・折 {nt(c.amount)}</span>
-                            <span className="muted">
-                              {c.status === 'available'
-                                ? (c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : '可使用')
-                                : c.status === 'used' ? '已使用' : '已過期'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  <h3 className="report-sec">本月我的成果</h3>
-                  <StatTiles tiles={[
-                    { label: '拯救', value: `${monthImpact.portions} 份`, tone: 'leaf' },
-                    { label: '減少浪費', value: `${oneDecimal(monthImpact.foodKg)} kg` },
-                    { label: '減少碳排', value: `${oneDecimal(monthImpact.co2Kg)} kg`, sub: 'CO₂e' },
-                    { label: '等於種樹', value: `${oneDecimal(monthImpact.trees)} 棵`, tone: 'sun' },
-                  ]} />
-
-                  <h3 className="report-sec">累計我的成果</h3>
-                  <StatTiles tiles={[
-                    { label: '拯救', value: `${impact.portions} 份`, tone: 'leaf' },
-                    { label: '共省下', value: nt(moneySaved) },
-                    { label: '減少浪費', value: `${oneDecimal(impact.foodKg)} kg` },
-                    { label: '減少碳排', value: `${oneDecimal(impact.co2Kg)} kg`, sub: 'CO₂e' },
-                    { label: '完成訂單', value: `${doneCount} 筆` },
-                    { label: '等於種樹', value: `${oneDecimal(impact.trees)} 棵`, tone: 'sun' },
-                  ]} />
-
-                  <section className="card" style={{ marginTop: 16 }}>
-                    <CategoryBars orders={orders} title="我拯救的分類" />
-                    <MiniTrend title="近 7 天拯救趨勢（份）"
-                      points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
-                    <p className="muted" style={{ marginTop: 10 }}>用每份的估算值計算，只算你自己的訂單。</p>
-                  </section>
-                </>
-              );
-            })()}
+          {!profile && loginGuide('登入後看你的惜食成果', '成果只算你自己拯救的餐點，還能集點換折價券。下面先給你看完成後會長什麼樣。')}
+          <ImpactSections
+            orders={profile ? myCompleted : []}
+            impact={profile ? impact : impactFromOrders([])}
+            moneySaved={profile ? moneySaved : 0}
+            storeById={storeById}
+            onShop={() => { setTab('home'); window.scrollTo({ top: 0 }); }}
+          />
+          <section ref={rewardsRef} className="rewards-anchor" aria-label="集點獎勵">
+            <RewardsSections
+              profile={profile} points={points} lifetimePoints={lifetimePoints}
+              rewardsReady={rewardsReady} tasks={weeklyTasks(orders, taskClaims)}
+              coupons={coupons} redeemBusy={redeemBusy} claimBusy={claimBusy}
+              onLogin={() => setShowAuth(true)}
+              onRedeem={(opt) => redeemCoupon(opt)}
+              onClaim={claimTask}
+            />
+          </section>
         </main>
       )}
+
 
       {tab === 'me' && (
         <main className="container">
@@ -688,7 +847,13 @@ export default function CustomerApp() {
                     <div className="serif" style={{ fontSize: 20 }}>{profile.name}</div>
                     <div className="muted">{profile.phone}</div>
                   </div>
-                  <span className="points-balance">{points} 點</span>
+                  <span className="points-balance">⭐ {points} 點</span>
+                </div>
+                <div className="me-rewards-row">
+                  <span>{pointsLevel(lifetimePoints).icon} {pointsLevel(lifetimePoints).name}等級</span>
+                  <span>累計獲得 {lifetimePoints} 點</span>
+                  <span>可用折價券 {availableCoupons.length} 張</span>
+                  <button className="ghost" onClick={goRewards}>集點獎勵</button>
                 </div>
                 <div className="row" style={{ marginTop: 14 }}>
                   <button className="ghost" onClick={() => setTab('orders')}>我的訂單</button>
@@ -700,7 +865,7 @@ export default function CustomerApp() {
             </>
           ) : (
             <>
-              {loginGuide('登入後管理你的帳號', '訂單、取貨碼、惜食成果與集點都會綁在帳號裡。')}
+              {loginGuide('登入後管理你的帳號', '訂單、取貨 QR Code、惜食成果與集點都會綁在帳號裡。')}
               <NotifySettings notifyOn={notifyOn} notifyPerm={notifyPerm} onToggle={toggleNotify} />
             </>
           )}
@@ -709,7 +874,7 @@ export default function CustomerApp() {
 
       {cartItems.length > 0 && !showCheckout && !successOrder && (
         <button key={`${cartCount}-${payable}`} className="cart-bar cart-bar-pop"
-          onClick={(e) => { e.stopPropagation(); setCheckoutError(''); setShowCheckout(true); }}>
+          onClick={(e) => { e.stopPropagation(); setCheckoutError(''); setCheckoutStep(1); setShowCheckout(true); }}>
           <span><CartIcon size={18} /> {cartCount} 份・{nt(payable)}</span>
           <span>查看購物車・結帳 →</span>
         </button>
@@ -729,24 +894,76 @@ export default function CustomerApp() {
         ))}
       </nav>
 
+      {showNotifications && (
+        <div className="modal-back" onClick={() => setShowNotifications(false)}>
+          <div className="modal notif-modal" role="dialog" aria-modal="true" aria-label="通知中心"
+            onClick={(e) => e.stopPropagation()}>
+            <button className="close-x" aria-label="關閉通知中心"
+              onClick={() => setShowNotifications(false)}>✕</button>
+            <div className="spread" style={{ paddingRight: 52 }}>
+              <h2>通知</h2>
+              {unreadCount > 0 && (
+                <button className="ghost" onClick={() =>
+                  saveReadIds(new Set([...readNotificationIds, ...notifications.map((n) => n.id)]))}>
+                  全部已讀
+                </button>
+              )}
+            </div>
+            <p className="muted" style={{ marginTop: 4 }}>
+              站內通知，開網站時更新；取餐瀏覽器提醒在「我的」頁設定。
+            </p>
+            {notifications.length === 0 ? (
+              <div className="empty-note">
+                <div className="big">目前沒有通知</div>
+                <p>訂單狀態、取餐提醒、點數與新商品會出現在這裡。</p>
+              </div>
+            ) : (
+              <div className="notif-list">
+                {notifications.map((n) => {
+                  const unread = !readNotificationIds.has(n.id);
+                  return (
+                    <button key={n.id} className={`notif-item ${unread ? 'unread' : ''}`}
+                      onClick={() => openNotification(n)}>
+                      <span className="notif-icon" aria-hidden="true">{n.icon}</span>
+                      <span className="notif-main">
+                        <span className="notif-title">{n.title}</span>
+                        <span className="notif-body">{n.body}</span>
+                        <span className="notif-time">
+                          {new Date(n.at).toLocaleString('zh-TW', {
+                            month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+                          })}
+                        </span>
+                      </span>
+                      {unread && <span className="notif-dot" aria-label="未讀" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {showCheckout && (
         <div className="modal-back checkout-back" onClick={() => { suppressCardClickUntil.current = Date.now() + 400; setShowCheckout(false); }}>
           <div className="modal checkout-modal" role="dialog" aria-modal="true" aria-label="結帳"
             onClick={(e) => e.stopPropagation()}>
             <button className="close-x" aria-label="關閉結帳"
               onClick={() => { suppressCardClickUntil.current = Date.now() + 400; setShowCheckout(false); }}>✕</button>
-            <h2>結帳</h2>
-            {cartStore && storeById[cartStore] && (
-              <p className="checkout-store">
-                <StoreIcon />{storeById[cartStore].name}・
-                {pickupInfo(storeById[cartStore].closing_time).shortLabel}・
-                {pickupInfo(storeById[cartStore].closing_time).countdownLabel}
-              </p>
-            )}
+            <div className="checkout-head">
+              {checkoutStep === 2 && cartItems.length > 0 && (
+                <button className="ghost checkout-back-btn" aria-label="回到購物車"
+                  onClick={() => setCheckoutStep(1)}>← 購物車</button>
+              )}
+              <h2>{checkoutStep === 1 ? '購物車' : '結帳'}</h2>
+              <span className="checkout-steps" aria-label={`第 ${checkoutStep} 步，共 2 步`}>
+                <span className={checkoutStep === 1 ? 'on' : ''}>1 確認商品</span>
+                <span className={checkoutStep === 2 ? 'on' : ''}>2 結帳</span>
+              </span>
+            </div>
             {checkoutError && <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>{checkoutError}</div>}
             {cartUnavailable.length > 0 && (
               <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>
-                有商品已賣完或已過保存時限，請先移除：
+                有商品已賣完、已過保存期限或取餐時間已過，請先移除：
                 {cartUnavailable.map((x) => x.product.name).join('、')}
                 <button className="ghost" style={{ marginLeft: 10 }} onClick={() =>
                   setCart((c) => {
@@ -762,122 +979,199 @@ export default function CustomerApp() {
                 <p>去逛逛今日惜食，把好食物帶回家。</p>
                 <button style={{ marginTop: 14 }} onClick={() => setShowCheckout(false)}>繼續逛逛</button>
               </div>
+            ) : checkoutStep === 1 ? (
+              <>
+                <section className="checkout-store-card" aria-label="購物車商品">
+                  {cartStore && storeById[cartStore] && (
+                    <div className="checkout-store-head">
+                      <strong><StoreIcon />{storeById[cartStore].name}</strong>
+                      <span className="muted">取餐 17:00–{pickupInfo(storeById[cartStore].closing_time).windowLabel.split('–')[1]}</span>
+                    </div>
+                  )}
+                  <div className="checkout-items">
+                    {cartItems.map(({ product, qty }) => (
+                      <div key={product.id} className="checkout-item">
+                        <span className="product-thumb checkout-thumb" aria-hidden="true">
+                          <ProductIllustration name={product.name} category={product.category} />
+                        </span>
+                        <div className="checkout-item-main">
+                          <span className="checkout-item-name">{product.name}
+                            {!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}
+                          </span>
+                          <span className="checkout-item-price">
+                            <span className="was">{nt(product.original_price)}</span>
+                            <strong>{nt(product.rescue_price)}</strong>
+                          </span>
+                          <span className="muted">{productPickupRange(product, storeById[product.store_id]).label}</span>
+                        </div>
+                        <div className="qty-stepper checkout-qty">
+                          <button className="minus" aria-label={`減少 ${product.name}`}
+                            onClick={() => setCart((c) => ({ ...c, [product.id]: Math.max(0, qty - 1) }))}>−</button>
+                          <span className="qty-label">{qty}</span>
+                          <button className="plus" aria-label={`增加 ${product.name}`}
+                            disabled={!purchasable(product) || qty >= product.stock}
+                            onClick={() => setCart((c) => ({ ...c, [product.id]: Math.min(product.stock, qty + 1) }))}>＋</button>
+                        </div>
+                        <span className="checkout-item-total">{nt(product.rescue_price * qty)}</span>
+                        <button className="ghost checkout-remove" aria-label={`刪除 ${product.name}`}
+                          onClick={() => setCart((c) => ({ ...c, [product.id]: 0 }))}>刪除</button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <div className="checkout-totals" aria-label="金額">
+                  <div className="spread"><span>小計</span><span>{nt(cartOriginalTotal)}</span></div>
+                  <div className="spread"><span>已省金額</span><span className="coupon-off">−{nt(cartSaved)}</span></div>
+                  <div className="spread checkout-payable"><span>應付總額</span><strong>{nt(cartTotal)}</strong></div>
+                </div>
+                <p className="muted" style={{ marginTop: 8 }}>購物車只保留當天，隔日自動清空。</p>
+                <div className="checkout-actions">
+                  <button className="ghost" onClick={() => setShowCheckout(false)}>繼續逛逛</button>
+                  <button className="checkout-btn" disabled={cartUnavailable.length > 0}
+                    onClick={() => { setCheckoutError(''); setCheckoutStep(2); }}>
+                    去結帳・{cartCount} 件・{nt(cartTotal)}
+                  </button>
+                </div>
+              </>
             ) : (
               <>
-                <div className="checkout-items">
-                  {cartItems.map(({ product, qty }) => (
-                    <div key={product.id} className="checkout-item">
-                      <div className="checkout-item-main">
-                        <span className="checkout-item-name">{product.name}
-                          {!purchasable(product) && <span className="cart-unavailable-tag">已賣完/過期・請移除</span>}
-                        </span>
-                        <span className="muted">{nt(product.rescue_price)} / 份</span>
-                      </div>
-                      <div className="qty-stepper checkout-qty">
-                        <button className="minus" aria-label={`減少 ${product.name}`}
-                          onClick={() => setCart((c) => ({ ...c, [product.id]: Math.max(0, qty - 1) }))}>−</button>
-                        <span className="qty-label">{qty}</span>
-                        <button className="plus" aria-label={`增加 ${product.name}`}
-                          disabled={!purchasable(product) || qty >= product.stock}
-                          onClick={() => setCart((c) => ({ ...c, [product.id]: Math.min(product.stock, qty + 1) }))}>＋</button>
-                      </div>
-                      <span className="checkout-item-total">{nt(product.rescue_price * qty)}</span>
-                      <button className="ghost checkout-remove" aria-label={`移除 ${product.name}`}
-                        onClick={() => setCart((c) => ({ ...c, [product.id]: 0 }))}>移除</button>
+                {cartStore && storeById[cartStore] && (
+                  <section className="checkout-sec" aria-label="取貨門市">
+                    <h3 className="checkout-sec-title">取貨門市</h3>
+                    <div className="checkout-store-card compact">
+                      <strong><StoreIcon />{storeById[cartStore].name}</strong>
+                      <span className="muted">{storeById[cartStore].address || '地址請洽門市'}</span>
                     </div>
-                  ))}
-                </div>
-                <section className="checkout-sec" aria-label="付款方式">
-                  <h3 className="checkout-sec-title">付款方式</h3>
-                  <div className="pay-grid" role="radiogroup" aria-label="選擇付款方式">
-                    {([
-                      { id: 'line_pay', label: 'LINE Pay', sub: '線上付款', cls: 'pay-line' },
-                      { id: 'pxpay_plus', label: '全支付', sub: '線上付款', cls: 'pay-px' },
-                      { id: 'jkopay', label: '街口支付', sub: '線上付款', cls: 'pay-jko' },
-                      { id: 'pay_at_store', label: '現場支付', sub: '現金／感應・取餐時付款', cls: 'pay-onsite' },
-                    ] as { id: PaymentMethod; label: string; sub: string; cls: string }[]).map((m) => (
-                      <button key={m.id} type="button" role="radio" aria-checked={paymentMethod === m.id}
-                        className={`pay-card ${paymentMethod === m.id ? 'on' : ''}`}
-                        onClick={() => setPaymentMethod(m.id)}>
-                        <span className={`pay-badge ${m.cls}`}>{m.id === 'pay_at_store' ? <StoreIcon /> : m.label}</span>
-                        <span className="pay-name">{m.label}</span>
-                        <span className="pay-sub">{m.sub}</span>
-                        {paymentMethod === m.id && <span className="pay-check">✓</span>}
+                  </section>
+                )}
+                <section className="checkout-sec" aria-label="取餐時間">
+                  <div className="spread">
+                    <h3 className="checkout-sec-title">取餐時間</h3>
+                    {checkoutPickup && <span className="muted">{checkoutPickup.dateLabel}</span>}
+                  </div>
+                  <div className="pickup-capsules" role="radiogroup" aria-label="選擇取餐時間">
+                    {checkoutPickup?.options.map((o) => (
+                      <button key={o.iso} type="button" role="radio"
+                        aria-checked={effectivePickup?.iso === o.iso}
+                        aria-label={o.disabled ? `${o.label}，${o.reason}` : `${o.label} 取餐`}
+                        disabled={o.disabled}
+                        className={`pickup-capsule ${effectivePickup?.iso === o.iso ? 'on' : ''}`}
+                        onClick={() => setPickupAt(o.iso)}>
+                        {o.label}
                       </button>
                     ))}
                   </div>
-                  <p className="muted" style={{ marginTop: 8 }}>
-                    {paymentMethod === 'pay_at_store'
-                      ? '到店取餐時用現金或感應支付（Apple Pay 等）付款就好。'
-                      : '按下確認結帳會進入線上付款畫面，付款完成才建立訂單。課堂示範模擬付款，不會真的扣款。'}
+                  <p className="pickup-rule" role="status">
+                    {checkoutPickup?.note
+                      || (effectivePickup
+                        ? `${pickupLabel}，到店出示 QR Code。`
+                        : '目前沒有可選的取餐時間。')}
                   </p>
                 </section>
-                <section className="checkout-sec" aria-label="優惠券兌換">
+                <section className="checkout-sec" aria-label="付款方式">
+                  <h3 className="checkout-sec-title">付款方式</h3>
+                  <div className="pay-rows" role="radiogroup" aria-label="選擇付款方式">
+                    {([
+                      { id: 'line_pay', label: 'LINE Pay', sub: '線上完成付款', cls: 'pay-line' },
+                      { id: 'pxpay_plus', label: '全支付', sub: '線上完成付款', cls: 'pay-px' },
+                      { id: 'jkopay', label: '街口支付', sub: '線上完成付款', cls: 'pay-jko' },
+                      { id: 'pay_at_store', label: '現場支付', sub: '取餐時現金／感應', cls: 'pay-onsite' },
+                    ] as { id: PaymentMethod; label: string; sub: string; cls: string }[]).map((m) => (
+                      <button key={m.id} type="button" role="radio" aria-checked={paymentMethod === m.id}
+                        className={`pay-row ${paymentMethod === m.id ? 'on' : ''}`}
+                        onClick={() => setPaymentMethod(m.id)}>
+                        <span className={`pay-badge ${m.cls}`}>{m.id === 'pay_at_store' ? <StoreIcon /> : m.label}</span>
+                        <span className="pay-row-main">
+                          <span className="pay-name">{m.label}</span>
+                          <span className="pay-sub">{m.sub}</span>
+                        </span>
+                        <span className={`pay-radio ${paymentMethod === m.id ? 'on' : ''}`} aria-hidden="true">
+                          {paymentMethod === m.id ? '✓' : ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="pickup-rule">
+                    {paymentMethod === 'pay_at_store'
+                      ? '到店取餐時付款就好。'
+                      : '課堂示範模擬付款，不會真的扣款。'}
+                  </p>
+                </section>
+                <section className="checkout-sec" aria-label="折價券">
                   <div className="spread">
-                    <h3 className="checkout-sec-title"><TicketIcon size={18} /> 優惠券</h3>
+                    <h3 className="checkout-sec-title">折價券</h3>
                     {profile && <span className="points-balance">{points} 點</span>}
                   </div>
                   {couponMsg && <div className="alert-banner" role="status" style={{ marginTop: 10 }}>{couponMsg}</div>}
                   {!profile ? (
-                    <div className="coupon-empty">
-                      <span>登入後可用點數換券、套用折價券。</span>
+                    <div className="coupon-oneline">
+                      <span>登入後可用點數換券。</span>
                       <button className="ghost" onClick={() => setShowAuth(true)}>登入</button>
                     </div>
-                  ) : (
+                  ) : availableCoupons.length > 0 ? (
                     <>
-                      {availableCoupons.length > 0 ? (
-                        <div className="coupon-pick" role="radiogroup" aria-label="選擇折價券">
-                          <button type="button" role="radio" aria-checked={couponId === ''}
-                            className={`coupon-card ${couponId === '' ? 'on' : ''}`}
-                            onClick={() => setCouponId('')}>
-                            <span>不使用折價券</span>
-                            {couponId === '' && <span className="pay-check">✓</span>}
+                      <div className="coupon-pick" role="radiogroup" aria-label="選擇折價券">
+                        <button type="button" role="radio" aria-checked={couponId === ''}
+                          className={`coupon-card ${couponId === '' ? 'on' : ''}`}
+                          onClick={() => setCouponId('')}>
+                          <span>不使用折價券</span>
+                          {couponId === '' && <span className="pay-check">✓</span>}
+                        </button>
+                        {availableCoupons.map((c) => (
+                          <button key={c.id} type="button" role="radio" aria-checked={couponId === c.id}
+                            className={`coupon-card ${couponId === c.id ? 'on' : ''}`}
+                            onClick={() => setCouponId(c.id)}>
+                            <span><TicketIcon size={16} /> {c.title}・折 {nt(c.amount)}</span>
+                            <span className="muted">
+                              {c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : '可使用'}
+                            </span>
+                            {couponId === c.id && <span className="pay-check">✓</span>}
                           </button>
-                          {availableCoupons.map((c) => (
-                            <button key={c.id} type="button" role="radio" aria-checked={couponId === c.id}
-                              className={`coupon-card ${couponId === c.id ? 'on' : ''}`}
-                              onClick={() => setCouponId(c.id)}>
-                              <span><TicketIcon size={16} /> {c.title}・折 {nt(c.amount)}</span>
-                              <span className="muted">
-                                {c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期` : '可使用'}
-                              </span>
-                              {couponId === c.id && <span className="pay-check">✓</span>}
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="muted" style={{ marginTop: 8 }}>目前沒有可用的折價券。</p>
-                      )}
-                      <div className="spread" style={{ marginTop: 12 }}>
-                        <span className="muted">
-                          {points >= POINTS_PER_COUPON
-                            ? `可用 ${POINTS_PER_COUPON} 點換 NT$${COUPON_AMOUNT} 券`
-                            : `再 ${POINTS_PER_COUPON - points} 點可換 NT$${COUPON_AMOUNT} 券`}
-                        </span>
+                        ))}
+                      </div>
+                      <div className="coupon-oneline">
+                        <span>{points >= POINTS_PER_COUPON
+                          ? `${POINTS_PER_COUPON} 點可再換 NT$${COUPON_AMOUNT} 券`
+                          : `再 ${POINTS_PER_COUPON - points} 點可換 NT$${COUPON_AMOUNT} 券`}</span>
                         <button className="ghost" disabled={redeemBusy || points < POINTS_PER_COUPON}
-                          onClick={() => redeemCoupon(true)}>
+                          onClick={() => redeemCoupon(undefined, true)}>
                           {redeemBusy ? '兌換中…' : '點數換券'}
                         </button>
                       </div>
                     </>
+                  ) : (
+                    <div className="coupon-oneline">
+                      <span>無可用券・{points >= POINTS_PER_COUPON
+                        ? `${POINTS_PER_COUPON} 點可換 NT$${COUPON_AMOUNT} 券`
+                        : `再 ${POINTS_PER_COUPON - points} 點可換券`}</span>
+                      <button className="ghost" disabled={redeemBusy || points < POINTS_PER_COUPON}
+                        onClick={() => redeemCoupon(undefined, true)}>
+                        {redeemBusy ? '兌換中…' : '點數換券'}
+                      </button>
+                    </div>
                   )}
                 </section>
-                <div className="checkout-totals">
+                <section className="checkout-sec" aria-label="備註">
+                  <h3 className="checkout-sec-title">備註</h3>
+                  <input className="checkout-note-input" value={orderNote} maxLength={100}
+                    placeholder="給門市的話（選填）" aria-label="備註，給門市的話，選填"
+                    onChange={(e) => setOrderNote(e.target.value)} />
+                </section>
+                <div className="checkout-totals" aria-label="金額明細">
                   <div className="spread"><span>小計</span><span>{nt(cartTotal)}</span></div>
-                  {discount > 0 && (
-                    <div className="spread"><span>折價券折抵</span><span className="coupon-off">−{nt(discount)}</span></div>
-                  )}
-                  <div className="spread checkout-payable"><span>實付</span><strong>{nt(payable)}</strong></div>
+                  <div className="spread"><span>折抵</span><span className={discount > 0 ? 'coupon-off' : ''}>−{nt(discount)}</span></div>
+                  <div className="spread checkout-payable"><span>應付</span><strong>{nt(payable)}</strong></div>
                 </div>
-                <p className="muted" style={{ marginTop: 8 }}>
-                  完成取貨每 1 份得 {POINTS_PER_PORTION} 點，{POINTS_PER_COUPON} 點可換 NT${COUPON_AMOUNT} 折價券。
-                  購物車只保留當天，隔日自動清空。
+                <p className="pickup-rule">
+                  完成取貨每 1 份得 {POINTS_PER_PORTION} 點，折價券每單限用一張。
                 </p>
                 <div className="checkout-actions">
-                  <button className="ghost" onClick={() => setShowCheckout(false)}>繼續逛逛</button>
-                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0}
+                  <button className="ghost" onClick={() => setCheckoutStep(1)}>返回</button>
+                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0 || !effectivePickup}
                     onClick={(e) => { e.stopPropagation(); checkout(); }}>
-                    {busy ? '下單中…' : !profile ? '登入後結帳' : isOnlinePayment(paymentMethod) ? `前往付款・${nt(payable)}` : `確認結帳・${nt(payable)}`}
+                    {busy ? '下單中…'
+                      : !profile ? `登入後結帳・${nt(payable)}`
+                      : `${effectivePickup?.label ?? ''} 取餐・${isOnlinePayment(paymentMethod) ? '確認付款' : '確認結帳'} ${nt(payable)}`}
                   </button>
                 </div>
                 {!profile && <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>登入後購物車會保留，不用重選。</p>}
@@ -900,6 +1194,7 @@ export default function CustomerApp() {
               <div className="spread"><span>商品</span><strong>{paying.itemsLabel}</strong></div>
               <div className="spread"><span>共</span><strong>{paying.count} 份</strong></div>
               {paying.pickupLabel && <div className="spread"><span>取餐</span><strong>{paying.pickupLabel}</strong></div>}
+              {paying.note && <div className="spread"><span>備註</span><strong>{paying.note}</strong></div>}
             </div>
             {paying.phase === 'processing' ? (
               <div className="pay-processing" role="status">
@@ -925,22 +1220,33 @@ export default function CustomerApp() {
             onClick={(e) => e.stopPropagation()}>
             <button className="close-x" aria-label="關閉" onClick={() => setSuccessOrder(null)}>✕</button>
             <h2>下單成功！</h2>
-            <p className="muted" style={{ marginTop: 6 }}>訂單 {successOrder.orderNo}，請於取餐時段到店取貨。</p>
-            <div className="success-code">
-              <span>取貨碼</span>
-              <strong>{successOrder.pickupCode}</strong>
+            <p className="muted" style={{ marginTop: 6 }}>
+              請於 {successOrder.pickupLabel} 到店出示 QR Code 取貨。
+            </p>
+            <div className="success-orders">
+              <section className="success-order">
+                <strong>{successOrder.pickupLabel}</strong>
+                <span className="muted">訂單 {successOrder.orderNo}・{successOrder.itemsLabel}</span>
+                <PickupQrCode orderId={successOrder.id} pickupCode={successOrder.pickupCode} size={188} />
+                <span>到店出示 QR Code 掃描取貨</span>
+              </section>
             </div>
             <p style={{ textAlign: 'center', marginTop: 6, fontWeight: 800 }}>
               付款方式：{paymentLabel(successOrder.paymentMethod)}・
               {successOrder.paymentMethod === 'pay_at_store' ? '取餐時付款（現金／感應）' : '已線上付款（示範）'}
             </p>
-            {!successOrder.paymentSaved && (
+            {(!successOrder.paymentSaved || !successOrder.pickupSaved) && (
               <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>
-                提醒：資料庫尚未執行 supabase/add-payment.sql，這筆訂單的付款方式沒有存入店家後台。
+                提醒：資料庫尚未執行 supabase/upgrade-all.sql，
+                {!successOrder.pickupSaved ? '選定的取餐時間' : ''}
+                {!successOrder.pickupSaved && !successOrder.paymentSaved ? '與' : ''}
+                {!successOrder.paymentSaved ? '付款方式' : ''}
+                可能沒有存入店家後台。
               </p>
             )}
+            {successOrder.note && <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>備註：{successOrder.note}</p>}
             {successOrder.discount > 0 && <p className="coupon-off" style={{ textAlign: 'center' }}>已折抵 {nt(successOrder.discount)}</p>}
-            <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨可得 {successOrder.points} 點。</p>
+            <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨後可得 {successOrder.points} 點。</p>
             <div className="checkout-actions">
               <button className="ghost" onClick={() => setSuccessOrder(null)}>繼續逛逛</button>
               <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setTab('orders'); window.scrollTo({ top: 0 }); }}>
@@ -960,7 +1266,7 @@ export default function CustomerApp() {
       {cancelTarget && (
         <ConfirmModal
           title="取消這筆訂單？"
-          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品份數會自動加回，取貨碼也會失效${(cancelTarget.discount_amount ?? 0) > 0 ? '，折價券會退回' : ''}。`}
+          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品份數會自動加回，取貨 QR Code 也會失效${(cancelTarget.discount_amount ?? 0) > 0 ? '，折價券會退回' : ''}。`}
           confirmLabel="確定取消訂單"
           busy={cancelBusy}
           onCancel={() => setCancelTarget(null)}
@@ -1018,7 +1324,7 @@ function PersonalImpactCard({ profile, monthImpact, impact, onLogin, onOpen }: {
   );
 }
 
-/** 商品詳情彈窗：大圖、價格、保存/取餐、成分、過敏原、份量/熱量、加入購物車 */
+/** 商品詳情彈窗：大圖、價格、保存/取餐、成分、過敏原、熱量、加入購物車 */
 function ProductDetail({ product, store, inCart, onClose, onAdd }: {
   product: Product; store?: Store; inCart: number;
   onClose: () => void; onAdd: (qty: number) => void;
@@ -1029,7 +1335,8 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const pk = store ? pickupInfo(store.closing_time) : null;
+  const range = productPickupRange(product, store);
+  const pk = range.info;
   const expired = expiryInfo(product, store).state === 'expired';
   const info = foodInfo(product);
   const discountPct = product.original_price > 0
@@ -1057,10 +1364,12 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         </div>
         {product.description && product.description !== '打烊前惜食價' && <p style={{ marginTop: 8 }}>{product.description}</p>}
         <div className="product-meta" style={{ marginTop: 12 }}>
-          {pk && (
+          {pk ? (
             <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
               <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
             </span>
+          ) : (
+            <span className="line pickup urgent"><ClockIcon />{range.label}</span>
           )}
           <span className="line"><ExpiryPill product={product} store={store} />
             <span>還剩 {product.stock} 份</span></span>
@@ -1068,7 +1377,6 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <div className="report-rows" style={{ marginTop: 14 }}>
           <div className="report-row detail-row"><span>成分</span><strong>{info.ingredients}</strong></div>
           <div className="report-row detail-row"><span>過敏原</span><strong>{info.allergens}</strong></div>
-          <div className="report-row detail-row"><span>份量</span><strong>{info.serving}</strong></div>
           <div className="report-row detail-row"><span>熱量</span>
             <strong>{info.calories != null ? `約 ${info.calories} kcal` : '—'}</strong></div>
         </div>
@@ -1079,6 +1387,8 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <div className="detail-add-bar">
           {expired ? (
             <button className="soldout" disabled>已過保存時限・不能買</button>
+          ) : !range.available ? (
+            <button className="soldout" disabled>{range.label}・不能買</button>
           ) : product.stock <= 0 ? (
             <button className="soldout" disabled>已賣完</button>
           ) : (
@@ -1098,7 +1408,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
             </>
           )}
         </div>
-        {inCart > 0 && !expired && product.stock > 0 && (
+        {inCart > 0 && range.available && product.stock > 0 && (
           <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>購物車已有 {inCart} 份</p>
         )}
       </div>
@@ -1121,7 +1431,7 @@ function NotifySettings({ notifyOn, notifyPerm, onToggle }: {
       </div>
       <p style={{ marginTop: 8, fontWeight: 700 }}>取貨前 30 分鐘提醒</p>
       <p className="muted" style={{ marginTop: 4 }}>
-        開啟後，取餐時段開始前 30 分鐘會跳瀏覽器通知，訂單頁和首頁也會顯示提醒。
+        開啟後，你選的取餐時間前 30 分鐘會跳瀏覽器通知，訂單頁和首頁也會顯示提醒。
         瀏覽器通知需要你允許通知權限，而且要保持這個頁面開啟才收得到；把瀏覽器完全關閉時無法保證推播。
       </p>
       {notifyOn && notifyPerm === 'denied' && (
@@ -1133,6 +1443,312 @@ function NotifySettings({ notifyOn, notifyPerm, onToggle }: {
       {notifyOn && notifyPerm === 'granted' && (
         <p className="muted" style={{ marginTop: 6 }}>通知權限已允許，記得保持頁面開啟。</p>
       )}
+    </section>
+  );
+}
+
+/** 惜食頁：雙動機大卡＋等值換算＋7 天趨勢＋月曆熱力圖＋成就徽章＋最近紀錄 */
+function ImpactSections({ orders, impact, moneySaved, storeById, onShop }: {
+  orders: Order[]; impact: ReturnType<typeof impactFromOrders>; moneySaved: number;
+  storeById: Record<string, Store>; onShop: () => void;
+}) {
+  const streak = streakInfo(orders);
+  const badges = achievements(impact.portions, streak.longest);
+  const unlocked = badges.filter((b) => b.unlocked).length;
+  const heat = monthHeatmap(orders);
+  const maxHeat = Math.max(1, ...heat.cells.map((c) => c.portions));
+  const trend = last7DayPortions(orders);
+  const maxTrend = Math.max(1, ...trend.map((d) => d.portions));
+  const recent = [...orders]
+    .sort((a, b) => (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at))
+    .slice(0, 5);
+  return (
+    <>
+      <section className="card impact-hero" aria-label="累計惜食成果">
+        <div className="impact-hero-main">
+          <span className="impact-hero-label"><LeafIcon size={18} /> 累計挽救</span>
+          <span className="impact-hero-num">{impact.portions}<span className="unit"> 份</span></span>
+          <span className="muted">減少食物浪費約 {oneDecimal(impact.foodKg)} kg（估算）</span>
+        </div>
+        <span className="impact-hero-badge" aria-hidden="true"><TreeIcon size={40} /></span>
+        <div className="impact-hero-grid">
+          <div><strong>{oneDecimal(impact.co2Kg)} kg</strong><span>減少碳排 CO₂e</span></div>
+          <div><strong>{nt(moneySaved)}</strong><span>共省下</span></div>
+          <div><strong>{orders.length} 筆</strong><span>完成訂單</span></div>
+        </div>
+      </section>
+
+      <section className="card equiv-card" aria-label="等值換算">
+        <span className="equiv-icon" aria-hidden="true">🌳</span>
+        <div>
+          <strong>約等於 {oneDecimal(impact.trees)} 棵樹一年的吸碳量</strong>
+          <p className="muted">
+            {impact.portions === 0
+              ? '完成第一筆惜食取貨，這裡就會開始長出你的小樹林。'
+              : `連續參與 ${streak.current} 天・最長連續 ${streak.longest} 天。`}
+            {' '}以一棵樹一年約吸收 12 kg 碳排估算。
+          </p>
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="近 7 天趨勢">
+        <div className="spread">
+          <h3 className="report-sec" style={{ margin: 0 }}>近 7 天拯救趨勢</h3>
+          <span className="muted">單位：份</span>
+        </div>
+        <div className="trend-chart" role="img"
+          aria-label={`近 7 天每日拯救份數：${trend.map((d) => `${d.label} ${d.portions} 份`).join('、')}`}>
+          {trend.map((d) => (
+            <div key={d.date} className="trend-day">
+              <span className="trend-num">{d.portions}</span>
+              <span className="trend-bar-wrap">
+                <span className="trend-bar" style={{ height: `${Math.max(4, (d.portions / maxTrend) * 100)}%` }} />
+              </span>
+              <span className="trend-label">{d.label}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="本月月曆熱力圖">
+        <div className="spread">
+          <h3 className="report-sec" style={{ margin: 0 }}>{heat.label}惜食月曆</h3>
+          <span className="muted">本月累計 {heat.monthPortions} 份</span>
+        </div>
+        <div className="heat-weekdays" aria-hidden="true">
+          {['一', '二', '三', '四', '五', '六', '日'].map((w) => <span key={w}>{w}</span>)}
+        </div>
+        <div className="heat-grid">
+          {heat.cells.map((c) => c.blank
+            ? <span key={c.date} className="heat-cell blank" />
+            : (
+              <span key={c.date}
+                className={`heat-cell ${c.future ? 'future' : ''} ${c.date === taipeiDateStr() ? 'today' : ''}`}
+                style={c.portions > 0
+                  ? { background: `rgba(91, 122, 78, ${0.25 + 0.75 * (c.portions / maxHeat)})`, color: '#fff8ea' }
+                  : undefined}
+                title={`${c.date}：拯救 ${c.portions} 份`}>
+                <span className="heat-day">{c.day}</span>
+                {c.portions > 0 && <span className="heat-portions">{c.portions}份</span>}
+              </span>
+            ))}
+        </div>
+        <p className="muted" style={{ marginTop: 8 }}>顏色越深，那天拯救的份數越多。</p>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="成就徽章">
+        <div className="spread">
+          <h3 className="report-sec" style={{ margin: 0 }}>成就徽章</h3>
+          <span className="muted">已解鎖 {unlocked}/{badges.length}</span>
+        </div>
+        <div className="badge-wall">
+          {badges.map((b) => (
+            <div key={b.id} className={`ach-badge ${b.unlocked ? 'on' : ''}`}>
+              <span className="ach-medal" aria-hidden="true">{b.icon}</span>
+              <span className="ach-name">{b.name}</span>
+              <span className="ach-cond">{b.condition}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="最近紀錄">
+        <h3 className="report-sec" style={{ marginTop: 0 }}>最近紀錄</h3>
+        {recent.length === 0 ? (
+          <div className="empty-note" style={{ margin: 0 }}>
+            <div className="big">還沒有完成紀錄</div>
+            <p>訂一份今日惜食、到店取貨，這裡就會出現你的第一筆紀錄。</p>
+            <button style={{ marginTop: 14 }} onClick={onShop}>去逛今日惜食</button>
+          </div>
+        ) : recent.map((o) => (
+          <div key={o.id} className="recent-row">
+            <span>
+              <strong>{storeById[o.store_id]?.name.replace('L咖啡廳 ', '') ?? '門市'}</strong>
+              <span className="muted">・{completedTaipeiDate(o).slice(5).replace('-', '/')}</span>
+              <span className="recent-items">
+                {(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}
+              </span>
+            </span>
+            <span className="recent-portions">{orderPortions(o)} 份</span>
+          </div>
+        ))}
+        <CategoryBars orders={orders} title="我拯救的分類" />
+      </section>
+    </>
+  );
+}
+
+/** 集點區：等級＋本週任務＋兌換階梯＋券錢包＋規則（整合在惜食頁下方） */
+function RewardsSections({ profile, points, lifetimePoints, rewardsReady, tasks, coupons,
+  redeemBusy, claimBusy, onLogin, onRedeem, onClaim }: {
+  profile: { name: string } | null; points: number; lifetimePoints: number;
+  rewardsReady: boolean; tasks: WeeklyTask[]; coupons: Coupon[];
+  redeemBusy: boolean; claimBusy: string;
+  onLogin: () => void;
+  onRedeem: (opt: { points: number; amount: number }) => void;
+  onClaim: (task: WeeklyTask) => void;
+}) {
+  const level = pointsLevel(lifetimePoints);
+  const wallet = coupons.filter((c) => c.status === 'available');
+  const used = coupons.filter((c) => c.status !== 'available').slice(0, 3);
+  return (
+    <>
+      <section className="card points-hero" aria-label="點數與等級">
+        <div className="spread">
+          <div>
+            <span className="points-hero-label">可用點數（換券用）</span>
+            <div className="points-hero-num">⭐ {profile ? points : 0}<span className="unit"> 點</span></div>
+            <span className="points-hero-sub">
+              累計獲得 {profile ? lifetimePoints : 0} 點（算等級用，換券不會扣等級）
+            </span>
+          </div>
+          <span className="points-level-badge">{level.icon} {level.name}</span>
+        </div>
+        <div className="level-track points-level-track" aria-hidden="true">
+          <div className="level-fill points-fill" style={{ width: `${level.progressPct}%` }} />
+        </div>
+        <p className="points-hero-sub" style={{ marginTop: 8 }}>
+          {level.nextAt
+            ? `再累計 ${level.toNext} 點，升級成「${POINTS_LEVELS[level.index + 1].name}」`
+            : '已是最高等級，謝謝你一直守護食物。'}
+        </p>
+        <div className="level-nodes" aria-label="等級階梯">
+          {POINTS_LEVELS.map((l, i) => (
+            <span key={l.name} className={`level-node ${i <= level.index ? 'on' : ''}`}>
+              <span className="level-node-icon">{l.icon}</span>
+              <span>{l.name}</span>
+              <span className="level-node-at">{l.at} 點</span>
+            </span>
+          ))}
+        </div>
+        {!profile && (
+          <button style={{ marginTop: 14 }} onClick={onLogin}>登入開始集點</button>
+        )}
+        {profile && !rewardsReady && (
+          <p className="points-hero-sub" style={{ marginTop: 10 }}>
+            等級與任務獎勵尚未開通：請先在 Supabase 執行 supabase/add-rewards.sql（點數餘額與換券不受影響）。
+          </p>
+        )}
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="本週任務">
+        <div className="spread">
+          <h3 className="report-sec" style={{ margin: 0 }}>本週任務</h3>
+          <span className="muted">每週一更新</span>
+        </div>
+        <div className="task-list">
+          {tasks.map((t) => (
+            <div key={t.key} className="task-row">
+              <span className="task-icon" aria-hidden="true">{t.icon}</span>
+              <div className="task-main">
+                <div className="spread">
+                  <strong>{t.name}</strong>
+                  <span className="task-reward">+{t.reward} 點</span>
+                </div>
+                <span className="muted">{t.desc}・{t.progress}/{t.target}</span>
+                <div className="level-track task-track" aria-hidden="true">
+                  <div className="level-fill" style={{ width: `${(t.progress / t.target) * 100}%` }} />
+                </div>
+              </div>
+              {t.claimed
+                ? <span className="badge done">已領取</span>
+                : (
+                  <button className="task-claim" disabled={!profile || !t.done || claimBusy === t.key}
+                    onClick={() => onClaim(t)}>
+                    {claimBusy === t.key ? '領取中…' : t.done ? '領取' : '未完成'}
+                  </button>
+                )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="點數兌換折價券">
+        <h3 className="report-sec" style={{ marginTop: 0 }}>點數換折價券</h3>
+        <div className="redeem-grid">
+          {REDEEM_OPTIONS.map((opt) => (
+            <div key={opt.points} className="redeem-card">
+              <TicketIcon size={26} />
+              <strong>折 {nt(opt.amount)}</strong>
+              <span className="muted">{opt.points} 點兌換</span>
+              <button disabled={!profile || redeemBusy || points < opt.points}
+                onClick={() => onRedeem(opt)}>
+                {redeemBusy ? '兌換中…' : points >= opt.points ? '兌換' : `還差 ${opt.points - points} 點`}
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="muted" style={{ marginTop: 10 }}>
+          換越多點、每點價值越高。折價券效期 30 天，每筆訂單限用一張，折抵金額不超過訂單金額。
+        </p>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="折價券錢包">
+        <div className="spread">
+          <h3 className="report-sec" style={{ margin: 0 }}>我的折價券</h3>
+          <span className="muted">可用 {wallet.length} 張</span>
+        </div>
+        {wallet.length === 0 && used.length === 0 && (
+          <p className="muted" style={{ marginTop: 10 }}>還沒有折價券，集滿 {POINTS_PER_COUPON} 點就能換第一張。</p>
+        )}
+        <div className="wallet-list">
+          {[...wallet, ...used].map((c) => (
+            <div key={c.id} className={`wallet-coupon ${c.status}`}>
+              <span className="wallet-amount">{nt(c.amount)}</span>
+              <span className="wallet-main">
+                <strong>{c.title}</strong>
+                <span className="muted">
+                  {c.status === 'available'
+                    ? (c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期・結帳時選用` : '可使用・結帳時選用')
+                    : c.status === 'used' ? '已使用' : '已過期'}
+                </span>
+              </span>
+              <TicketIcon size={22} />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="集點規則">
+        <h3 className="report-sec" style={{ marginTop: 0 }}>集點規則</h3>
+        <ul className="rules-list">
+          <li>完成取貨：每 1 份得 {POINTS_PER_PORTION} 點，店家掃 QR 完成取貨後自動入帳。</li>
+          <li>本週任務：達成後按「領取」入帳，每週一重置、同一任務每週限領一次。</li>
+          <li>可用點數換券會扣點；累計獲得點數只算等級，不會因換券減少。</li>
+          <li>折價券效期 30 天，每筆訂單限用一張，折抵不超過訂單金額；取消訂單會退回券。</li>
+        </ul>
+      </section>
+    </>
+  );
+}
+
+/** 首頁精簡任務卡：顯示下一個未完成（或可領取）任務 */
+function HomeTaskCard({ profile, tasks, onLogin, onOpen }: {
+  profile: { name: string } | null; tasks: WeeklyTask[];
+  onLogin: () => void; onOpen: () => void;
+}) {
+  const next = tasks.find((t) => t.done && !t.claimed) ?? tasks.find((t) => !t.claimed) ?? null;
+  return (
+    <section className="card home-task-card" aria-label="本週任務">
+      <span className="task-icon" aria-hidden="true">{next?.icon ?? '🏆'}</span>
+      <div className="task-main">
+        <strong>{next ? `本週任務：${next.name}` : '本週任務全部完成'}</strong>
+        <span className="muted">
+          {!profile
+            ? '登入後完成取貨集點，還能解任務拿獎勵點數。'
+            : next
+              ? `${next.desc}・${next.progress}/${next.target}・獎勵 +${next.reward} 點`
+              : '太厲害了，下週一有新任務。'}
+        </span>
+        {profile && next && (
+          <div className="level-track task-track" aria-hidden="true">
+            <div className="level-fill" style={{ width: `${(next.progress / next.target) * 100}%` }} />
+          </div>
+        )}
+      </div>
+      <button className="ghost" onClick={profile ? onOpen : onLogin}>
+        {profile ? (next?.done && !next.claimed ? '去領取' : '看任務') : '登入'}
+      </button>
     </section>
   );
 }
