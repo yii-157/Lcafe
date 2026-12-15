@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { supabase, withTimeout } from './supabase';
-import { Coupon, DailyListing, Order, PlatformStats, Product, Profile, Store, TaskClaim } from './types';
+import { Coupon, DailyListing, Order, PlatformStats, PointsTransaction, Product, Profile, Store, TaskClaim } from './types';
 
 export type RefreshScope = 'stores' | 'products' | 'daily' | 'stats' | 'profile' | 'orders' | 'rewards';
 
@@ -16,6 +16,8 @@ export interface AppData {
   taskClaims: TaskClaim[]; // 本週任務領取紀錄
   rewardsReady: boolean; // add-rewards.sql 是否已開通（lifetime_points + task_claims 可讀）
   coupons: Coupon[]; // 消費者折價券
+  pointsTransactions: PointsTransaction[]; // 每筆點數交易與交易後餘額（未跑 ledger SQL 時為空，前端依事件順序推算）
+  pointsLedgerReady: boolean; // points_transactions 是否已開通
   loading: boolean;
   refreshing: boolean; // 任一資料刷新進行中（背景同步或手動重試）
   retrying: boolean; // 使用者按下重試後立即為 true，直到該次重試完成
@@ -62,6 +64,8 @@ export function useData(): AppData {
   const [taskClaims, setTaskClaims] = useState<TaskClaim[]>([]);
   const [rewardsReady, setRewardsReady] = useState(false);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [pointsTransactions, setPointsTransactions] = useState<PointsTransaction[]>([]);
+  const [pointsLedgerReady, setPointsLedgerReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -179,6 +183,8 @@ export function useData(): AppData {
           setTaskClaims((prev) => (prev.length ? [] : prev));
           setRewardsReady(false);
           setCoupons((prev) => (prev.length ? [] : prev));
+          setPointsTransactions((prev) => (prev.length ? [] : prev));
+          setPointsLedgerReady(false);
         };
 
         const fetchOrders = async (prof: Profile) => {
@@ -210,12 +216,17 @@ export function useData(): AppData {
             setTaskClaims((prev) => (prev.length ? [] : prev));
             setRewardsReady(false);
             setCoupons((prev) => (prev.length ? [] : prev));
+            setPointsTransactions((prev) => (prev.length ? [] : prev));
+            setPointsLedgerReady(false);
             return;
           }
-          const [pt, cp, tc] = await withTimeout(Promise.all([
+          const [pt, cp, tc, ledger] = await withTimeout(Promise.all([
             client.from('customer_points').select('balance, lifetime_points').eq('customer_id', prof.id).maybeSingle(),
             client.from('coupons').select('id,customer_id,title,amount,status,created_at,expires_at,used_at,used_order_id').eq('customer_id', prof.id).order('created_at', { ascending: false }),
             client.from('task_claims').select('customer_id,task_key,week_key,points,claimed_at').eq('customer_id', prof.id),
+            client.from('points_transactions')
+              .select('id,customer_id,delta,balance_after,source_type,source_id,created_at')
+              .eq('customer_id', prof.id).order('created_at', { ascending: false }).limit(300),
           ]));
           if (pt.error) {
             const fb = await withTimeout(client.from('customer_points').select('balance')
@@ -231,6 +242,10 @@ export function useData(): AppData {
           setStable(setTaskClaims, tc.error ? [] : ((tc.data as TaskClaim[]) ?? []));
           setStable(setCoupons, ((cp.data as Coupon[]) ?? []).filter(
             (c) => c.status !== 'available' || !c.expires_at || new Date(c.expires_at) > new Date()));
+          // 舊資料庫尚無 points_transactions 時不報錯，通知改依訂單/兌換/任務事件順序推算餘額。
+          setStable(setPointsTransactions,
+            ledger.error ? [] : ((ledger.data as PointsTransaction[]) ?? []));
+          setPointsLedgerReady(!ledger.error);
         };
 
         const fetchProfile = async (includeOrders: boolean, includeRewards: boolean) => {
@@ -352,6 +367,8 @@ export function useData(): AppData {
         () => schedule('rewards'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'task_claims' },
         () => schedule('rewards'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'points_transactions' },
+        () => schedule('rewards'))
       .subscribe();
     const onFocus = () => {
       // 回到視窗才補抓，且距上次載入至少 15 秒；店家端不重抓 496 家門市。
@@ -375,7 +392,7 @@ export function useData(): AppData {
 
   return {
     profile, stores, products, orders, daily, stats, points, lifetimePoints, taskClaims,
-    rewardsReady, coupons, loading, refreshing, retrying, retryAttempt, loadError, refresh,
+    rewardsReady, coupons, pointsTransactions, pointsLedgerReady, loading, refreshing, retrying, retryAttempt, loadError, refresh,
     newOrderAlert, clearNewOrderAlert: () => setNewOrderAlert(0),
   };
 }

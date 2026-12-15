@@ -155,6 +155,22 @@ create table if not exists public.coupons (
   used_at timestamptz,
   used_order_id uuid references public.orders(id) on delete set null
 );
+-- 點數交易流水：每筆入帳/扣點記錄交易完成當下餘額，通知可逐筆核對
+create table if not exists public.points_transactions (
+  id uuid primary key default gen_random_uuid(),
+  customer_id uuid not null references public.profiles(id) on delete cascade,
+  delta int not null check (delta <> 0),
+  balance_after int not null check (balance_after >= 0),
+  source_type text not null check (source_type in ('order', 'coupon', 'task', 'opening', 'adjustment')),
+  source_id text,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists points_transactions_source_unique
+  on public.points_transactions (customer_id, source_type, source_id)
+  where source_id is not null;
+create index if not exists points_transactions_customer_created_idx
+  on public.points_transactions (customer_id, created_at desc);
+
 alter table public.orders add column if not exists discount_amount int not null default 0;
 alter table public.orders add column if not exists points_earned int not null default 0;
 alter table public.orders add column if not exists coupon_id uuid;
@@ -196,6 +212,7 @@ alter table public.daily_listings enable row level security;
 alter table public.customer_points enable row level security;
 alter table public.coupons enable row level security;
 alter table public.task_claims enable row level security;
+alter table public.points_transactions enable row level security;
 
 drop policy if exists stores_read on public.stores;
 create policy stores_read on public.stores for select using (true);
@@ -235,6 +252,9 @@ drop policy if exists coupons_read on public.coupons;
 create policy coupons_read on public.coupons for select using (customer_id = auth.uid());
 drop policy if exists task_claims_read on public.task_claims;
 create policy task_claims_read on public.task_claims for select using (customer_id = auth.uid());
+drop policy if exists points_transactions_read on public.points_transactions;
+create policy points_transactions_read on public.points_transactions
+  for select using (customer_id = auth.uid());
 
 drop policy if exists daily_write on public.daily_listings;
 create policy daily_write on public.daily_listings for all
@@ -289,6 +309,12 @@ begin
   insert into public.coupons (customer_id, title, amount, status, expires_at)
   values (auth.uid(), '惜食折價券', p_amount, 'available', now() + interval '30 days')
   returning * into v_coupon;
+  insert into public.points_transactions
+    (customer_id, delta, balance_after, source_type, source_id, created_at)
+  values
+    (auth.uid(), -p_points, v_balance - p_points, 'coupon', v_coupon.id::text, v_coupon.created_at)
+  on conflict (customer_id, source_type, source_id) where source_id is not null
+  do nothing;
   return jsonb_build_object('id', v_coupon.id, 'amount', v_coupon.amount,
                             'balance', v_balance - p_points, 'expires_at', v_coupon.expires_at);
 end $$;
@@ -500,6 +526,7 @@ declare
   v_order public.orders;
   v_portions int;
   v_points int;
+  v_balance_after int;
 begin
   -- 鎖定訂單列，兩台裝置同時掃碼也只會有一邊完成核銷。
   select * into v_order from public.orders where id = p_order_id for update;
@@ -526,7 +553,14 @@ begin
     on conflict (customer_id) do update
       set balance = public.customer_points.balance + v_points,
           lifetime_points = public.customer_points.lifetime_points + v_points,
-          updated_at = now();
+          updated_at = now()
+    returning balance into v_balance_after;
+    insert into public.points_transactions
+      (customer_id, delta, balance_after, source_type, source_id)
+    values
+      (v_order.customer_id, v_points, v_balance_after, 'order', v_order.id::text)
+    on conflict (customer_id, source_type, source_id) where source_id is not null
+    do nothing;
   end if;
 end $$;
 
@@ -540,6 +574,7 @@ declare
   v_reward int;
   v_progress int := 0;
   v_inserted int;
+  v_balance_after int;
 begin
   if not exists (select 1 from public.profiles where id = auth.uid() and role = 'customer') then
     raise exception '請先以消費者帳號登入';
@@ -593,9 +628,19 @@ begin
   on conflict (customer_id) do update
     set balance = public.customer_points.balance + v_reward,
         lifetime_points = public.customer_points.lifetime_points + v_reward,
-        updated_at = now();
+        updated_at = now()
+  returning balance into v_balance_after;
 
-  return jsonb_build_object('task_key', p_task_key, 'week_key', v_week, 'points', v_reward);
+  insert into public.points_transactions
+    (customer_id, delta, balance_after, source_type, source_id)
+  values
+    (auth.uid(), v_reward, v_balance_after, 'task', p_task_key || ':' || v_week::text)
+  on conflict (customer_id, source_type, source_id) where source_id is not null
+  do nothing;
+
+  return jsonb_build_object(
+    'task_key', p_task_key, 'week_key', v_week,
+    'points', v_reward, 'balance', v_balance_after);
 end $$;
 
 -- ---------- RPC：平台永續統計（不含個人資料，公開可讀） ----------
@@ -677,4 +722,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.task_claims;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.points_transactions;
 exception when duplicate_object then null; end $$;

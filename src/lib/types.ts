@@ -182,6 +182,16 @@ export const POINTS_LEVELS = [
   { at: 1500, name: '大樹', icon: '🌲' },
 ] as const;
 
+export interface PointsTransaction {
+  id: string;
+  customer_id: string;
+  delta: number; // 入帳為正、扣點為負
+  balance_after: number; // 這筆交易完成當下的可用點數餘額
+  source_type: 'order' | 'coupon' | 'task' | 'opening' | 'adjustment';
+  source_id: string | null; // order/coupon UUID，或 task_key:week_key
+  created_at: string;
+}
+
 export interface TaskClaim {
   customer_id: string;
   task_key: string;

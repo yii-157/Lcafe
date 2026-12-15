@@ -515,37 +515,6 @@ export function sellThrough(daily: DailyListing[], days: number, storeId?: strin
   };
 }
 
-export interface LeftoverProduct {
-  product: Product; stock: number; sold: number; leftoverPct: number; cut: number;
-}
-/** 最常剩下的商品 Top N：以目前還剩份數為主、剩下比例為輔 */
-export function leftoverTop(products: Product[], n = 3): LeftoverProduct[] {
-  return products
-    .filter((p) => p.is_on_shelf && p.stock > 0)
-    .map((p) => ({
-      product: p, stock: p.stock, sold: p.sold_count,
-      leftoverPct: Math.round((p.stock / Math.max(1, p.stock + p.sold_count)) * 100),
-      cut: Math.max(1, Math.ceil(p.stock / 2)),
-    }))
-    .sort((a, b) => b.stock - a.stock || b.leftoverPct - a.leftoverPct)
-    .slice(0, n);
-}
-
-export interface CategoryAdvice {
-  name: string; stock: number; sold: number; advice: string; tone: 'cut' | 'keep';
-}
-/** 依剩食情況調整進貨：剩下多 → 下次少進；賣得好又沒剩 → 維持 */
-export function categoryAdvice(products: Product[], categories: readonly string[]): CategoryAdvice[] {
-  return categories.map((name) => {
-    const list = products.filter((p) => p.category === name && p.is_on_shelf);
-    const stock = list.reduce((s, p) => s + p.stock, 0);
-    const sold = list.reduce((s, p) => s + p.sold_count, 0);
-    if (stock >= 8) return { name, stock, sold, advice: `下次少進 ${Math.ceil(stock / 2)} 份`, tone: 'cut' as const };
-    if (stock >= 4) return { name, stock, sold, advice: '下次少進一點', tone: 'cut' as const };
-    return { name, stock, sold, advice: '維持進貨', tone: 'keep' as const };
-  }).sort((a, b) => b.stock - a.stock);
-}
-
 /** 今日某店剩食時段開始時刻（打烊前 5 小時） */
 export function pickupStartInstant(closingTime = '22:00'): Date {
   return pickupWindowStart(taipeiDateStr(), closingTime);

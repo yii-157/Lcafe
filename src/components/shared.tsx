@@ -1,14 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
 import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
-import { CATEGORIES, COEFFICIENTS, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
+import { CATEGORIES, DailyListing, Order, PlatformStats, Product, Store } from '../lib/types';
 import {
-  categoryAdvice, categoryBreakdown, dailyTrend, expiryInfo, last7DayPortions,
-  leftoverTop, oneDecimal, sellThrough, storeShortName, validateTaiwanMobile, weeklyTrendFromRows,
+  categoryBreakdown, dailyTrend, expiryInfo, oneDecimal, storeShortName,
+  validateTaiwanMobile, weeklyTrendFromRows,
 } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
 import { NearbyStatus, UserLocation, formatDistance, sortStoresByDistance } from '../lib/nearby';
-import { BoltIcon, ClockIcon, CloudIcon, DocIcon, LeafIcon, ScaleIcon, TreeIcon } from './illustrations';
+import { BoltIcon, ClockIcon, CloudIcon, DocIcon, ScaleIcon } from './illustrations';
 
 const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a', '#8a5aa8'];
 
@@ -395,35 +394,18 @@ export const StatTiles = memo(function StatTiles({ tiles, cols }: {
   );
 });
 
-/** 本月惜食計劃永續成果卡：大數字 + 圖示為主，詳細報表點開彈窗看 */
-export const SustainabilityCard = memo(function SustainabilityCard({ stats, daily, orders, products, categoryTitle }: {
-  stats: PlatformStats | null; daily?: DailyListing[]; orders?: Order[];
-  products?: Product[]; categoryTitle?: string;
+/** 本月惜食成果摘要：只放總覽入口，詳細數字統一在數據報表看，不再開重複彈窗。 */
+export const SustainabilityCard = memo(function SustainabilityCard({ stats, onViewReport }: {
+  stats: PlatformStats | null;
+  onViewReport: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  useBodyScrollLock(open);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
   const trees = stats ? stats.month_co2_kg / CO2_PER_TREE_YEAR : 0;
-  // 詳細報表沒打開時不掃 daily/products；點開才計算，避免拖慢整頁。
-  const detail = useMemo(() => open ? {
-    rate30: daily && daily.length > 0 ? sellThrough(daily, 30) : null,
-    leftovers: products ? leftoverTop(products, 3) : [],
-    advice: products ? categoryAdvice(products, CATEGORIES) : [],
-  } : null, [open, daily, products]);
   if (!stats) return null;
-  const rate30 = detail?.rate30 ?? null;
-  const leftovers = detail?.leftovers ?? [];
-  const advice = detail?.advice ?? [];
   return (
     <section className="card sustain-card">
       <div className="sustain-head">
-        <h2>本月惜食成果</h2>
-        <button className="report-btn" onClick={() => setOpen(true)}><DocIcon />查看報表</button>
+        <h2>本月惜食成果（全部分店）</h2>
+        <button type="button" className="report-btn" onClick={onViewReport}><DocIcon />查看報表</button>
       </div>
       <div className="sustain">
         <div className="box green">
@@ -437,83 +419,6 @@ export const SustainabilityCard = memo(function SustainabilityCard({ stats, dail
           <div className="box-note">約種 {oneDecimal(trees)} 棵樹</div>
         </div>
       </div>
-      {open && createPortal(
-        <div className="modal-back" onClick={() => setOpen(false)}>
-          <div className="modal report-modal" role="dialog" aria-modal="true" aria-label="惜食成果報表"
-            onClick={(e) => e.stopPropagation()}>
-            <button className="close-x" aria-label="關閉報表" onClick={() => setOpen(false)}>✕</button>
-            <h2>惜食成果報表</h2>
-            <h3 className="report-sec">本月成果</h3>
-            <StatTiles cols={5} tiles={[
-              { label: '拯救餐點', value: `${stats.month_portions} 份`, tone: 'leaf' },
-              { label: '減少浪費', value: `${oneDecimal(stats.month_food_kg)} kg` },
-              { label: '減少碳排', value: `${oneDecimal(stats.month_co2_kg)} kg`, sub: 'CO₂e' },
-              { label: '成功售出率', value: rate30 ? `${rate30.rate}%` : '—', sub: '近30日' },
-              { label: '等於種樹', value: `${oneDecimal(trees)} 棵`, tone: 'sun' },
-            ]} />
-            <div className="tree-row" aria-hidden="true">
-              {Array.from({ length: Math.min(10, Math.max(1, Math.round(trees))) }).map((_, i) => (
-                <TreeIcon key={i} size={22} />
-              ))}
-            </div>
-            <h3 className="report-sec">累計成果</h3>
-            <StatTiles tiles={[
-              { label: '累計拯救', value: `${stats.total_portions} 份`, tone: 'leaf' },
-              { label: '本月占全部', value: `${stats.total_portions ? Math.round((stats.month_portions / stats.total_portions) * 100) : 0}%` },
-            ]} />
-            {orders && orders.length > 0 && (
-              <CategoryBars orders={orders} title={categoryTitle ?? '各分類份數'} />
-            )}
-            {daily && daily.length > 0 ? (
-              <div style={{ marginTop: 20 }}><ListedSoldTrend daily={daily} /></div>
-            ) : orders && orders.length > 0 ? (
-              <MiniTrend title="近 7 天拯救趨勢（份）"
-                points={last7DayPortions(orders).map((d) => ({ label: d.label, value: d.portions }))} />
-            ) : null}
-            {leftovers.length > 0 && (
-              <>
-                <h3 className="report-sec">最常剩下 Top {leftovers.length}</h3>
-                {leftovers.map((r, i) => (
-                  <div key={r.product.id} className="cat-bar-row">
-                    <span className="cat-bar-name">{i + 1}. {r.product.name}</span>
-                    <span className="cat-bar-track">
-                      <span className="cat-bar-fill" style={{
-                        width: `${(r.stock / Math.max(1, leftovers[0].stock)) * 100}%`, background: '#c96f4a',
-                      }} />
-                    </span>
-                    <span className="cat-bar-num">還剩 {r.stock} 份</span>
-                  </div>
-                ))}
-              </>
-            )}
-            {advice.length > 0 && (
-              <>
-                <h3 className="report-sec">進貨怎麼調整</h3>
-                <div className="report-rows">
-                  {advice.map((a) => (
-                    <div key={a.name} className="report-row">
-                      <span>{a.name}・還剩 {a.stock} 份</span>
-                      <span className={`advice-pill ${a.tone}`}>{a.advice}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="muted" style={{ marginTop: 8 }}>剩下多的分類下次少進一點，從源頭減少剩食。</p>
-              </>
-            )}
-            <h3 className="report-sec">每份怎麼算（估算）</h3>
-            <div className="report-rows">
-              {CATEGORIES.map((c) => (
-                <div key={c} className="report-row"><span>{c}</span>
-                  <strong>浪費 {COEFFICIENTS[c].foodKg.toFixed(2)} kg／碳排 {COEFFICIENTS[c].co2Kg.toFixed(2)} kg</strong></div>
-              ))}
-              <div className="report-row"><span>一棵樹一年吸收</span><strong>{CO2_PER_TREE_YEAR} kg 碳排</strong></div>
-            </div>
-            <p className="muted" style={{ marginTop: 12 }}><LeafIcon size={14} /> 用每份的估算值計算</p>
-            <button style={{ width: '100%', marginTop: 16, minHeight: 50 }} onClick={() => setOpen(false)}>關閉</button>
-          </div>
-        </div>,
-        document.body,
-      )}
     </section>
   );
 });

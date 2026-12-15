@@ -94,7 +94,7 @@ function cancellationDetails(o: Order): string[] {
 export default function CustomerApp() {
   const data = useData();
   const tick = useMinuteTick(); // 每 30 秒重算取餐倒數與提醒
-  const { profile, stores, products, orders, points, lifetimePoints, taskClaims, rewardsReady, coupons } = data;
+  const { profile, stores, products, orders, points, lifetimePoints, taskClaims, rewardsReady, coupons, pointsTransactions, pointsLedgerReady } = data;
   const [tab, setTab] = useState<Tab>('home');
   const [orderView, setOrderView] = useState<'active' | 'past'>('active'); // 訂單頁預設看正在進行
   const [query, setQuery] = useState('');
@@ -305,6 +305,64 @@ export default function CustomerApp() {
     const list: AppNotification[] = [];
     const now = Date.now();
     const recent = now - 14 * 86400000;
+    // 每筆點數通知顯示「交易完成當下餘額」，方便逐筆核對。
+    // 優先讀 points_transactions.balance_after；舊資料庫尚未跑 ledger SQL 時，
+    // 依訂單入帳、兌換扣點、任務入帳的時間由新到舊，從目前餘額反推每筆交易後餘額，
+    // 不把現在總額直接套到所有歷史通知。
+    const ledgerBySource = new Map(pointsTransactions
+      .filter((t) => t.source_id)
+      .map((t) => [`${t.source_type}:${t.source_id}`, t]));
+    const pointEvents = new Map<string, { delta: number; at: number }>();
+    for (const o of orders) {
+      if (o.status === 'completed' && (o.points_earned ?? 0) > 0) {
+        pointEvents.set(`order:${o.id}`, {
+          delta: o.points_earned ?? 0,
+          at: new Date(o.completed_at ?? o.created_at).getTime(),
+        });
+      }
+    }
+    if (!pointsLedgerReady) {
+      // ledger 未開通才依兌換階梯回推扣點；ledger 開通後沒有扣點流水的券視為贈送，不假裝扣點。
+      for (const c of coupons) {
+        const redeemed = REDEEM_OPTIONS.find((opt) => opt.amount === c.amount);
+        if (redeemed) {
+          pointEvents.set(`coupon:${c.id}`, {
+            delta: -redeemed.points,
+            at: new Date(c.created_at).getTime(),
+          });
+        }
+      }
+    }
+    for (const t of taskClaims) {
+      pointEvents.set(`task:${t.task_key}:${t.week_key}`, {
+        delta: t.points,
+        at: new Date(t.claimed_at).getTime(),
+      });
+    }
+    for (const t of pointsTransactions) {
+      if (!t.source_id) continue;
+      pointEvents.set(`${t.source_type}:${t.source_id}`, {
+        delta: t.delta,
+        at: new Date(t.created_at).getTime(),
+      });
+    }
+    const derivedBalanceAfter = new Map<string, number>();
+    let runningBalance = points;
+    for (const [key, event] of [...pointEvents.entries()]
+      .sort((a, b) => b[1].at - a[1].at || b[0].localeCompare(a[0]))) {
+      if (runningBalance >= 0) derivedBalanceAfter.set(key, runningBalance);
+      runningBalance -= event.delta;
+    }
+    const balanceAfter = (key: string): number | null => {
+      const recorded = ledgerBySource.get(key)?.balance_after;
+      if (recorded !== undefined && recorded >= 0) return recorded;
+      const derived = derivedBalanceAfter.get(key);
+      return derived !== undefined && derived >= 0 ? derived : null;
+    };
+    const balanceLabel = (key: string) => {
+      const balance = balanceAfter(key);
+      return balance === null ? '' : `・餘額 ${balance} 點`;
+    };
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
@@ -344,13 +402,29 @@ export default function CustomerApp() {
       if (settings.notifyRewards && o.status === 'completed' && (o.points_earned ?? 0) > 0
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
-          id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
+          id: `points-${o.id}`, icon: '⭐',
+          title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・完成取貨入帳`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
         });
       }
     }
     if (profile && settings.notifyRewards) {
+      const taskNames: Record<string, string> = {
+        first_order: '本週第一單', portions_10: '本週累計 10 份',
+        streak_3: '連續 3 天', stores_2: '探索 2 家門市',
+      };
+      for (const t of taskClaims) {
+        const claimedAt = new Date(t.claimed_at).getTime();
+        if (claimedAt < recent) continue;
+        const key = `task:${t.task_key}:${t.week_key}`;
+        list.push({
+          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: '⭐',
+          title: `任務點數入帳 +${t.points} 點${balanceLabel(key)}`,
+          body: `${taskNames[t.task_key] ?? '本週任務'}・任務獎勵入帳`,
+          at: claimedAt, priority: 4, target: 'rewards',
+        });
+      }
       for (const t of weeklyTasks(orders, taskClaims)) {
         if (t.done && !t.claimed) {
           list.push({
@@ -364,13 +438,19 @@ export default function CustomerApp() {
       for (const c of coupons) {
         const createdAt = new Date(c.created_at).getTime();
         if (createdAt >= recent) {
-          // 依兌換階梯回推扣點（20元=50點、45元=100點、100元=200點）；
-          // 對應不到的券（示範/贈送）只寫入帳金額，不假裝扣了點。
-          const redeemed = REDEEM_OPTIONS.find((opt) => opt.amount === c.amount);
+          // ledger 開通後以實際扣點流水為準；未開通才依兌換階梯回推
+          // （20元=50點、45元=100點、100元=200點）。
+          // 對應不到扣點的券（示範/贈送）只寫入帳金額，不假裝扣了點。
+          const ledger = ledgerBySource.get(`coupon:${c.id}`);
+          const redeemed = ledger && ledger.delta < 0
+            ? { points: Math.abs(ledger.delta) }
+            : (!pointsLedgerReady
+              ? REDEEM_OPTIONS.find((opt) => opt.amount === c.amount)
+              : undefined);
           list.push({
             id: `coupon-redeemed-${c.id}`, icon: '🎟️',
             title: redeemed
-              ? `已扣除 ${redeemed.points} 點，兌換 NT$${c.amount} 折價券`
+              ? `已扣除 ${redeemed.points} 點，兌換 NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
               : `折價券已入帳 NT$${c.amount}`,
             body: `${c.title}折 ${nt(c.amount)}${c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 前可用` : ''}`,
             at: createdAt, priority: 4, target: 'rewards',
@@ -397,7 +477,7 @@ export default function CustomerApp() {
       .sort((a, b) => a.priority - b.priority || b.at - a.at)
       .slice(0, 30);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, orders, storeById, products, taskClaims, coupons, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);
+  }, [profile, orders, storeById, products, taskClaims, coupons, points, pointsTransactions, pointsLedgerReady, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);
   const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
   function saveReadIds(next: Set<string>) {
     setReadNotificationIds(next);
@@ -595,11 +675,15 @@ export default function CustomerApp() {
       return;
     }
     await data.refresh();
-    const newId = (Array.isArray(redeemed) ? redeemed[0] : redeemed)?.id as string | undefined;
+    const redeemedRow = (Array.isArray(redeemed) ? redeemed[0] : redeemed) as
+      { id?: string; balance?: number } | null;
+    const newId = redeemedRow?.id;
+    const balanceText = typeof redeemedRow?.balance === 'number'
+      ? `餘額 ${redeemedRow.balance} 點。` : '';
     if (fromCheckout && newId) setCouponId(newId);
     say(fromCheckout
-      ? `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券並自動套用。`
-      : `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券，結帳時可選用。`);
+      ? `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券並自動套用。${balanceText}`
+      : `兌換成功！已用 ${option.points} 點換到 NT$${option.amount} 折價券，結帳時可選用。${balanceText}`);
   }
 
   const [claimBusy, setClaimBusy] = useState('');
@@ -607,7 +691,7 @@ export default function CustomerApp() {
     if (!supabase || claimBusy) return;
     if (!profile) { setShowAuth(true); return; }
     setClaimBusy(task.key);
-    const { error } = await supabase.rpc('claim_weekly_task', { p_task_key: task.key });
+    const { data: claimed, error } = await supabase.rpc('claim_weekly_task', { p_task_key: task.key });
     setClaimBusy('');
     if (error) {
       setNotice(/claim_weekly_task|function|schema cache/i.test(error.message)
@@ -617,7 +701,11 @@ export default function CustomerApp() {
     }
     await data.refresh();
     // 只跳短暫 toast，不留常駐提示橫幅，避免「完成任務 +N」一直顯示
-    showToast(`✓ 任務完成，+${task.reward} 點`);
+    const claimedRow = (Array.isArray(claimed) ? claimed[0] : claimed) as
+      { balance?: number } | null;
+    showToast(typeof claimedRow?.balance === 'number'
+      ? `✓ 任務完成，+${task.reward} 點・餘額 ${claimedRow.balance} 點`
+      : `✓ 任務完成，+${task.reward} 點`);
   }
 
   // 頂欄點數膠囊 → 跳到惜食頁集點區
