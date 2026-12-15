@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { isTimeoutError, supabase, withTimeout } from '../lib/supabase';
 import { useData, useMinuteTick } from '../lib/useData';
-import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, REDEEM_OPTIONS, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
+import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, Profile, REDEEM_OPTIONS, STATUS_LABEL, Store, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
   last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo, orderPortions,
-  pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, weeklyTasks, WeeklyTask,
+  pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, validateTaiwanMobile, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, MiniTrend, OrderTimeline, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
 import { formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { PickupQrCode } from './qr';
 import {
-  BellIcon, CartIcon, ClockIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon,
+  BagIcon, BellIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
 } from './illustrations';
 
@@ -26,8 +26,43 @@ const NAV: { id: Tab; label: string; icon: (size: number) => JSX.Element }[] = [
 ];
 
 const CART_KEY = 'lcafe-cart';
-const NOTIFY_KEY = 'lcafe-notify-pickup';
+const NOTIFY_KEY = 'lcafe-notify-pickup'; // 舊版取餐提醒開關，遷移用
+const SETTINGS_KEY = 'lcafe-settings-v1';
 const READ_NOTIFICATIONS_KEY = 'lcafe-read-notifications';
+
+interface AppSettings {
+  locationPriority: boolean;
+  notifyOrders: boolean;
+  notifyPickup: boolean;
+  notifyRewards: boolean;
+  pickupReminderMinutes: 15 | 30 | 60;
+}
+const DEFAULT_SETTINGS: AppSettings = {
+  locationPriority: false,
+  notifyOrders: true,
+  notifyPickup: true,
+  notifyRewards: true,
+  pickupReminderMinutes: 30,
+};
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        locationPriority: saved.locationPriority === true,
+        notifyOrders: saved.notifyOrders !== false,
+        notifyPickup: saved.notifyPickup !== false,
+        notifyRewards: saved.notifyRewards !== false,
+        pickupReminderMinutes: [15, 30, 60].includes(saved.pickupReminderMinutes ?? 30)
+          ? saved.pickupReminderMinutes as 15 | 30 | 60 : 30,
+      };
+    }
+    // 舊版只有取餐提醒開關：有開過就沿用，沒設定過預設開
+    const legacy = localStorage.getItem(NOTIFY_KEY);
+    return { ...DEFAULT_SETTINGS, notifyPickup: legacy === null ? true : legacy === '1' };
+  } catch { return DEFAULT_SETTINGS; }
+}
 
 /** 購物車只保留當天（台北日期）：載入時若是隔日的舊購物車就清空 */
 function loadCart(): { items: Record<string, number>; cleared: boolean } {
@@ -137,9 +172,8 @@ export default function CustomerApp() {
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
-  const [notifyOn, setNotifyOn] = useState(() => {
-    try { return localStorage.getItem(NOTIFY_KEY) === '1'; } catch { return false; }
-  });
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
+  const [locationMsg, setLocationMsg] = useState('');
   const [notifyPerm, setNotifyPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
   const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() => {
@@ -148,6 +182,52 @@ export default function CustomerApp() {
       return new Set(saved);
     } catch { return new Set(); }
   });
+
+  function updateSettings(patch: Partial<AppSettings>) {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }
+  // 定位優先：點開啟/附近門市才請求權限；拒絕或失敗自動關閉並提示
+  async function enableLocationPriority() {
+    updateSettings({ locationPriority: true });
+    setLocationMsg('');
+    const result = await nearby.locate();
+    if (result !== 'ready') {
+      updateSettings({ locationPriority: false });
+      setLocationMsg(nearbyStatusMessage(result));
+      setNotice(nearbyStatusMessage(result));
+    }
+  }
+  function toggleLocationPriority(on: boolean) {
+    if (on) { void enableLocationPriority(); return; }
+    updateSettings({ locationPriority: false });
+    setLocationMsg('');
+    nearby.clear();
+  }
+  // 上次已開啟定位優先且瀏覽器已授權：進站自動定位（不跳權限視窗）；
+  // 權限已被拒絕則自動關閉；尚未授權時等使用者點附近門市/開關才請求。
+  const locationRestoreTried = useRef(false);
+  useEffect(() => {
+    if (locationRestoreTried.current || !settings.locationPriority || nearby.location) return;
+    locationRestoreTried.current = true;
+    if (!('permissions' in navigator) || !navigator.permissions?.query) return;
+    navigator.permissions.query({ name: 'geolocation' as PermissionName }).then((perm) => {
+      if (perm.state === 'granted') void nearby.locate();
+      else if (perm.state === 'denied') {
+        updateSettings({ locationPriority: false });
+        setLocationMsg(nearbyStatusMessage('denied'));
+      }
+    }).catch(() => { /* 不支援查詢就等使用者點擊 */ });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.locationPriority]);
+  const effectiveNearby = {
+    location: settings.locationPriority ? nearby.location : null,
+    status: settings.locationPriority ? nearby.status : 'idle' as const,
+    locate: () => { void enableLocationPriority(); },
+  };
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
   // 已賣完／已過保存時限／保存期限早於 17:00 賣不了：消費者端直接不顯示
@@ -192,11 +272,11 @@ export default function CustomerApp() {
       return t + (p ? (p.original_price - it.price) * it.qty : 0);
     }, 0), 0);
 
-  // 即將取餐的訂單（選定取餐時間前 30 分鐘內或已到時間）：頁面內提醒
+  // 即將取餐的訂單（依設定提醒時間）：頁面內提醒，關閉取餐通知就不顯示
   const activeOrders = orders.filter((o) => ['pending', 'preparing', 'ready'].includes(o.status));
-  const upcoming = activeOrders
+  const upcoming = !settings.notifyPickup ? [] : activeOrders
     .map((o) => ({ order: o, store: storeById[o.store_id], pk: orderPickupInfo(o, storeById[o.store_id], products) }))
-    .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= 30 && x.pk.state !== 'after')
+    .filter((x) => x.store && minutesUntilPickupWindow(x.pk) <= settings.pickupReminderMinutes && x.pk.state !== 'after')
     .sort((a, b) => a.pk.startAt.getTime() - b.pk.startAt.getTime());
 
   // 站內通知中心：只通知個人操作（訂單狀態/取餐提醒/點數/任務/折價券），不通知新上架商品；不是推播
@@ -212,7 +292,7 @@ export default function CustomerApp() {
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
-      if (o.status === 'preparing' || o.status === 'ready') {
+      if (settings.notifyOrders && (o.status === 'preparing' || o.status === 'ready')) {
         const pk = orderPickupInfo(o, store, products);
         list.push({
           id: `order-status-${o.id}-${o.status}`, icon: o.status === 'ready' ? '🛍️' : '🧾',
@@ -224,10 +304,10 @@ export default function CustomerApp() {
           target: 'orders',
         });
       }
-      if (['pending', 'preparing', 'ready'].includes(o.status)) {
+      if (settings.notifyPickup && ['pending', 'preparing', 'ready'].includes(o.status)) {
         const pk = orderPickupInfo(o, store, products);
         const mins = minutesUntilPickupWindow(pk);
-        if (mins <= 30 && pk.state !== 'after') {
+        if (mins <= settings.pickupReminderMinutes && pk.state !== 'after') {
           list.push({
             id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
             title: mins > 0 ? `取餐提醒：還有 ${mins} 分鐘` : '取餐時間到了，帶 QR 到門市取餐',
@@ -236,7 +316,7 @@ export default function CustomerApp() {
           });
         }
       }
-      if (o.status === 'completed' && (o.points_earned ?? 0) > 0
+      if (settings.notifyRewards && o.status === 'completed' && (o.points_earned ?? 0) > 0
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
           id: `points-${o.id}`, icon: '⭐', title: `點數入帳 +${o.points_earned} 點`,
@@ -245,7 +325,7 @@ export default function CustomerApp() {
         });
       }
     }
-    if (profile) {
+    if (profile && settings.notifyRewards) {
       for (const t of weeklyTasks(orders, taskClaims)) {
         if (t.done && !t.claimed) {
           list.push({
@@ -290,7 +370,7 @@ export default function CustomerApp() {
       .sort((a, b) => a.priority - b.priority || b.at - a.at)
       .slice(0, 30);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile, orders, storeById, products, points, taskClaims, coupons, tick]);
+  }, [profile, orders, storeById, products, points, taskClaims, coupons, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);
   const unreadCount = notifications.filter((n) => !readNotificationIds.has(n.id)).length;
   function saveReadIds(next: Set<string>) {
     setReadNotificationIds(next);
@@ -308,7 +388,7 @@ export default function CustomerApp() {
     if (n.target === 'home') scrollToFirstProduct();
   }
 
-  // 取貨前 30 分鐘瀏覽器通知（頁面保持開啟時才會跳；每筆訂單只提醒一次）
+  // 取餐瀏覽器通知（依設定提醒時間；頁面保持開啟時才會跳；每筆訂單每個提醒時間只提醒一次）
   const notifiedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     try {
@@ -317,26 +397,28 @@ export default function CustomerApp() {
     } catch { /* ignore */ }
   }, []);
   useEffect(() => {
-    if (!notifyOn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (!settings.notifyPickup || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     for (const { order, store, pk } of upcoming) {
-      if (notifiedRef.current.has(order.id)) continue;
+      const notifyId = `${order.id}-${settings.pickupReminderMinutes}`;
+      if (notifiedRef.current.has(notifyId)) continue;
       try {
         new Notification('L咖啡廳惜食・快到取餐時間了', {
           body: `${storeShortName(store.name)} ${pk.shortLabel}，記得帶手機出示 QR Code 喔。`,
           tag: `lcafe-pickup-${order.id}`,
         });
       } catch { /* 部分瀏覽器需 service worker，失敗就靠頁面內提醒 */ }
-      notifiedRef.current.add(order.id);
+      notifiedRef.current.add(notifyId);
       try {
         localStorage.setItem(NOTIFIED_KEY, JSON.stringify([...notifiedRef.current].slice(-50)));
       } catch { /* ignore */ }
     }
     // upcoming 每分鐘 tick 會重算；依賴 orders/stores 即可
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notifyOn, orders, stores, tick]);
+  }, [settings.notifyPickup, settings.pickupReminderMinutes, orders, stores, tick]);
 
-  async function toggleNotify(on: boolean) {
-    setNotifyOn(on);
+  async function toggleNotificationSetting(key: 'notifyOrders' | 'notifyPickup' | 'notifyRewards', on: boolean) {
+    updateSettings({ [key]: on } as Partial<AppSettings>);
+    if (key !== 'notifyPickup') return;
     try { localStorage.setItem(NOTIFY_KEY, on ? '1' : '0'); } catch { /* ignore */ }
     if (on && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       const perm = await Notification.requestPermission();
@@ -599,7 +681,7 @@ export default function CustomerApp() {
                   <input placeholder="搜尋商品…" value={query}
                     onChange={(e) => setQuery(e.target.value)} aria-label="搜尋商品" />
                 </div>
-                <StoreSearchSelect stores={stores} value={storeFilter} allowAll nearby={nearby}
+                <StoreSearchSelect stores={stores} value={storeFilter} allowAll nearby={effectiveNearby}
                   onChange={(v) => { setStoreFilter(v); scrollToFirstProduct(); }} />
               </div>
               <div className="chips">
@@ -713,11 +795,11 @@ export default function CustomerApp() {
       {tab === 'map' && (
         <main className="container">
           <h2 style={{ margin: '16px 0 4px', fontSize: 22 }}>門市地圖</h2>
-          <p className="muted">全台 {stores.length} 家門市，點附近門市依距離排序，或選縣市、搜尋分店。</p>
+          <p className="muted">全台 {stores.length} 家門市{settings.locationPriority && nearby.location ? '，已依距離排序' : '，點附近門市依距離排序'}。</p>
           {notice && <div className="alert-banner">{notice}</div>}
           <div className="store-map-nearby">
-            <NearbyButton status={nearby.status} onLocate={() => { setMapCity('all'); setMapQuery(''); setMapLimit(30); nearby.locate(); }} />
-            {nearbyStatusMessage(nearby.status) && <p className="muted nearby-msg">{nearbyStatusMessage(nearby.status)}</p>}
+            <NearbyButton status={effectiveNearby.status} onLocate={() => { setMapCity('all'); setMapQuery(''); setMapLimit(30); effectiveNearby.locate(); }} />
+            {settings.locationPriority && nearbyStatusMessage(nearby.status) && <p className="muted nearby-msg">{nearbyStatusMessage(nearby.status)}</p>}
           </div>
           <div className="store-map-tools">
             <select value={mapCity} aria-label="縣市篩選"
@@ -730,7 +812,7 @@ export default function CustomerApp() {
               onChange={(e) => { setMapQuery(e.target.value); setMapLimit(30); }} />
           </div>
           <div className="store-list">
-            {sortStoresByDistance(filterStores(stores, mapCity, mapQuery), nearby.location).slice(0, mapLimit).map(({ store: s, km, approximate }) => {
+            {sortStoresByDistance(filterStores(stores, mapCity, mapQuery), effectiveNearby.location).slice(0, mapLimit).map(({ store: s, km, approximate }) => {
               const pk = pickupInfo(s.closing_time);
               const storeProducts = onShelf.filter((p) => p.store_id === s.id);
               const portions = storeProducts.reduce((n, p) => n + p.stock, 0);
@@ -793,7 +875,7 @@ export default function CustomerApp() {
               const store = storeById[o.store_id];
               const pk = orderPickupInfo(o, store, products);
               const soon = ['pending', 'preparing', 'ready'].includes(o.status)
-                && minutesUntilPickupWindow(pk) <= 30 && pk.state !== 'after';
+                && minutesUntilPickupWindow(pk) <= settings.pickupReminderMinutes && pk.state !== 'after';
               return (
                 <article key={o.id} className={`card ${soon ? 'order-soon' : ''}`} style={{ marginBottom: 12 }}>
                   <div className="spread">
@@ -896,12 +978,21 @@ export default function CustomerApp() {
                   <button className="ghost" onClick={() => supabase?.auth.signOut()}>登出</button>
                 </div>
               </section>
-              <NotifySettings notifyOn={notifyOn} notifyPerm={notifyPerm} onToggle={toggleNotify} />
+              <ProfileSettings profile={profile} onSaved={async () => { await data.refresh(); showToast('✓ 個人資料已更新'); }} />
+              <SettingsSections settings={settings} notifyPerm={notifyPerm}
+                locationStatus={nearby.status} locationMsg={locationMsg}
+                onToggleLocation={toggleLocationPriority}
+                onToggleNotification={toggleNotificationSetting}
+                onReminderMinutes={(m) => updateSettings({ pickupReminderMinutes: m })} />
             </>
           ) : (
             <>
               {loginGuide('登入後管理你的帳號', '訂單、取貨 QR Code、惜食成果與集點都會綁在帳號裡。')}
-              <NotifySettings notifyOn={notifyOn} notifyPerm={notifyPerm} onToggle={toggleNotify} />
+              <SettingsSections settings={settings} notifyPerm={notifyPerm}
+                locationStatus={nearby.status} locationMsg={locationMsg}
+                onToggleLocation={toggleLocationPriority}
+                onToggleNotification={toggleNotificationSetting}
+                onReminderMinutes={(m) => updateSettings({ pickupReminderMinutes: m })} />
             </>
           )}
         </main>
@@ -950,7 +1041,7 @@ export default function CustomerApp() {
             {notifications.length === 0 ? (
               <div className="empty-note">
                 <div className="big">目前沒有通知</div>
-                <p>訂單狀態、取餐提醒、點數與新商品會出現在這裡。</p>
+                <p>依你的通知設定，訂單、取餐、點數與折價券通知會出現在這裡。</p>
               </div>
             ) : (
               <div className="notif-list">
@@ -1451,33 +1542,133 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
   );
 }
 
-/** 通知設定：取貨前 30 分鐘提醒（瀏覽器通知 + 頁面內提醒） */
-function NotifySettings({ notifyOn, notifyPerm, onToggle }: {
-  notifyOn: boolean; notifyPerm: string; onToggle: (on: boolean) => void;
+/** 設定列：少字、開關為主 */
+function SettingToggle({ icon, label, on, disabled, onToggle }: {
+  icon: JSX.Element; label: string; on: boolean; disabled?: boolean; onToggle: (on: boolean) => void;
 }) {
   return (
-    <section className="card" style={{ marginTop: 14 }}>
-      <div className="spread">
-        <h3 style={{ fontSize: 18 }}><BellIcon size={18} /> 通知設定</h3>
-        <button className={`toggle-pill ${notifyOn ? 'on' : ''}`} aria-pressed={notifyOn}
-          onClick={() => onToggle(!notifyOn)}>
-          {notifyOn ? '已開啟' : '已關閉'}
-        </button>
+    <div className="setting-row">
+      <div className="setting-main">
+        <span className="setting-icon" aria-hidden="true">{icon}</span>
+        <strong>{label}</strong>
       </div>
-      <p style={{ marginTop: 8, fontWeight: 700 }}>取貨前 30 分鐘提醒</p>
-      <p className="muted" style={{ marginTop: 4 }}>
-        開啟後，你選的取餐時間前 30 分鐘會跳瀏覽器通知，訂單頁和首頁也會顯示提醒。
-        瀏覽器通知需要你允許通知權限，而且要保持這個頁面開啟才收得到；把瀏覽器完全關閉時無法保證推播。
-      </p>
-      {notifyOn && notifyPerm === 'denied' && (
-        <p className="error">瀏覽器目前封鎖通知，請到瀏覽器設定把本站通知改為允許；頁面內提醒仍會顯示。</p>
-      )}
-      {notifyOn && notifyPerm === 'unsupported' && (
-        <p className="error">這個瀏覽器不支援通知，將只顯示頁面內提醒。</p>
-      )}
-      {notifyOn && notifyPerm === 'granted' && (
-        <p className="muted" style={{ marginTop: 6 }}>通知權限已允許，記得保持頁面開啟。</p>
-      )}
+      <button type="button" className={`toggle-pill ${on ? 'on' : ''}`} aria-pressed={on}
+        aria-label={`${label}${on ? '已開啟' : '已關閉'}`} disabled={disabled}
+        onClick={() => onToggle(!on)}>
+        {on ? '已開啟' : '已關閉'}
+      </button>
+    </div>
+  );
+}
+
+/** 我的頁設定：定位、通知、取餐提醒時間、關於（簡潔短句） */
+function SettingsSections({ settings, notifyPerm, locationStatus, locationMsg, onToggleLocation, onToggleNotification, onReminderMinutes }: {
+  settings: AppSettings;
+  notifyPerm: string;
+  locationStatus: string;
+  locationMsg: string;
+  onToggleLocation: (on: boolean) => void;
+  onToggleNotification: (key: 'notifyOrders' | 'notifyPickup' | 'notifyRewards', on: boolean) => void;
+  onReminderMinutes: (m: 15 | 30 | 60) => void;
+}) {
+  return (
+    <>
+      <section className="card settings-card" aria-label="定位設定">
+        <h3 className="settings-title"><MapPinIcon size={20} /> 定位</h3>
+        <SettingToggle icon={<MapPinIcon size={20} />} label="附近優先"
+          on={settings.locationPriority} disabled={locationStatus === 'locating'}
+          onToggle={onToggleLocation} />
+        {settings.locationPriority && locationStatus === 'locating' && <p className="muted settings-note">定位中…</p>}
+        {settings.locationPriority && locationStatus === 'ready' && <p className="muted settings-note">已依距離排序</p>}
+        {settings.locationPriority && locationStatus !== 'ready' && locationStatus !== 'locating' && (
+          <p className="muted settings-note">點「附近門市」完成定位</p>
+        )}
+        {locationMsg && <p className="error settings-note">{locationMsg}</p>}
+      </section>
+
+      <section className="card settings-card" aria-label="通知設定">
+        <h3 className="settings-title"><BellIcon size={18} /> 通知</h3>
+        <SettingToggle icon={<ReceiptIcon size={20} />} label="訂單"
+          on={settings.notifyOrders} onToggle={(on) => onToggleNotification('notifyOrders', on)} />
+        <SettingToggle icon={<BagIcon size={20} />} label="取餐"
+          on={settings.notifyPickup} onToggle={(on) => onToggleNotification('notifyPickup', on)} />
+        <div className="setting-row">
+          <div className="setting-main"><span className="setting-icon" aria-hidden="true"><ClockIcon size={20} /></span><strong>提醒時間</strong></div>
+          <div className="segmented" role="group" aria-label="取餐提醒時間">
+            {([15, 30, 60] as const).map((m) => (
+              <button key={m} type="button" disabled={!settings.notifyPickup}
+                className={settings.pickupReminderMinutes === m ? 'on' : ''}
+                aria-pressed={settings.pickupReminderMinutes === m}
+                onClick={() => onReminderMinutes(m)}>{m} 分</button>
+            ))}
+          </div>
+        </div>
+        <SettingToggle icon={<TicketIcon size={20} />} label="點數・券"
+          on={settings.notifyRewards} onToggle={(on) => onToggleNotification('notifyRewards', on)} />
+        {settings.notifyPickup && notifyPerm === 'denied' && (
+          <p className="error settings-note">瀏覽器封鎖通知，頁面內提醒仍會顯示。</p>
+        )}
+        {settings.notifyPickup && notifyPerm === 'unsupported' && (
+          <p className="error settings-note">此瀏覽器不支援通知，只顯示頁面內提醒。</p>
+        )}
+      </section>
+
+      <section className="card settings-card" aria-label="關於">
+        <h3 className="settings-title"><DocIcon size={20} /> 關於</h3>
+        <div className="about-rows">
+          <div><span><DocIcon size={17} /> 版本</span><strong>v1.0.0・示範</strong></div>
+          <div><span><PeopleIcon size={17} /> 客服</span><strong>洽門市／課堂團隊</strong></div>
+          <div><span><MapPinIcon size={17} /> 定位</span><strong>裝置計算・不上傳</strong></div>
+          <div><span><TicketIcon size={17} /> 付款</span><strong>模擬・不扣款</strong></div>
+          <div><span><BellIcon size={17} /> 通知</span><strong>站內・開啟時更新</strong></div>
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** 個人資料：名字、電話修改，寫回 profiles */
+function ProfileSettings({ profile, onSaved }: { profile: Profile; onSaved: () => Promise<void> }) {
+  const [name, setName] = useState(profile.name);
+  const [phone, setPhone] = useState(profile.phone);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setName(profile.name); setPhone(profile.phone); }, [profile.id, profile.name, profile.phone]);
+  const dirty = name.trim() !== profile.name || phone.replace(/[\s-]/g, '') !== profile.phone;
+  async function save() {
+    const cleanName = name.trim();
+    const cleanPhone = phone.replace(/[\s-]/g, '');
+    if (!cleanName) return setError('名字不能空白');
+    if (cleanName.length > 30) return setError('名字太長（最多 30 字）');
+    if (!validateTaiwanMobile(cleanPhone)) return setError('手機格式不正確（09 開頭共 10 碼）');
+    if (!supabase) return setError('尚未連接資料庫');
+    setBusy(true); setError('');
+    try {
+      const { data, error: updateError } = await withTimeout(supabase.from('profiles')
+        .update({ name: cleanName, phone: cleanPhone }).eq('id', profile.id)
+        .select('id,name,phone').single());
+      if (updateError || !data) {
+        setError(`儲存失敗：${updateError?.message ?? '沒有更新到資料'}`);
+        return;
+      }
+      await onSaved();
+    } catch (e) {
+      setError(isTimeoutError(e) ? '連線逾時，請稍後再試' : '儲存失敗，請稍後再試');
+    } finally { setBusy(false); }
+  }
+  return (
+    <section className="card settings-card" aria-label="個人資料">
+      <h3 className="settings-title"><UserIcon size={20} /> 個人資料</h3>
+      <label htmlFor="profile-name"><UserIcon size={16} /> 名字</label>
+      <input id="profile-name" value={name} maxLength={30} autoComplete="name"
+        onChange={(e) => setName(e.target.value)} />
+      <label htmlFor="profile-phone"><GlobeIcon size={16} /> 手機</label>
+      <input id="profile-phone" value={phone} inputMode="tel" autoComplete="tel" placeholder="0912345678"
+        onChange={(e) => setPhone(e.target.value)} />
+      {error && <p className="error settings-note" role="alert">{error}</p>}
+      <button type="button" className="settings-save" disabled={!dirty || busy} onClick={save}>
+        {busy ? '儲存中…' : '儲存'}
+      </button>
     </section>
   );
 }

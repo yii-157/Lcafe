@@ -76,19 +76,28 @@ export function LoadErrorBanner({ message, onRetry }: { message: string; onRetry
 export function useNearbyLocation() {
   const [location, setLocation] = useState<UserLocation | null>(null);
   const [status, setStatus] = useState<NearbyStatus>('idle');
-  const locate = useCallback(() => {
-    if (!('geolocation' in navigator)) { setStatus('unavailable'); return; }
+  const locate = useCallback((): Promise<NearbyStatus> => {
+    if (!('geolocation' in navigator)) { setStatus('unavailable'); return Promise.resolve('unavailable'); }
     setStatus('locating');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
-        setStatus('ready');
-      },
-      (err) => setStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'error'),
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
-    );
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLocation({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+          setStatus('ready');
+          resolve('ready');
+        },
+        (err) => {
+          const next: NearbyStatus = err.code === err.PERMISSION_DENIED ? 'denied' : 'error';
+          setLocation(null);
+          setStatus(next);
+          resolve(next);
+        },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+      );
+    });
   }, []);
-  return { location, status, locate };
+  const clear = useCallback(() => { setLocation(null); setStatus('idle'); }, []);
+  return { location, status, locate, clear };
 }
 
 export function NearbyButton({ status, onLocate, compact = false }: {

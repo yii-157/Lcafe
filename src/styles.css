@@ -1336,3 +1336,43 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .store-map-nearby { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; align-items: flex-start; }
 .nearby-msg { font-size: 12px; line-height: 1.5; margin: 0; }
 .store-distance { font-style: normal; font-size: 12px; font-weight: 900; color: var(--leaf, #5b7a4e); margin-left: 8px; white-space: nowrap; }
+
+/* 我的頁設定：少字、開關與選項為主 */
+.settings-card { margin-top: 14px; }
+.settings-title { font-size: 18px; display: flex; align-items: center; gap: 6px; }
+.setting-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 0; border-bottom: 1px solid var(--border);
+}
+.setting-row:last-of-type { border-bottom: none; }
+.setting-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.setting-main strong { font-size: 15px; }
+.setting-main .muted { font-size: 13px; }
+.settings-note { margin-top: 8px; font-size: 13px; }
+.segmented {
+  display: inline-flex; flex: 0 0 auto; padding: 3px; gap: 3px;
+  background: var(--surface-alt); border: 1px solid var(--border); border-radius: 999px;
+}
+.segmented button {
+  min-height: 38px; padding: 6px 12px; border-radius: 999px;
+  background: transparent; color: var(--dim); font-size: 14px; font-weight: 900;
+}
+.segmented button.on { background: var(--leaf); color: #fff; }
+.settings-save { width: 100%; margin-top: 14px; min-height: 50px; font-weight: 900; }
+.about-rows { margin-top: 6px; }
+.about-rows > div {
+  display: flex; justify-content: space-between; gap: 14px;
+  padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px;
+}
+.about-rows > div:last-child { border-bottom: none; }
+.about-rows span { color: var(--dim); font-weight: 800; flex: 0 0 auto; }
+.about-rows strong { text-align: right; }
+.setting-main { flex-direction: row; align-items: center; gap: 10px; }
+.setting-icon {
+  width: 40px; height: 40px; flex: 0 0 auto; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--leaf-soft); color: var(--leaf);
+}
+.setting-main strong { font-size: 16px; }
+.about-rows span { display: inline-flex; align-items: center; gap: 6px; }
+.settings-card label { display: flex; align-items: center; gap: 6px; }
