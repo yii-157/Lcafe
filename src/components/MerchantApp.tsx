@@ -1171,6 +1171,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [disposeTarget, setDisposeTarget] = useState<Product | null>(null);
   const [disposeBusy, setDisposeBusy] = useState(false);
+  const [highlightProductId, setHighlightProductId] = useState('');
   // 最大類＝目前門市（頂部選定），下面只看這間的商品分類
   const branchProducts = products.filter((p) => p.store_id === currentStoreId);
   const categoryCounts: Record<string, number> = {};
@@ -1455,14 +1456,35 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
   }
 
   /** 列表列的份數/販售切換：同樣檢查是否真的更新到，失敗要跳提示不要靜默 */
-  async function patchProduct(p: Product, patch: Partial<Product>, okMsg: string) {
-    if (!supabase) return;
+  async function patchProduct(p: Product, patch: Partial<Product>, okMsg: string): Promise<boolean> {
+    if (!supabase) return false;
     const { data, error } = await supabase.from('products').update(patch).eq('id', p.id).select('id');
+    let ok = false;
     if (error) setNotice(`操作失敗：${error.message}`);
     else if (!data || data.length === 0) {
       setNotice('操作失敗：沒有更新到商品，可能是帳號沒有這家門市的管理權限。');
-    } else setNotice(okMsg);
+    } else { ok = true; setNotice(okMsg); }
     await refresh();
+    return ok;
+  }
+
+  /** 販售狀態切換後商品會換頁籤：自動跟到新頁籤並高亮捲到該品項，不要讓店員以為品項消失。 */
+  async function toggleShelf(p: Product) {
+    const nextOnShelf = !p.is_on_shelf;
+    const nextView: 'selling' | 'pending' | 'off' = !nextOnShelf ? 'off'
+      : productUnavailableReason({ ...p, is_on_shelf: true }, storeById[p.store_id]) !== null
+        ? 'pending' : 'selling';
+    const viewLabel = nextView === 'off' ? '未販售' : nextView === 'pending' ? '待處理（過期）' : '販售中';
+    const ok = await patchProduct(p, { is_on_shelf: nextOnShelf },
+      `「${p.name}」已${nextOnShelf ? '開始販售' : '停止販售'}，已移到「${viewLabel}」頁籤`);
+    if (!ok) return;
+    setProductView(nextView);
+    setHighlightProductId(p.id);
+    window.setTimeout(() => {
+      document.getElementById(`merchant-product-${p.id}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+    window.setTimeout(() => setHighlightProductId((cur) => cur === p.id ? '' : cur), 2800);
   }
 
   /** 剩食時段結束沒賣掉：直接報廢，份數歸零並下架，報表依此計算報廢量。 */
@@ -1862,7 +1884,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
 
       <div className="product-list">
         {filtered.map((p) => (
-          <article key={p.id} id={`merchant-product-${p.id}`} className={`card product-row ${selectedPendingIds.includes(p.id) ? 'batch-selected' : ''} ${p.is_on_shelf ? '' : 'off'} ${
+          <article key={p.id} id={`merchant-product-${p.id}`} className={`card product-row ${highlightProductId === p.id ? 'highlight' : ''} ${selectedPendingIds.includes(p.id) ? 'batch-selected' : ''} ${p.is_on_shelf ? '' : 'off'} ${
             p.is_on_shelf && productUnavailableReason(p, storeById[p.store_id]) !== null
               ? 'unavailable-row' : ''}`}>
             <span className="product-thumb lg"><ProductIllustration category={p.category} /></span>
@@ -1911,8 +1933,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                     <div className="clearance-actions unavailable-actions fix-actions">
                       <button type="button" className="clearance-btn" onClick={openEdit}>{editLabel}</button>
                       <button type="button" className="clearance-btn blind"
-                        onClick={() => patchProduct(p, { is_on_shelf: false },
-                          `「${p.name}」已下架`)}>下架</button>
+                        onClick={() => toggleShelf(p)}>下架</button>
                       <button type="button" className="clearance-btn"
                         onClick={() => setDeleteTarget(p)}>刪除</button>
                     </div>
@@ -1954,8 +1975,8 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                   onClick={() => patchProduct(p, { stock: p.stock + 1 }, `「${p.name}」份數已更新`)}>＋</button>
               </span>
               <button className={`toggle-pill ${p.is_on_shelf ? 'on' : ''}`} aria-pressed={p.is_on_shelf}
-                onClick={() => patchProduct(p, { is_on_shelf: !p.is_on_shelf },
-                  `「${p.name}」已${p.is_on_shelf ? '停止販售' : '開始販售'}`)}>{p.is_on_shelf ? '販售中' : '未販售'}</button>
+                title={p.is_on_shelf ? '停止販售（會移到未販售頁籤）' : '開始販售'}
+                onClick={() => toggleShelf(p)}>{p.is_on_shelf ? '販售中' : '未販售'}</button>
               <span className="row">
                 <button className="ghost" onClick={() => copyProduct(p, '這筆')}>複製上架</button>
                 <button className="ghost" onClick={() => openEditProduct(p)}>編輯</button>
