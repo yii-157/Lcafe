@@ -1821,6 +1821,15 @@ button.boss-kpi.clickable small { color: var(--terra); }
 }
 .boss-store-filter .admin-store-filter { margin-top: 0; }
 .boss-store-filter .store-picker-btn { min-height: 48px; }
+.report-scope-toggle { flex-wrap: wrap; border-radius: 24px; }
+.report-scope-toggle .trend-btn {
+  min-height: 44px; max-width: 100%; padding: 8px 16px;
+  white-space: normal; text-align: center; touch-action: manipulation;
+}
+@media (max-width: 767px) {
+  .report-scope-toggle { flex: 1 1 100%; }
+  .report-scope-toggle .trend-btn { flex: 1 1 0; }
+}
 .advice-rows .report-row { flex-wrap: wrap; gap: 6px 12px; }
 .advice-rows .report-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .boss-rank-track.scrap span { background: linear-gradient(90deg, #e0653a, #b91c1c); }
@@ -2544,8 +2553,8 @@ button.scrap-rank-btn.danger { background: rgba(185,28,28,.07); border-radius: 1
   .boss-kpis.core-kpis .boss-kpi strong { font-size: 30px; }
 }
 
-/* 目前門市（後台最大類）：只在總覽／訂單／商品顯示，頂部選一次後固定這間；
-   數據報表／消費者惜食改用頁內唯一的「查看範圍」，避免兩個門市選擇器衝突。 */
+/* 目前門市（後台最大類）：總覽／訂單／商品／數據報表共用頂部選擇；
+   報表預設看目前門市，只用切換鈕改看全部分店；消費者惜食維持頁內「查看範圍」。 */
 .page-scope-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px;
   background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px;

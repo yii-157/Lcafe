@@ -227,8 +227,8 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
       <button type="button" className="store-picker-btn" aria-label={label} aria-expanded={open}
         onClick={() => setOpen(!open)}>
         <span>{value === 'all' && allowAll ? '全部門市' : selected ? storeShortName(selected.name) : '選門市'}</span>
-        {/* 全部門市不顯示總數：各門市數字加總就是總數，不重複 */}
-        {counts && value !== 'all' && <span className={`chip-badge ${(counts[value] ?? 0) === 0 ? 'zero' : ''}`}>{counts[value] ?? 0}</span>}
+        {/* 全部門市不顯示總數；單一門市也只有數量大於 0 才顯示徽章，0 不佔版面 */}
+        {counts && value !== 'all' && (counts[value] ?? 0) > 0 && <span className="chip-badge">{counts[value]}</span>}
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
@@ -256,7 +256,7 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
             {results.slice(0, 30).map(({ store: s, km, approximate }) => (
               <button key={s.id} type="button" className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
                 <span className="store-picker-item-main"><strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong><small>{s.address}</small></span>
-                {counts && <span className={`chip-badge ${(counts[s.id] ?? 0) === 0 ? 'zero' : ''}`}>{counts[s.id] ?? 0}</span>}
+                {(counts?.[s.id] ?? 0) > 0 && <span className="chip-badge">{counts?.[s.id]}</span>}
               </button>
             ))}
             {results.length === 0 && <p className="muted store-picker-empty">找不到門市，換個關鍵字試試。</p>}
@@ -395,16 +395,16 @@ export const StatTiles = memo(function StatTiles({ tiles, cols }: {
 });
 
 /** 本月惜食成果摘要：只放總覽入口，詳細數字統一在數據報表看，不再開重複彈窗。 */
-export const SustainabilityCard = memo(function SustainabilityCard({ stats, onViewReport }: {
-  stats: PlatformStats | null;
+export const SustainabilityCard = memo(function SustainabilityCard({ stats, storeName, onViewReport }: {
+  stats: PlatformStats;
+  storeName: string;
   onViewReport: () => void;
 }) {
-  const trees = stats ? stats.month_co2_kg / CO2_PER_TREE_YEAR : 0;
-  if (!stats) return null;
+  const trees = stats.month_co2_kg / CO2_PER_TREE_YEAR;
   return (
     <section className="card sustain-card">
       <div className="sustain-head">
-        <h2>本月惜食成果（全部分店）</h2>
+        <h2>本月惜食成果・{storeName}</h2>
         <button type="button" className="report-btn" onClick={onViewReport}><DocIcon />查看報表</button>
       </div>
       <div className="sustain">
