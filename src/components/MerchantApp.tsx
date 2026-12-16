@@ -343,6 +343,7 @@ export default function MerchantApp() {
       || isEndedUnsold(x, storeById[x.store_id]))), [products, storeById, currentStoreId]);
   const bellScrapDone = useMemo(() => products.filter((x) => x.store_id === currentStoreId
     && x.disposal_status && (x.disposal_qty ?? 0) > 0 && x.disposed_at
+    && new Date(x.disposed_at).getTime() <= Date.now() + 5 * 60000
     && taipeiDateStr(new Date(x.disposed_at)) === today), [products, currentStoreId, today]);
   const bellScrapDoneQty = bellScrapDone.reduce((n, x) => n + (x.disposal_qty ?? 0), 0);
   const bellScrapDoneCost = bellScrapDone.reduce((n, x) => n + (x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0)), 0);
@@ -359,7 +360,7 @@ export default function MerchantApp() {
     const result: PlatformStats = {
       month_portions: 0, month_food_kg: 0, month_co2_kg: 0, total_portions: 0,
     };
-    for (const order of orders) {
+  for (const order of orders) {
       if (order.store_id !== currentStoreId || order.status === 'cancelled') continue;
       const isMonth = orderTaipeiDate(order).startsWith(ym);
       for (const item of order.order_items ?? []) {
@@ -2039,14 +2040,14 @@ interface ReportStoreAgg {
   monthCompleted: number; monthValid: number; totalCompleted: number; totalValid: number;
   todayHotQty: Map<string, number>; monthHotQty: Map<string, number>; totalHotQty: Map<string, number>;
   categoryTotals: Map<string, { qty: number; foodKg: number; co2Kg: number }>;
-  leftover: Product[];
-  leftoverByPeriod: Record<ReportPeriod, Product[]>;
+  leftoverByPeriod: Record<ReportPeriod, Map<string, AdviceItemAgg>>;
   scrapRows: ScrapRow[];
   scrapRowsToday: ScrapRow[];
   scrapRowsAll: ScrapRow[];
   trendByDate: Map<string, { listed: number; sold: number }>;
 }
 type ReportPeriod = 'today' | 'month' | 'total';
+interface AdviceItemAgg { name: string; category: string; storeId: string; stock: number; sold: number }
 interface CategoryAdviceRow {
   name: string; stock: number; sold: number; reduce: number;
   advice: string; tone: 'cut' | 'keep';
@@ -2132,10 +2133,10 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     todayWasteKg: 0, totalWasteKg: 0,
     daily7Listed: 0, daily7Sold: 0,
     range7: emptyRangeAgg(), range30: emptyRangeAgg(),
-    stockByCategory: new Map(), soldByCategory: new Map(), leftover: [],
+    stockByCategory: new Map(), soldByCategory: new Map(),
     stockByCategoryByPeriod: { today: new Map(), month: new Map(), total: new Map() },
     soldByCategoryByPeriod: { today: new Map(), month: new Map(), total: new Map() },
-    leftoverByPeriod: { today: [], month: [], total: [] },
+    leftoverByPeriod: { today: new Map(), month: new Map(), total: new Map() },
     todayOrderCount: 0, todayOrderTotal: 0,
     monthOrderCount: 0, monthOrderTotal: 0, totalOrderCount: 0, totalOrderTotal: 0,
     todayCompleted: 0, todayValid: 0, monthCompleted: 0, monthValid: 0, totalCompleted: 0, totalValid: 0,
@@ -2153,6 +2154,40 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       perStore.set(id, agg);
     }
     return agg;
+  };
+
+  // 進貨調整與上方收入／報廢同一口徑：已賣來自訂單明細，剩下來自報廢份數＋目前未處置庫存。
+  // 不能只看目前上架商品，否則商品下架／報廢後本月會全部變 0。
+  const addAdvice = (
+    agg: ReportStoreAgg, periods: ReportPeriod[], storeId: string,
+    name: string, category: string, stockDelta: number, soldDelta: number,
+  ) => {
+    if (!CATEGORIES.includes(category as typeof CATEGORIES[number])) return;
+    const cleanName = name.trim() || '未命名商品';
+    for (const target of [all, agg]) {
+      for (const period of periods) {
+        if (stockDelta) {
+          const map = target.stockByCategoryByPeriod[period];
+          map.set(category, (map.get(category) ?? 0) + stockDelta);
+        }
+        if (soldDelta) {
+          const map = target.soldByCategoryByPeriod[period];
+          map.set(category, (map.get(category) ?? 0) + soldDelta);
+        }
+        const items = target.leftoverByPeriod[period];
+        const key = `${storeId}\u0000${cleanName}\u0000${category}`;
+        const row = items.get(key) ?? { name: cleanName, category, storeId, stock: 0, sold: 0 };
+        row.stock += stockDelta;
+        row.sold += soldDelta;
+        items.set(key, row);
+      }
+    }
+  };
+  const periodsForDate = (date: string): ReportPeriod[] => {
+    const periods: ReportPeriod[] = ['total'];
+    if (date.startsWith(ym)) periods.push('month');
+    if (date === today) periods.push('today');
+    return periods;
   };
 
   for (const order of orders) {
@@ -2183,6 +2218,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       }
     }
     for (const item of order.order_items ?? []) {
+      addAdvice(agg, periodsForDate(date), order.store_id, item.name_snapshot, item.category_snapshot, 0, item.qty);
       const coef = COEFFICIENTS[item.category_snapshot] ?? DEFAULT_COEF;
       const foodKg = coef.foodKg * item.qty;
       const co2Kg = coef.co2Kg * item.qty;
@@ -2237,7 +2273,10 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     agg.active = true;
     // 報廢三種處理都計成本；今日／本月／累計用同一批記錄切期間。
     const disposalMethod = normalizeDisposalMethod(prod.disposal_status);
-    if (disposalMethod && (prod.disposal_qty ?? 0) > 0 && prod.disposed_at) {
+    // 未來時間的報廢紀錄還沒發生，不計入今日／本月／累計（容許 5 分鐘時鐘誤差）。
+    const disposedInFuture = !!prod.disposed_at
+      && new Date(prod.disposed_at).getTime() > Date.now() + 5 * 60000;
+    if (disposalMethod && (prod.disposal_qty ?? 0) > 0 && prod.disposed_at && !disposedInFuture) {
       const qty = prod.disposal_qty ?? 0;
       const cost = prod.disposal_cost ?? prod.original_price * qty;
       const coef = COEFFICIENTS[prod.category] ?? DEFAULT_COEF;
@@ -2248,6 +2287,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
         qty, unit: '份', disposedAt: prod.disposed_at, method: disposalMethod,
         reason: prod.disposal_reason?.trim() || '未填原因（舊紀錄）', cost,
       };
+      addAdvice(agg, periodsForDate(disposedDate), prod.store_id, prod.name, prod.category, qty, 0);
       for (const target of [all, agg]) {
         target.totalScrap += qty;
         target.totalScrapCost += cost;
@@ -2274,26 +2314,14 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
         }
       }
     }
-    if (!prod.is_on_shelf || prod.category === '咖啡飲品' || disposalMethod) continue;
-    // 最常剩下／進貨調整跟著報表期間：以販售日（保存期限日，無則上架日）分今日／本月／累計。
-    const saleDate = taipeiDateStr(new Date(prod.expires_at ?? prod.created_at));
-    const periods: ReportPeriod[] = ['total'];
-    if (saleDate.startsWith(ym)) periods.push('month');
-    if (saleDate === today) periods.push('today');
+    if (prod.category === '咖啡飲品' || disposalMethod || prod.stock <= 0) continue;
+    // 目前還沒處置的庫存也算剩下；不論已自動下架或仍販售中。
+    // 它是「現在」的剩餘量，所以今日／本月／累計都看得到；已賣則只用訂單明細，避免重複計算 sold_count。
     for (const target of [all, agg]) {
       target.stockByCategory.set(prod.category,
         (target.stockByCategory.get(prod.category) ?? 0) + prod.stock);
-      target.soldByCategory.set(prod.category,
-        (target.soldByCategory.get(prod.category) ?? 0) + prod.sold_count);
-      if (prod.stock > 0) target.leftover.push(prod);
-      for (const period of periods) {
-        const stockMap = target.stockByCategoryByPeriod[period];
-        const soldMap = target.soldByCategoryByPeriod[period];
-        stockMap.set(prod.category, (stockMap.get(prod.category) ?? 0) + prod.stock);
-        soldMap.set(prod.category, (soldMap.get(prod.category) ?? 0) + prod.sold_count);
-        if (prod.stock > 0) target.leftoverByPeriod[period].push(prod);
-      }
     }
+    addAdvice(agg, ['today', 'month', 'total'], prod.store_id, prod.name, prod.category, prod.stock, 0);
   }
 
   for (const target of [all, ...perStore.values()]) {
@@ -2413,7 +2441,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       name: string; category: string; stock: number; sold: number;
       storeIds: Set<string>; storeNames: Set<string>;
     }>();
-    for (const product of getAgg(filter).leftoverByPeriod[period]) {
+    for (const product of getAgg(filter).leftoverByPeriod[period].values()) {
       const name = product.name.trim();
       const key = `${name}\u0000${product.category}`;
       let row = grouped.get(key);
@@ -2422,12 +2450,13 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
         grouped.set(key, row);
       }
       row.stock += product.stock;
-      row.sold += product.sold_count;
-      row.storeIds.add(product.store_id);
-      const storeName = storeShortName(storeNameById.get(product.store_id));
+      row.sold += product.sold;
+      row.storeIds.add(product.storeId);
+      const storeName = storeShortName(storeNameById.get(product.storeId));
       if (storeName) row.storeNames.add(storeName);
     }
     const rows = [...grouped.entries()]
+      .filter(([, row]) => row.stock > 0)
       .map(([key, row]) => ({
         key, name: row.name, category: row.category,
         stock: row.stock, sold: row.sold,
@@ -2723,8 +2752,10 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
 
 type ScrapSort = 'date' | 'qty' | 'cost' | 'store' | 'item';
 /** 報廢明細：門市／品項／日期時間／原因篩選；顯示門市、品項、日期時間、單位、原因、成本。 */
-const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '本月', initialMethod = 'all', onClose }: {
-  rows: ScrapRow[]; storeLabel: string; periodLabel?: string;
+const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '本月', period = 'month', fixedStoreName, initialMethod = 'all', onClose }: {
+  rows: ScrapRow[]; storeLabel: string; periodLabel?: string; period?: ReportPeriod;
+  /** 隨目前門市（或排行點入的單一門市）時不顯示門市篩選；全部分店範圍才顯示分店篩選。 */
+  fixedStoreName?: string;
   initialMethod?: 'all' | DisposalMethod; onClose: () => void;
 }) {
   const [storeId, setStoreId] = useState('all');
@@ -2754,15 +2785,21 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
   }, [rows]);
   const reasonOptions = useMemo(() => [...new Set(rows.map((r) => r.reason))]
     .sort((a, b) => a.localeCompare(b, 'zh-Hant')), [rows]);
+  // 日期時間篩選跟著期間走：今日明細不給選其他日期（直接拿掉欄位），
+  // 本月只能選本月內、累計也不能選未來，避免標題與篩選互相矛盾。
+  const nowTaipeiLocal = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16);
+  const monthStartLocal = `${taipeiDateStr().slice(0, 7)}-01T00:00`;
   const filtered = useMemo(() => {
     const q = itemQuery.trim().toLowerCase();
+    const parseTaipei = (v: string) => new Date(`${v}:00+08:00`).getTime();
     return rows
-      .filter((row) => storeId === 'all' || row.storeId === storeId)
+      .filter((row) => fixedStoreName || storeId === 'all' || row.storeId === storeId)
       .filter((row) => !q || `${row.name} ${row.category}`.toLowerCase().includes(q))
       .filter((row) => {
+        if (period === 'today') return true;
         const at = new Date(row.disposedAt).getTime();
-        return (!fromDate || at >= new Date(fromDate).getTime())
-          && (!toDate || at <= new Date(toDate).getTime());
+        return (!fromDate || at >= parseTaipei(fromDate))
+          && (!toDate || at <= parseTaipei(toDate));
       })
       .filter((row) => reason === 'all' || row.reason === reason)
       .filter((row) => method === 'all' || row.method === method)
@@ -2773,13 +2810,27 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
         : sort === 'item' ? a.name.localeCompare(b.name, 'zh-Hant')
           || b.disposedAt.localeCompare(a.disposedAt)
         : b.disposedAt.localeCompare(a.disposedAt) || b.qty - a.qty);
-  }, [rows, storeId, itemQuery, fromDate, toDate, reason, method, sort]);
+  }, [rows, fixedStoreName, storeId, itemQuery, period, fromDate, toDate, reason, method, sort]);
   const totalQty = filtered.reduce((sum, row) => sum + row.qty, 0);
   const totalCost = filtered.reduce((sum, row) => sum + row.cost, 0);
+  const filteredExceptMethod = useMemo(() => {
+    const q = itemQuery.trim().toLowerCase();
+    const parseTaipei = (v: string) => new Date(`${v}:00+08:00`).getTime();
+    return rows
+      .filter((row) => fixedStoreName || storeId === 'all' || row.storeId === storeId)
+      .filter((row) => !q || `${row.name} ${row.category}`.toLowerCase().includes(q))
+      .filter((row) => {
+        if (period === 'today') return true;
+        const at = new Date(row.disposedAt).getTime();
+        return (!fromDate || at >= parseTaipei(fromDate))
+          && (!toDate || at <= parseTaipei(toDate));
+      })
+      .filter((row) => reason === 'all' || row.reason === reason);
+  }, [rows, fixedStoreName, storeId, itemQuery, period, fromDate, toDate, reason]);
   const byMethod = DISPOSAL_OPTIONS.map((o) => ({
     ...o,
-    qty: filtered.filter((r) => r.method === o.value).reduce((sum, r) => sum + r.qty, 0),
-    cost: filtered.filter((r) => r.method === o.value).reduce((sum, r) => sum + r.cost, 0),
+    qty: filteredExceptMethod.filter((r) => r.method === o.value).reduce((sum, r) => sum + r.qty, 0),
+    cost: filteredExceptMethod.filter((r) => r.method === o.value).reduce((sum, r) => sum + r.cost, 0),
   }));
   const maxQty = Math.max(1, ...byMethod.map((x) => x.qty));
   // 報廢最多項目：依目前篩選結果彙總同品項，一眼看哪個項目最常報廢；點列直接篩該品項。
@@ -2803,7 +2854,7 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
       .slice(0, 3);
   }, [filtered]);
   const maxTopQty = Math.max(1, ...topItems.map((x) => x.qty));
-  const hasFilter = storeId !== 'all' || itemQuery || fromDate || toDate || reason !== 'all' || method !== 'all';
+  const hasFilter = (!fixedStoreName && storeId !== 'all') || itemQuery || fromDate || toDate || reason !== 'all' || method !== 'all';
   const clearFilters = () => {
     setStoreId('all'); setItemQuery(''); setFromDate(''); setToDate('');
     setReason('all'); setMethod('all');
@@ -2814,7 +2865,9 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
         aria-label={`${periodLabel}報廢明細`} onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>🗑 {periodLabel}報廢明細</h2>
-        <p className="muted">{storeLabel}・篩選後 {filtered.length} 筆・{totalQty} 份・成本 {nt(totalCost)}</p>
+        <p className="muted">{!fixedStoreName && storeId !== 'all'
+          ? storeOptions.find(([id]) => id === storeId)?.[1] ?? storeLabel
+          : storeLabel}・篩選後 {filtered.length} 筆・{totalQty} 份・成本 {nt(totalCost)}</p>
         <div className="scrap-method-bars" aria-label="報廢處理方式統計">
           {byMethod.map((x) => (
             <button key={x.value} type="button" aria-pressed={method === x.value}
@@ -2843,32 +2896,36 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
           </section>
         )}
         <div className="scrap-filter-grid" aria-label="報廢明細篩選">
-          <label>門市
-            <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
-              <option value="all">全部門市</option>
-              {storeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
+          {/* 目前門市（或排行點入單一門市）不顯示門市篩選，標題已寫明；
+              只有全部分店範圍才加分店篩選。 */}
+          {!fixedStoreName && (
+            <label>門市
+              <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+                <option value="all">全部門市</option>
+                {storeOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          )}
           <label>品項
             <input placeholder="搜尋品項…" value={itemQuery}
               onChange={(e) => setItemQuery(e.target.value)} />
           </label>
-          <label>開始日期時間
-            <input type="datetime-local" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-          </label>
-          <label>結束日期時間
-            <input type="datetime-local" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-          </label>
+          {period !== 'today' && (<>
+            <label>開始日期時間
+              <input type="datetime-local" value={fromDate}
+                min={period === 'month' ? monthStartLocal : undefined} max={nowTaipeiLocal}
+                onChange={(e) => setFromDate(e.target.value)} />
+            </label>
+            <label>結束日期時間
+              <input type="datetime-local" value={toDate}
+                min={period === 'month' ? monthStartLocal : undefined} max={nowTaipeiLocal}
+                onChange={(e) => setToDate(e.target.value)} />
+            </label>
+          </>)}
           <label>原因
             <select value={reason} onChange={(e) => setReason(e.target.value)}>
               <option value="all">全部原因</option>
               {reasonOptions.map((r) => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </label>
-          <label>處理方式
-            <select value={method} onChange={(e) => setMethod(e.target.value as 'all' | DisposalMethod)}>
-              <option value="all">全部處理方式</option>
-              {DISPOSAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.icon} {o.label}</option>)}
             </select>
           </label>
           <label>排序
@@ -3004,7 +3061,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   const adviceStore = storeFilter;
   const adviceStoreLabel = storeLabel;
   // 今日／本月／累計共用同一組核心項目與定義，切期間直接比較，不再各看各的雜項。
-  const [period, setPeriod] = useState<ReportPeriod>('month');
+  const [period, setPeriod] = useState<ReportPeriod>('today');
   const periodLabel = period === 'today' ? '今日' : period === 'month' ? '本月' : '累計';
   const periodMetrics = period === 'today' ? {
     listed: agg.todayListed, sold: agg.todaySold, scrap: agg.todayScrap,
@@ -3035,6 +3092,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   const rescueRate = periodMetrics.listed ? (periodMetrics.sold / periodMetrics.listed) * 100 : 0;
   const scrapRate = periodMetrics.listed ? (periodMetrics.scrap / periodMetrics.listed) * 100 : 0;
   const consumerSaved = Math.max(0, ops.original - ops.promo);
+  const netRevenue = ops.promo - periodMetrics.scrapCost;
   const hotEntry = [...ops.hot.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'))[0];
   const trees = periodMetrics.impact.co2Kg / CO2_PER_TREE_YEAR;
   const disposalTotal = DISPOSAL_OPTIONS.reduce((sum, o) => sum + periodMetrics.scrapByMethod[o.value].qty, 0);
@@ -3118,11 +3176,11 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                   </div></div>
         <div className="boss-kpis ops-kpis restored-ops">
           <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} <small>筆</small></strong><small>{periodLabel}</small></div>
-          <div className="boss-kpi"><span>原價總值</span><strong>{nt(ops.original)}</strong><small>賣出商品原價</small></div>
-          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>惜食價賣出</small></div>
-          <div className="boss-kpi"><span>消費者省下</span><strong>{nt(consumerSaved)}</strong><small>原價－促銷收入</small></div>
-          <button type="button" className="boss-kpi clickable" onClick={() => openScrap()} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
-          <div className="boss-kpi"><span>收入－報廢成本</span><strong>{nt(ops.promo - periodMetrics.scrapCost)}</strong><small>{periodLabel}</small></div>
+          <div className="boss-kpi"><span>原價總值</span><strong className={ops.original < 0 ? 'money-negative' : undefined}>{nt(ops.original)}</strong><small>賣出商品原價</small></div>
+          <div className="boss-kpi money"><span>促銷收入</span><strong className={ops.promo < 0 ? 'money-negative' : undefined}>{nt(ops.promo)}</strong><small>惜食價賣出</small></div>
+          <div className="boss-kpi"><span>消費者省下</span><strong className={consumerSaved < 0 ? 'money-negative' : undefined}>{nt(consumerSaved)}</strong><small>原價－促銷收入</small></div>
+          <button type="button" className="boss-kpi clickable" onClick={() => openScrap()} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong className={periodMetrics.scrapCost < 0 ? 'money-negative' : undefined}>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
+          <div className={`boss-kpi${netRevenue < 0 ? ' is-negative' : ''}`}><span>收入－報廢成本</span><strong className={netRevenue < 0 ? 'money-negative' : undefined}>{nt(netRevenue)}</strong><small>{periodLabel}</small></div>
           <div className="boss-kpi"><span>取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
           <div className="boss-kpi hot-kpi"><span>賣最多</span><strong>{hotEntry?.[0] ?? '—'}</strong><small>{hotEntry ? `賣出 ${hotEntry[1]} 份` : '尚無訂單'}</small></div>
         </div>
@@ -3157,7 +3215,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
             <h4>📦 最常剩下・進貨調整</h4>
             <p className="muted boss-rank-note">{periodLabel}・{adviceStore === 'all'
               ? '全部分店彙總・點分類看商品明細'
-              : `${adviceStoreLabel}・點分類看商品明細`}</p>
+              : `${adviceStoreLabel}・點分類看商品明細`}・剩下含報廢與目前庫存</p>
           </div>
           {leftoverAll.length > 0 && (
             <button type="button" className="report-view-all" onClick={() => setOpenList('leftover')}>
@@ -3174,7 +3232,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                 <button type="button" className="report-row advice-category-btn"
                   aria-expanded={expanded}
                   onClick={() => setOpenAdviceCategory(expanded ? null : row.name)}>
-                  <span>{row.name}・還剩 {row.stock} 份・已賣 {row.sold} 份</span>
+                  <span>{row.name}・剩下 {row.stock} 份・已賣 {row.sold} 份</span>
                   <span className="advice-category-end">
                     <span className={`advice-pill ${row.tone}`}>{row.advice}</span>
                     <span className="advice-chevron" aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
@@ -3192,7 +3250,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                             <span className="boss-rank-art advice-detail-art"><ProductIllustration category={item.category} name={item.name} /></span>
                             <span className="advice-detail-main">
                               <strong>{item.name}</strong>
-                              <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}還剩 {item.stock} 份・已賣 {item.sold} 份</small>
+                              <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}剩下 {item.stock} 份・已賣 {item.sold} 份</small>
                             </span>
                             <span className={`advice-pill ${keep ? 'keep' : 'cut'}`}>
                               {keep ? '維持進貨' : `下次少進約 ${item.reduce} 份`}
@@ -3209,13 +3267,14 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
       </section>
       {openList === 'stores' && <StoreRankingModal rows={rankingAll} onClose={() => setOpenList(null)} />}
       {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
-      {openList === 'scrap' && <ScrapModal key={scrapMethodFilter} rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} initialMethod={scrapMethodFilter} onClose={() => setOpenList(null)} />}
+      {openList === 'scrap' && <ScrapModal key={`${period}-${scrapMethodFilter}`} rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} period={period} fixedStoreName={scope === 'current' ? currentStoreName : undefined} initialMethod={scrapMethodFilter} onClose={() => setOpenList(null)} />}
       {openList === 'scrapRank' && !scrapStore && (
         <ScrapRankingModal rows={scrapRankingAll} onClose={() => setOpenList(null)}
           onSelect={(row) => setScrapStore(row)} />
       )}
       {scrapStore && (
-        <ScrapModal rows={scrapStore.rows} periodLabel="本月"
+        <ScrapModal rows={scrapStore.rows} periodLabel="本月" period="month"
+          fixedStoreName={scrapStore.name}
           storeLabel={`${scrapStore.name}・報廢率 ${oneDecimal(scrapStore.scrapRate)}%`}
           onClose={() => setScrapStore(null)} />
       )}
