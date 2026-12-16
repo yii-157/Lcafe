@@ -2016,7 +2016,7 @@ interface ReportRangeAgg {
 interface ReportStoreAgg {
   id: string; name: string; active: boolean;
   impact: ReportImpact; monthImpact: ReportImpact; todayImpact: ReportImpact;
-  monthOriginal: number; monthPromo: number; todayPromo: number; totalPromo: number; scrapLoss: number;
+  todayOriginal: number; monthOriginal: number; totalOriginal: number; monthPromo: number; todayPromo: number; totalPromo: number;
   monthListed: number; monthSold: number;
   todayListed: number; todaySold: number;
   totalListed: number; totalSold: number;
@@ -2031,11 +2031,16 @@ interface ReportStoreAgg {
   range7: ReportRangeAgg; range30: ReportRangeAgg;
   stockByCategory: Map<string, number>;
   soldByCategory: Map<string, number>;
-  todayOrderCount: number; todayOrderTotal: number; todaySaved: number;
-  completedOrders: number; validOrders: number;
+  stockByCategoryByPeriod: Record<ReportPeriod, Map<string, number>>;
+  soldByCategoryByPeriod: Record<ReportPeriod, Map<string, number>>;
+  todayOrderCount: number; todayOrderTotal: number;
+  monthOrderCount: number; monthOrderTotal: number; totalOrderCount: number; totalOrderTotal: number;
+  todayCompleted: number; todayValid: number;
+  monthCompleted: number; monthValid: number; totalCompleted: number; totalValid: number;
+  todayHotQty: Map<string, number>; monthHotQty: Map<string, number>; totalHotQty: Map<string, number>;
   categoryTotals: Map<string, { qty: number; foodKg: number; co2Kg: number }>;
-  hotProduct: Product | null;
   leftover: Product[];
+  leftoverByPeriod: Record<ReportPeriod, Product[]>;
   scrapRows: ScrapRow[];
   scrapRowsToday: ScrapRow[];
   scrapRowsAll: ScrapRow[];
@@ -2115,7 +2120,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
   const makeAgg = (id: string, name: string): ReportStoreAgg => ({
     id, name, active: id === 'all',
     impact: emptyImpact(), monthImpact: emptyImpact(), todayImpact: emptyImpact(),
-    monthOriginal: 0, monthPromo: 0, todayPromo: 0, totalPromo: 0, scrapLoss: 0,
+    todayOriginal: 0, monthOriginal: 0, totalOriginal: 0, monthPromo: 0, todayPromo: 0, totalPromo: 0,
     monthListed: 0, monthSold: 0, todayListed: 0, todaySold: 0,
     totalListed: 0, totalSold: 0,
     monthScrap: 0, todayScrap: 0, totalScrap: 0,
@@ -2128,10 +2133,14 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     daily7Listed: 0, daily7Sold: 0,
     range7: emptyRangeAgg(), range30: emptyRangeAgg(),
     stockByCategory: new Map(), soldByCategory: new Map(), leftover: [],
-    todayOrderCount: 0, todayOrderTotal: 0, todaySaved: 0,
-    completedOrders: 0, validOrders: 0,
+    stockByCategoryByPeriod: { today: new Map(), month: new Map(), total: new Map() },
+    soldByCategoryByPeriod: { today: new Map(), month: new Map(), total: new Map() },
+    leftoverByPeriod: { today: [], month: [], total: [] },
+    todayOrderCount: 0, todayOrderTotal: 0,
+    monthOrderCount: 0, monthOrderTotal: 0, totalOrderCount: 0, totalOrderTotal: 0,
+    todayCompleted: 0, todayValid: 0, monthCompleted: 0, monthValid: 0, totalCompleted: 0, totalValid: 0,
+    todayHotQty: new Map(), monthHotQty: new Map(), totalHotQty: new Map(),
     categoryTotals: new Map(CATEGORIES.map((c) => [c, { qty: 0, foodKg: 0, co2Kg: 0 }])),
-    hotProduct: null,
     scrapRows: [], scrapRowsToday: [], scrapRowsAll: [], trendByDate: new Map(),
   });
   const all = makeAgg('all', '全部分店');
@@ -2154,22 +2163,35 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     const in30 = date >= start30;
     const agg = getAgg(order.store_id);
     agg.active = true;
-    for (const target of [all, agg]) {
-      if (order.status === 'completed') target.completedOrders += 1;
-    }
     if (order.status === 'cancelled') continue;
     for (const target of [all, agg]) {
-      target.validOrders += 1;
+      target.totalValid += 1;
+      if (order.status === 'completed') target.totalCompleted += 1;
+      target.totalOrderCount += 1;
+      target.totalOrderTotal += order.total;
       if (isToday) {
+        target.todayValid += 1;
+        if (order.status === 'completed') target.todayCompleted += 1;
         target.todayOrderCount += 1;
         target.todayOrderTotal += order.total;
+      }
+      if (isMonth) {
+        target.monthValid += 1;
+        if (order.status === 'completed') target.monthCompleted += 1;
+        target.monthOrderCount += 1;
+        target.monthOrderTotal += order.total;
       }
     }
     for (const item of order.order_items ?? []) {
       const coef = COEFFICIENTS[item.category_snapshot] ?? DEFAULT_COEF;
       const foodKg = coef.foodKg * item.qty;
       const co2Kg = coef.co2Kg * item.qty;
+      const prod = productById.get(item.product_id ?? '');
+      const original = (prod?.original_price ?? item.price) * item.qty;
       for (const target of [all, agg]) {
+        target.totalOriginal += original;
+        target.totalHotQty.set(item.name_snapshot,
+          (target.totalHotQty.get(item.name_snapshot) ?? 0) + item.qty);
         target.impact.portions += item.qty;
         target.impact.foodKg += foodKg;
         target.impact.co2Kg += co2Kg;
@@ -2179,14 +2201,18 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
           target.todayImpact.foodKg += foodKg;
           target.todayImpact.co2Kg += co2Kg;
           target.todayPromo += item.price * item.qty;
+          target.todayOriginal += original;
+          target.todayHotQty.set(item.name_snapshot,
+            (target.todayHotQty.get(item.name_snapshot) ?? 0) + item.qty);
         }
         if (isMonth) {
           target.monthImpact.portions += item.qty;
           target.monthImpact.foodKg += foodKg;
           target.monthImpact.co2Kg += co2Kg;
-          const prod = productById.get(item.product_id ?? '');
-          target.monthOriginal += (prod?.original_price ?? item.price) * item.qty;
+          target.monthOriginal += original;
           target.monthPromo += item.price * item.qty;
+          target.monthHotQty.set(item.name_snapshot,
+            (target.monthHotQty.get(item.name_snapshot) ?? 0) + item.qty);
         }
         if (in7) {
           target.range7.categorySold.set(item.category_snapshot,
@@ -2202,10 +2228,6 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
           ?? { qty: 0, foodKg: 0, co2Kg: 0 };
         cat.qty += item.qty; cat.foodKg += foodKg; cat.co2Kg += co2Kg;
         target.categoryTotals.set(item.category_snapshot, cat);
-        if (isToday) {
-          const prod = productById.get(item.product_id ?? '');
-          if (prod) target.todaySaved += (prod.original_price - item.price) * item.qty;
-        }
       }
     }
   }
@@ -2213,11 +2235,6 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
   for (const prod of products) {
     const agg = getAgg(prod.store_id);
     agg.active = true;
-    for (const target of [all, agg]) {
-      if (!target.hotProduct || prod.sold_count > target.hotProduct.sold_count) {
-        target.hotProduct = prod;
-      }
-    }
     // 報廢三種處理都計成本；今日／本月／累計用同一批記錄切期間。
     const disposalMethod = normalizeDisposalMethod(prod.disposal_status);
     if (disposalMethod && (prod.disposal_qty ?? 0) > 0 && prod.disposed_at) {
@@ -2258,13 +2275,24 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       }
     }
     if (!prod.is_on_shelf || prod.category === '咖啡飲品' || disposalMethod) continue;
+    // 最常剩下／進貨調整跟著報表期間：以販售日（保存期限日，無則上架日）分今日／本月／累計。
+    const saleDate = taipeiDateStr(new Date(prod.expires_at ?? prod.created_at));
+    const periods: ReportPeriod[] = ['total'];
+    if (saleDate.startsWith(ym)) periods.push('month');
+    if (saleDate === today) periods.push('today');
     for (const target of [all, agg]) {
-      target.scrapLoss += prod.original_price * prod.stock;
       target.stockByCategory.set(prod.category,
         (target.stockByCategory.get(prod.category) ?? 0) + prod.stock);
       target.soldByCategory.set(prod.category,
         (target.soldByCategory.get(prod.category) ?? 0) + prod.sold_count);
       if (prod.stock > 0) target.leftover.push(prod);
+      for (const period of periods) {
+        const stockMap = target.stockByCategoryByPeriod[period];
+        const soldMap = target.soldByCategoryByPeriod[period];
+        stockMap.set(prod.category, (stockMap.get(prod.category) ?? 0) + prod.stock);
+        soldMap.set(prod.category, (soldMap.get(prod.category) ?? 0) + prod.sold_count);
+        if (prod.stock > 0) target.leftoverByPeriod[period].push(prod);
+      }
     }
   }
 
@@ -2377,14 +2405,15 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
   // 最常剩下・少進貨：可依單一分店看該店剩最多品項；
   // 全部分店則同品名＋同分類跨店合併成一列（同品名不再重複兩列），
   // 還剩／已賣份數加總，並標示來自幾家分店。
-  const getLeftover = (filter: 'all' | string): LeftoverRow[] => {
-    const cached = leftoverCache.get(filter);
+  const getLeftover = (filter: 'all' | string, period: ReportPeriod = 'month'): LeftoverRow[] => {
+    const cacheKey = `${filter}:${period}`;
+    const cached = leftoverCache.get(cacheKey);
     if (cached) return cached;
     const grouped = new Map<string, {
       name: string; category: string; stock: number; sold: number;
       storeIds: Set<string>; storeNames: Set<string>;
     }>();
-    for (const product of getAgg(filter).leftover) {
+    for (const product of getAgg(filter).leftoverByPeriod[period]) {
       const name = product.name.trim();
       const key = `${name}\u0000${product.category}`;
       let row = grouped.get(key);
@@ -2411,19 +2440,20 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       }))
       .sort((a, b) => b.stock - a.stock || a.sold - b.sold
         || a.name.localeCompare(b.name, 'zh-Hant'));
-    leftoverCache.set(filter, rows);
+    leftoverCache.set(cacheKey, rows);
     return rows;
   };
   const categoryAdviceCache = new Map<string, CategoryAdviceRow[]>();
   // 進貨怎麼調整：依分店差異化。選單店只看該店分類剩下／已賣；
   // 全部分店看彙總。剩下多或剩下比例高，下次少進約一半；賣得好只剩一點就維持。
-  const getCategoryAdvice = (filter: 'all' | string): CategoryAdviceRow[] => {
-    const cached = categoryAdviceCache.get(filter);
+  const getCategoryAdvice = (filter: 'all' | string, period: ReportPeriod = 'month'): CategoryAdviceRow[] => {
+    const cacheKey = `${filter}:${period}`;
+    const cached = categoryAdviceCache.get(cacheKey);
     if (cached) return cached;
     const agg = getAgg(filter);
     const rows = CATEGORIES.map((name) => {
-      const stock = agg.stockByCategory.get(name) ?? 0;
-      const sold = agg.soldByCategory.get(name) ?? 0;
+      const stock = agg.stockByCategoryByPeriod[period].get(name) ?? 0;
+      const sold = agg.soldByCategoryByPeriod[period].get(name) ?? 0;
       const leftoverPct = stock + sold > 0 ? stock / (stock + sold) : 0;
       const shouldCut = stock > 0 && !(stock <= 2 && leftoverPct <= 0.25);
       const reduce = shouldCut ? Math.max(1, Math.ceil(stock / 2)) : 0;
@@ -2434,7 +2464,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       };
     }).sort((a, b) => b.stock - a.stock || a.sold - b.sold
       || a.name.localeCompare(b.name, 'zh-Hant'));
-    categoryAdviceCache.set(filter, rows);
+    categoryAdviceCache.set(cacheKey, rows);
     return rows;
   };
 
@@ -2627,8 +2657,8 @@ const StoreRankingModal = memo(function StoreRankingModal({ rows, onClose }: {
 });
 
 type LeftoverSort = 'stock' | 'sold' | 'category' | 'name';
-const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, onClose }: {
-  rows: LeftoverRow[]; storeLabel: string; onClose: () => void;
+const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabel, onClose }: {
+  rows: LeftoverRow[]; storeLabel: string; periodLabel: string; onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<LeftoverSort>('stock');
@@ -2658,7 +2688,7 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, onClose }:
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>📦 最常剩下・少進貨</h2>
-        <p className="muted">{storeLabel}・目前還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
+        <p className="muted">{periodLabel}・{storeLabel}・還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
         <div className="report-list-tools">
           <input placeholder="搜尋品項、分類或分店…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋品項" />
           <select value={sort} onChange={(e) => setSort(e.target.value as LeftoverSort)} aria-label="品項排序">
@@ -2913,8 +2943,8 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   rankingAll: StoreRankRow[];
   storeFilter: 'all' | string;
   scope: ReportScope; setScope: (v: ReportScope) => void; currentStoreName: string;
-  getLeftover: (filter: 'all' | string) => LeftoverRow[];
-  getCategoryAdvice: (filter: 'all' | string) => CategoryAdviceRow[];
+  getLeftover: (filter: 'all' | string, period?: ReportPeriod) => LeftoverRow[];
+  getCategoryAdvice: (filter: 'all' | string, period?: ReportPeriod) => CategoryAdviceRow[];
   scrapRankingAll: ScrapRankRow[];
 }) {
   // 核心不是賣越多越好：剩食越少越好、救回率（賣出÷上架）越高越好；不設目標，只看實際數字。
@@ -2924,7 +2954,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   // 永續成果、最常剩下、進貨建議、趨勢都跟著它，不再另選一家分店造成衝突。
   const leftoverStore = storeFilter;
   const adviceStore = storeFilter;
-  const adviceRows = getCategoryAdvice(adviceStore);
   const adviceStoreLabel = storeLabel;
   // 今日／本月／累計共用同一組核心項目與定義，切期間直接比較，不再各看各的雜項。
   const [period, setPeriod] = useState<ReportPeriod>('month');
@@ -2942,7 +2971,19 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
     wasteKg: agg.totalWasteKg, impact: agg.impact, promo: agg.totalPromo,
     scrapRows: agg.scrapRowsAll, scrapCost: agg.totalScrapCost, scrapByMethod: agg.scrapByMethod,
   };
-  const leftoverAll = getLeftover(leftoverStore);
+  const adviceRows = getCategoryAdvice(adviceStore, period);
+  const ops = period === 'today' ? {
+    orders: agg.todayOrderCount, total: agg.todayOrderTotal, original: agg.todayOriginal,
+    promo: agg.todayPromo, completed: agg.todayCompleted, valid: agg.todayValid, hot: agg.todayHotQty,
+  } : period === 'month' ? {
+    orders: agg.monthOrderCount, total: agg.monthOrderTotal, original: agg.monthOriginal,
+    promo: agg.monthPromo, completed: agg.monthCompleted, valid: agg.monthValid, hot: agg.monthHotQty,
+  } : {
+    orders: agg.totalOrderCount, total: agg.totalOrderTotal, original: agg.totalOriginal,
+    promo: agg.totalPromo, completed: agg.totalCompleted, valid: agg.totalValid, hot: agg.totalHotQty,
+  };
+  const hotBest = [...ops.hot.entries()].sort((a, b) => b[1] - a[1])[0];
+  const leftoverAll = getLeftover(leftoverStore, period);
   const leftoverStoreLabel = storeLabel;
   const periodImpact = periodMetrics.impact;
   const rescueRate = periodMetrics.listed ? (periodMetrics.sold / periodMetrics.listed) * 100 : 0;
@@ -3005,7 +3046,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
         <div className="boss-kpi"><span>♻️ 減少浪費</span><strong>{oneDecimal(periodImpact.foodKg)}</strong><small>kg</small></div>
         <div className="boss-kpi"><span>🌍 減碳</span><strong>{oneDecimal(periodImpact.co2Kg)}</strong><small>kg CO₂e</small></div>
         <div className="boss-kpi"><span>🌳 等值樹木</span><strong>{oneDecimal(periodImpact.co2Kg / CO2_PER_TREE_YEAR)}</strong><small>棵</small></div>
-        <div className="boss-kpi money"><span>💰 報廢挽回</span><strong>{nt(periodMetrics.promo)}</strong><small>促銷收入</small></div>
       </div>
       <div className="disposal-summary" aria-label={`${periodLabel}報廢處理統計`}>
         {DISPOSAL_OPTIONS.map((o) => {
@@ -3022,12 +3062,26 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
       </div>
       <p className="boss-summary-note">丟掉／員工／社福都計報廢成本；依最常剩下少進貨，從源頭減少剩食。</p>
 
+      <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
+        <div className="boss-panel-head"><div>
+          <h4>💰 {periodLabel}營運・收入</h4>
+          <p className="muted boss-rank-note">{storeLabel}・跟上方同一期間</p>
+        </div></div>
+        <div className="boss-kpis">
+          <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} 筆</strong><small>{periodLabel}訂單</small></div>
+          <div className="boss-kpi"><span>原價總值</span><strong>{nt(ops.original)}</strong><small>消費者省下 {nt(Math.max(0, ops.original - ops.promo))}</small></div>
+          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>報廢成本 {nt(periodMetrics.scrapCost)}</small></div>
+          <div className="boss-kpi"><span>取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
+        </div>
+        <p className="boss-summary-note">賣最多：{hotBest ? `${hotBest[0]}・${hotBest[1]} 份` : '—'}</p>
+      </section>
+
       <div className="boss-grid single">
         <section className="boss-panel">
           <div className="boss-panel-head">
             <div>
               <h4>📦 最常剩下・少進貨</h4>
-              <p className="muted boss-rank-note">{leftoverStore === 'all'
+              <p className="muted boss-rank-note">{periodLabel}・{leftoverStore === 'all'
                 ? '全部分店彙總・同品名合併'
                 : `${leftoverStoreLabel}剩最多品項`}</p>
             </div>
@@ -3039,9 +3093,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           </div>
           <div className="boss-rank-list">
             {leftoverTop.length === 0
-              ? <p className="muted">{leftoverStore === 'all'
-                ? '目前沒有剩餘商品。'
-                : `${leftoverStoreLabel}目前沒有剩餘商品。`}</p>
+              ? <p className="muted">{periodLabel}沒有剩餘商品。</p>
               : leftoverTop.map((row) => (
                 <div key={row.key} className="boss-rank-row">
                   <span className="boss-rank-art"><ProductIllustration category={row.category} name={row.name} /></span>
@@ -3060,7 +3112,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
         <div className="boss-panel-head">
           <div>
             <h4>🧺 進貨怎麼調整</h4>
-            <p className="muted boss-rank-note">{adviceStore === 'all'
+            <p className="muted boss-rank-note">{periodLabel}・{adviceStore === 'all'
               ? '全部分店彙總・依分類剩下給建議'
               : `${adviceStoreLabel}專屬建議・只看這家店`}</p>
           </div>
@@ -3085,7 +3137,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
         換算係數（估算）：{CATEGORIES.map((c) => `${c} ${COEFFICIENTS[c].foodKg}kg／${COEFFICIENTS[c].co2Kg}kgCO₂e`).join('・')}；1 棵樹一年約吸收 12kg CO₂。
       </p>
       {openList === 'stores' && <StoreRankingModal rows={rankingAll} onClose={() => setOpenList(null)} />}
-      {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} onClose={() => setOpenList(null)} />}
+      {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
       {openList === 'scrap' && <ScrapModal rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
       {openList === 'scrapRank' && !scrapStore && (
         <ScrapRankingModal rows={scrapRankingAll} onClose={() => setOpenList(null)}
@@ -3096,59 +3148,6 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           storeLabel={`${scrapStore.name}・報廢率 ${oneDecimal(scrapStore.scrapRate)}%`}
           onClose={() => setScrapStore(null)} />
       )}
-    </section>
-  );
-});
-
-const TodayHighlights = memo(function TodayHighlights({ todayAvg, todaySaved, completed, validOrders, hot }: {
-  todayAvg: number; todaySaved: number; completed: number; validOrders: number;
-  hot: Product | null;
-}) {
-  return (
-    <>
-      <h3 className="report-sec">今日營運特色</h3>
-      <p className="muted" style={{ marginTop: -6, marginBottom: 10 }}>
-        這區只看今日營運，不列入上方今日／本月／累計永續核心比較。
-      </p>
-      <StatTiles tiles={[
-        { label: '今日每單平均', value: nt(todayAvg) },
-        { label: '今日大家省下', value: nt(todaySaved), tone: 'leaf' },
-        { label: '完成取貨比例', value: `${validOrders ? Math.round((completed / validOrders) * 100) : 0}%`, sub: `${completed} 筆完成` },
-        { label: '賣最多商品', value: hot ? hot.name : '—', sub: hot ? `賣出 ${hot.sold_count} 份` : undefined, tone: 'sun' },
-      ]} />
-    </>
-  );
-});
-
-const RevenueSection = memo(function RevenueSection({ agg }: { agg: ReportStoreAgg }) {
-  const customerSaved = Math.max(0, agg.monthOriginal - agg.monthPromo);
-  const revenueMax = Math.max(1, agg.scrapLoss, agg.monthPromo);
-  return (
-    <section className="card" style={{ marginTop: 16 }}>
-      <h3>剩食銷售收入（本月）</h3>
-      <StatTiles tiles={[
-        { label: '原價總值', value: nt(agg.monthOriginal), sub: '賣出商品原價' },
-        { label: '促銷收入', value: nt(agg.monthPromo), sub: '惜食價賣出', tone: 'leaf' },
-        { label: '報廢會損失', value: nt(agg.scrapLoss), sub: '目前還剩×原價', tone: 'sun' },
-        { label: '促銷挽回', value: nt(agg.monthPromo), sub: `消費者共省 ${nt(customerSaved)}`, tone: 'leaf' },
-      ]} />
-      <div className="revenue-bars">
-        <div className="cat-bar-row">
-          <span className="cat-bar-name">報廢損失</span>
-          <span className="cat-bar-track">
-            <span className="cat-bar-fill" style={{ width: `${(agg.scrapLoss / revenueMax) * 100}%`, background: '#c96f4a' }} />
-          </span>
-          <span className="cat-bar-num">{nt(agg.scrapLoss)}</span>
-        </div>
-        <div className="cat-bar-row">
-          <span className="cat-bar-name">促銷挽回</span>
-          <span className="cat-bar-track">
-            <span className="cat-bar-fill" style={{ width: `${(agg.monthPromo / revenueMax) * 100}%`, background: '#5b7a4e' }} />
-          </span>
-          <span className="cat-bar-num">{nt(agg.monthPromo)}</span>
-        </div>
-      </div>
-      <p className="muted" style={{ marginTop: 10 }}>不促銷、直接報廢收入是 0；惜食促銷把損失變收入，也幫消費者省錢（估算）。</p>
     </section>
   );
 });
@@ -3204,15 +3203,6 @@ function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, 
         getCategoryAdvice={report.getCategoryAdvice}
         scrapRankingAll={report.scrapRankingAll}
       />
-      <TodayHighlights
-        todayAvg={agg.todayOrderCount ? Math.round(agg.todayOrderTotal / agg.todayOrderCount) : 0}
-        todaySaved={agg.todaySaved}
-        completed={agg.completedOrders} validOrders={agg.validOrders}
-        hot={agg.hotProduct}
-      />
-      <DeferredReportSection minHeight={360}>
-        <RevenueSection agg={agg} />
-      </DeferredReportSection>
       <DeferredReportSection minHeight={620}>
         <RangeSurplusReport storeLabel={storeLabel}
           data={report.getRange(storeFilter)}
