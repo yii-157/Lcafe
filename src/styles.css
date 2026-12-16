@@ -3195,34 +3195,71 @@ input,select,textarea{font-size:16px}
 .boss-kpis.ops-kpis .boss-kpi.is-negative{background:#fbe3dd;border-color:rgba(192,57,43,.45)}
 .boss-kpis.ops-kpis .boss-kpi.is-negative>span,.boss-kpis.ops-kpis .boss-kpi.is-negative small{color:#8a2f23}
 
-/* 報表卡片整體平衡對稱：指標卡內容置中、左右留白一致；清單列維持左資訊／右結果 */
+/* 報表閱讀層級：區塊標題與指標名稱靠左，主要數據置中；清單列維持左資訊／右結果 */
+.boss-dashboard .boss-head>div,
+.boss-dashboard .boss-panel-head>div,
+.range-surplus-card .trend-title-row,
+.range-summary{text-align:left}
+.boss-dashboard .boss-head h3,
+.boss-dashboard .boss-head p,
+.boss-dashboard .boss-panel-head h4,
+.boss-dashboard .boss-panel-head p,
+.boss-dashboard .coef-details,
+.range-summary h4{text-align:left}
+.boss-dashboard .boss-summary-note{text-align:left}
 .boss-dashboard .boss-kpis,
 .boss-dashboard .disposal-strip,
 .boss-dashboard .sdg-strip,
 .range-summary-strip{align-items:stretch}
 .boss-dashboard .boss-kpi,
-.boss-dashboard button.boss-kpi.clickable{align-items:center;justify-content:center;text-align:center;padding-left:15px;padding-right:15px}
-.boss-dashboard .boss-kpi>span,
-.boss-dashboard .boss-kpi>small{width:100%;text-align:center}
-.boss-dashboard .boss-kpi>span{display:flex;align-items:center;justify-content:center;gap:5px}
-.boss-dashboard .boss-kpi>strong{display:flex;align-items:baseline;justify-content:center;gap:6px;width:100%;min-width:0;text-align:center;overflow-wrap:anywhere}
-.boss-dashboard .boss-summary-note{text-align:center}
-.boss-dashboard .sdg-strip>span{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-left:14px;padding-right:14px}
-.boss-dashboard .sdg-strip>span>strong{width:100%;text-align:center}
-.boss-dashboard .disposal-card{align-items:center;justify-content:center;text-align:center;padding-left:15px;padding-right:15px}
-.boss-dashboard .disposal-card>span:not(.disposal-track),
-.boss-dashboard .disposal-card>strong,
+.boss-dashboard button.boss-kpi.clickable{
+  display:grid;grid-template-rows:auto minmax(0,1fr) minmax(1.45em,auto);
+  align-items:stretch;text-align:left;padding-left:15px;padding-right:15px
+}
+.boss-dashboard .boss-kpi>span{
+  display:flex;align-items:center;justify-content:flex-start;gap:5px;
+  width:100%;text-align:left
+}
+.boss-dashboard .boss-kpi>strong{
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  width:100%;min-width:0;text-align:center;overflow-wrap:anywhere
+}
+.boss-dashboard .boss-kpi>small{width:100%;text-align:center;align-self:end}
+.boss-dashboard .sdg-strip>span{
+  display:grid;grid-template-rows:auto minmax(0,1fr);align-items:center;
+  text-align:center;padding-left:14px;padding-right:14px
+}
+.boss-dashboard .sdg-strip>span>strong{width:100%;text-align:left}
+.boss-dashboard .disposal-card{
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;
+  align-items:stretch;text-align:left;padding-left:15px;padding-right:15px
+}
+.boss-dashboard .disposal-card>span:not(.disposal-track){
+  display:flex;align-items:center;justify-content:flex-start;gap:5px;
+  width:100%;text-align:left
+}
+.boss-dashboard .disposal-card>strong{
+  display:flex;align-items:center;justify-content:center;width:100%;text-align:center
+}
 .boss-dashboard .disposal-card>small{width:100%;text-align:center}
-.boss-dashboard .disposal-card>span:not(.disposal-track){display:flex;align-items:center;justify-content:center;gap:5px}
 .boss-dashboard .disposal-track{align-self:stretch}
-.range-summary-strip>span{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;text-align:center;padding-left:12px;padding-right:12px}
+.range-summary-strip>span{
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  align-items:center;min-height:48px;text-align:left;padding-left:12px;padding-right:12px
+}
+.range-summary-strip>span>strong{grid-column:2;text-align:center;white-space:nowrap}
 .boss-dashboard .stat-tile,
-.range-surplus-card .stat-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-left:16px;padding-right:16px}
+.range-surplus-card .stat-tile{
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;align-items:stretch;
+  text-align:left;padding-left:16px;padding-right:16px
+}
 .boss-dashboard .stat-tile-label,
+.range-surplus-card .stat-tile-label{width:100%;text-align:left}
 .boss-dashboard .stat-tile-value,
+.range-surplus-card .stat-tile-value{
+  display:flex;align-items:center;justify-content:center;width:100%;text-align:center
+}
 .boss-dashboard .stat-tile-sub,
-.range-surplus-card .stat-tile-label,
-.range-surplus-card .stat-tile-value,
 .range-surplus-card .stat-tile-sub{width:100%;text-align:center}
 @media(max-width:639px){
   .boss-dashboard .boss-kpi,
