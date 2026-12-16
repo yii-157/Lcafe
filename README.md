@@ -36,7 +36,7 @@
 
 **帳號**：消費者註冊必填姓名、手機（09 開頭 10 碼驗證）、Email、密碼；可先瀏覽、下單前必須登入，結帳不填電話。店家帳號由平台開通、不可自行註冊（資料庫 RLS 已擋下自助註冊店家）。為方便教授課堂示範，消費者登入視窗有「示範帳號一鍵登入」、店家登入頁有「示範店家一鍵登入」；部署前須依下方第 2 步建立兩個示範帳號。
 
-**庫存安全**：下單走 Postgres RPC `place_order`，以條件式更新原子扣庫存，最後一份不會被兩個人同時買走；取消訂單自動加回庫存。
+**庫存安全**：下單走 Postgres RPC `place_order`，同商品先合併數量、依商品順序鎖列檢查再條件式扣庫存；兩人同時搶最後一份只有先完成者成立，較晚者會看到「此商品已售罄＋品名」或「只剩 X 份」，購物車自動更新，訂單不成立、不扣款，並可直接看同門市其他商品。取消訂單自動加回庫存。
 
 ## 部署教學（照順序做，約 20 分鐘）
 
@@ -116,7 +116,7 @@
 - 日後申請 TGOS 批次比對取得全門市門牌座標後，直接 update stores 的 latitude/longitude，前端不需改版，距離標示自動由「約」改為實際距離。寫報告時請照此誠實描述為「行政區中心近似＋示範門市精確座標」。
 
 ## 已上線資料庫升級（照順序跑）
-已經部署過的專案不用重跑 schema/seed。**最簡單：到 Supabase SQL Editor 貼上 `supabase/upgrade-all.sql` 一次 Run 完**——它把下面升級 SQL（add-blindbag → add-points → add-payment → add-rewards → add-qr-pickup → add-pickup-time → add-all-stores → remove-demo-stores → fix-demo-orders → add-store-coordinates → remove-preparing-status → pickup-code-6 → fix-trend-data → fix-today-pickup → add-merchant-cancel-notification → fix-product-categories → change-pickup-window → fix-points-idempotency → scrap-only → demo-10-stores → add-points-ledger → cancel-refund-disposal）依序合併成一份，可重複執行（檔頭已先補 stores.city 欄位，避免舊資料庫報 column "city" does not exist）；已跑過其中幾支、或不確定跑過哪幾支，都直接跑這一份即可，不必逐支對照。函數最終版已排好順序：下單 `place_order` 以自選取餐時間版為準（折價券＋付款＋取餐時間驗證），兌換 `redeem_coupon`、核銷 `verify_pickup` 與任務領獎 `claim_weekly_task` 以第 21 段點數流水版為準，取消 `cancel_order` 以第 22 段退款／店家原因版為準（核銷仍鎖定訂單列、只在第一次完成且尚未發點時入帳，三者都在同一交易寫入交易後餘額）。重跑會刷新示範資料（盲包庫存、近 30 日趨勢示範列、示範商品保存時限），不影響真實訂單、點數餘額與已領任務紀錄。
+已經部署過的專案不用重跑 schema/seed。**最簡單：到 Supabase SQL Editor 貼上 `supabase/upgrade-all.sql` 一次 Run 完**——它把下面升級 SQL（add-blindbag → add-points → add-payment → add-rewards → add-qr-pickup → add-pickup-time → add-all-stores → remove-demo-stores → fix-demo-orders → add-store-coordinates → remove-preparing-status → pickup-code-6 → fix-trend-data → fix-today-pickup → add-merchant-cancel-notification → fix-product-categories → change-pickup-window → fix-points-idempotency → scrap-only → demo-10-stores → add-points-ledger → cancel-refund-disposal → stock-race）依序合併成一份，可重複執行（檔頭已先補 stores.city 欄位，避免舊資料庫報 column "city" does not exist）；已跑過其中幾支、或不確定跑過哪幾支，都直接跑這一份即可，不必逐支對照。函數最終版已排好順序：下單 `place_order` 以自選取餐時間版為準（折價券＋付款＋取餐時間驗證），兌換 `redeem_coupon`、核銷 `verify_pickup` 與任務領獎 `claim_weekly_task` 以第 21 段點數流水版為準，下單 `place_order` 以第 23 段原子鎖列版為準，取消 `cancel_order` 以第 22 段退款／店家原因版為準（核銷仍鎖定訂單列、只在第一次完成且尚未發點時入帳，三者都在同一交易寫入交易後餘額）。重跑會刷新示範資料（盲包庫存、近 30 日趨勢示範列、示範商品保存時限），不影響真實訂單、點數餘額與已領任務紀錄。
 
 若想逐支執行，依序跑下面 1～10（都可重複執行）：
 1. `supabase/add-blindbag.sql`（若之前已跑過可跳過）：保存時限欄位、盲包、近 30 日趨勢示範資料。
@@ -168,6 +168,7 @@ supabase/
   demo-10-stores.sql       示範門市擴充到台中 10 家：新增 7 家商品＋10 家近30日趨勢（已併入 upgrade-all 第 20 段）
   add-points-ledger.sql    點數交易流水：每筆入帳/扣點記錄交易後餘額＋歷史回填（已併入 upgrade-all 第 21 段）
   cancel-refund-disposal.sql 取消退款/店家原因/報廢三處理/移除飲品/自動下架（已併入 upgrade-all 第 22 段）
+  stock-race.sql           同時下單搶最後一份：原子鎖列、售罄/只剩幾份明確提示（已併入 upgrade-all 第 23 段）
   add-blindbag.sql         已上線資料庫升級：盲包＋保存時限欄位＋近30日示範數據
   add-points.sql           已上線資料庫升級：集點/折價券＋成分/過敏原（在 add-blindbag 之後跑）
   add-payment.sql          已上線資料庫升級：付款方式（在 add-points 之後跑）

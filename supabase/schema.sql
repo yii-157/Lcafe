@@ -359,6 +359,7 @@ declare
   v_pickup_local timestamp;
   v_effective_expiry timestamptz;
   v_earliest_expiry timestamptz;
+  v_request record;
 begin
   select * into v_customer from public.profiles where id = auth.uid() and role = 'customer';
   if not found then raise exception '請先以消費者帳號登入再下單'; end if;
@@ -390,6 +391,54 @@ begin
     raise exception '備註請在 100 字以內';
   end if;
 
+  -- 同時下單搶最後一份：先把同商品數量合併，依 product_id 固定順序鎖列，
+  -- 再檢查庫存。較晚的交易會等先到者提交，醒來後看到最新庫存；
+  -- 任一項不足就整筆 rollback，不成立訂單、不扣庫存、不使用折價券。
+  for v_request in
+    select (item->>'product_id')::uuid as product_id,
+           sum((item->>'qty')::int) as qty
+      from jsonb_array_elements(p_items) as item
+     group by (item->>'product_id')::uuid
+     order by (item->>'product_id')::uuid
+  loop
+    if v_request.qty is null or v_request.qty <= 0 then
+      raise exception '數量不正確';
+    end if;
+    select * into v_product
+      from public.products
+     where id = v_request.product_id
+     for update;
+    if not found or v_product.store_id <> p_store_id then
+      raise exception 'STOCK_CONFLICT:%',
+        jsonb_build_object(
+          'kind', 'unavailable', 'product_id', v_request.product_id,
+          'name', coalesce(v_product.name, '商品'), 'remaining', 0,
+          'requested', v_request.qty)::text;
+    end if;
+    if v_product.stock <= 0 then
+      raise exception 'STOCK_CONFLICT:%',
+        jsonb_build_object(
+          'kind', 'sold_out', 'product_id', v_product.id,
+          'name', v_product.name, 'remaining', 0,
+          'requested', v_request.qty)::text;
+    end if;
+    if v_product.stock < v_request.qty then
+      raise exception 'STOCK_CONFLICT:%',
+        jsonb_build_object(
+          'kind', 'not_enough', 'product_id', v_product.id,
+          'name', v_product.name, 'remaining', v_product.stock,
+          'requested', v_request.qty)::text;
+    end if;
+    if not v_product.is_on_shelf
+       or (v_product.expires_at is not null and v_product.expires_at <= now()) then
+      raise exception 'STOCK_CONFLICT:%',
+        jsonb_build_object(
+          'kind', 'unavailable', 'product_id', v_product.id,
+          'name', v_product.name, 'remaining', v_product.stock,
+          'requested', v_request.qty)::text;
+    end if;
+  end loop;
+
   if p_coupon_id is not null then
     select * into v_coupon from public.coupons where id = p_coupon_id for update;
     if not found or v_coupon.customer_id <> v_customer.id then
@@ -412,16 +461,32 @@ begin
           p_pickup_at, p_pickup_at, p_pickup_at, coalesce(trim(p_note), ''))
   returning * into v_order;
 
-  for v_item in select * from jsonb_array_elements(p_items) loop
-    v_qty := (v_item->>'qty')::int;
-    if v_qty is null or v_qty <= 0 then raise exception '數量不正確'; end if;
+  for v_request in
+    select (item->>'product_id')::uuid as product_id,
+           sum((item->>'qty')::int) as qty
+      from jsonb_array_elements(p_items) as item
+     group by (item->>'product_id')::uuid
+     order by (item->>'product_id')::uuid
+  loop
+    v_qty := v_request.qty;
+    -- 已鎖列仍保留條件式扣庫存，作為最後一道原子檢查。
     update public.products
        set stock = stock - v_qty, sold_count = sold_count + v_qty
-     where id = (v_item->>'product_id')::uuid
+     where id = v_request.product_id
        and store_id = p_store_id and is_on_shelf and stock >= v_qty
        and (expires_at is null or expires_at > now())
     returning * into v_product;
-    if not found then raise exception '商品庫存不足或已下架，請重新整理後再試'; end if;
+    if not found then
+      select * into v_product from public.products where id = v_request.product_id;
+      raise exception 'STOCK_CONFLICT:%',
+        jsonb_build_object(
+          'kind', case when coalesce(v_product.stock, 0) <= 0
+                       then 'sold_out' else 'not_enough' end,
+          'product_id', v_request.product_id,
+          'name', coalesce(v_product.name, '商品'),
+          'remaining', greatest(coalesce(v_product.stock, 0), 0),
+          'requested', v_qty)::text;
+    end if;
 
     -- 保存期限驗證：取餐時間不得晚於任一商品保存期限（null 視為今日打烊）
     v_effective_expiry := coalesce(v_product.expires_at,
@@ -475,6 +540,7 @@ begin
                             'pickup_end_at', v_order.pickup_end_at);
 end $$;
 
+grant execute on function public.place_order(uuid, jsonb, uuid, text, timestamptz, text) to authenticated;
 
 -- ---------- RPC：取消訂單（庫存加回；折價券退回；店家填原因；線上付款退款原路退回） ----------
 drop function if exists public.cancel_order(uuid);

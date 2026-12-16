@@ -2928,3 +2928,30 @@ button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
 .bar{border-radius:8px 8px 3px 3px;min-height:4px}
 .bar.sold{background:linear-gradient(180deg,#6b8f5a,var(--leaf))}
 .bar.listed{background:#e6cda8}
+
+/* 同時搶最後一份：售罄/只剩幾份明顯提示 */
+.stock-conflict{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding:14px 16px;border:2px solid #c0392b;border-radius:18px;background:#fdecea;color:#7b241c;box-shadow:0 8px 24px rgba(123,36,28,.14)}
+.stock-conflict strong{font-size:18px;line-height:1.35}
+.stock-conflict span{font-weight:800;line-height:1.55}
+.stock-conflict-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.stock-conflict-actions button{min-height:48px;padding:10px 16px;border-radius:999px;font-weight:900;touch-action:manipulation}
+.stock-conflict-actions button:first-child{background:#c0392b;color:#fff;border-color:#c0392b}
+@media(max-width:480px){.stock-conflict-actions button{flex:1 1 100%}}
+
+/* 整體順暢舒適：不改風格，只減少卡頓、誤觸、跳版與等待焦慮 */
+html{scroll-behavior:auto}
+body{overscroll-behavior-y:none}
+@keyframes sheet-up{from{opacity:.72;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+.modal{max-height:92dvh;scrollbar-gutter:stable;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.modal-back{overscroll-behavior:contain}
+button,.product-clickable,.bottom-nav-item,.cart-bar,.chip,.pickup-capsule,.pay-row,.coupon-card{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button{transition:filter .12s ease,transform .08s ease,opacity .12s ease}
+@media(hover:none){button:hover{filter:none}.product-clickable:active{transform:scale(.992)}}
+button:active{transform:scale(.985)}
+button:disabled{cursor:default}
+.checkout-btn[disabled],.pay-confirm-btn[disabled]{opacity:.58}
+.category-img{background:#f7ead2}
+input,select,textarea{font-size:16px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}

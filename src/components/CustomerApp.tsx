@@ -110,6 +110,10 @@ export default function CustomerApp() {
   const [showCheckout, setShowCheckout] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  const [stockConflict, setStockConflict] = useState<null | {
+    title: string; detail: string; storeId?: string; remaining: number;
+  }>(null);
+  const checkoutBusyRef = useRef(false);
   const [successOrder, setSuccessOrder] = useState<{
     id: string; orderNo: string; pickupCode: string; pickupLabel: string; itemsLabel: string;
     discount: number; points: number; paymentMethod: PaymentMethod;
@@ -265,6 +269,7 @@ export default function CustomerApp() {
   const cartSaved = Math.max(0, cartOriginalTotal - cartTotal);
   const cartStore = cartItems[0]?.product.store_id;
   const cartUnavailable = cartItems.filter(({ product }) => !purchasable(product));
+  const cartShortages = cartItems.filter(({ product, qty }) => purchasable(product) && qty > product.stock);
   const availableCoupons = coupons.filter((c) => c.status === 'available');
   const selectedCoupon = availableCoupons.find((c) => c.id === couponId) ?? null;
   const discount = selectedCoupon ? Math.min(selectedCoupon.amount, cartTotal) : 0;
@@ -507,7 +512,7 @@ export default function CustomerApp() {
     if (n.orderId) {
       window.setTimeout(() => document.getElementById(`order-${n.orderId}`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
-    } else window.scrollTo({ top: 0 });
+    } else window.scrollTo({ top: 0, behavior: 'auto' });
     if (n.target === 'home') scrollToFirstProduct();
   }
 
@@ -571,10 +576,109 @@ export default function CustomerApp() {
     return true;
   }
 
+  type StockConflictInfo = {
+    kind?: string; product_id?: string; name?: string;
+    remaining?: number; requested?: number;
+  };
+
+  function parseStockConflict(message: string): StockConflictInfo | null {
+    const marker = 'STOCK_CONFLICT:';
+    const at = message.indexOf(marker);
+    if (at < 0) return null;
+    try {
+      return JSON.parse(message.slice(at + marker.length)) as StockConflictInfo;
+    } catch { return {}; }
+  }
+
+  // 下單前/失敗後向後端重抓購物車商品的最新庫存，並把購物車調到買得到的數量。
+  // 回傳 true=可繼續；false=已售罄或不足，已顯示明顯提示並更新購物車。
+  async function reconcileCartStock(info?: StockConflictInfo | null): Promise<boolean> {
+    if (!supabase || cartItems.length === 0) return true;
+    const ids = cartItems.map((x) => x.product.id);
+    const { data: latestRows, error } = await withTimeout(supabase.from('products')
+      .select('id,store_id,name,stock,is_on_shelf,expires_at')
+      .in('id', ids));
+    if (error || !latestRows) {
+      // 查不到最新庫存時不先擋，place_order 的原子鎖列仍是最後把關。
+      if (!info) return true;
+    }
+    const latest = new Map((latestRows ?? []).map((row: {
+      id: string; store_id: string; name: string; stock: number;
+      is_on_shelf: boolean; expires_at: string | null;
+    }) => [row.id, row]));
+    const adjustments: { name: string; remaining: number; requested: number }[] = [];
+    const nextCart = { ...cart };
+    for (const { product, qty } of cartItems) {
+      const row = latest.get(product.id);
+      const remaining = row && row.is_on_shelf
+        && (!row.expires_at || new Date(row.expires_at).getTime() > Date.now())
+        ? Math.max(0, row.stock) : 0;
+      if (qty > remaining) {
+        adjustments.push({ name: row?.name ?? product.name, remaining, requested: qty });
+        nextCart[product.id] = remaining;
+      }
+    }
+    if (info?.product_id && !adjustments.some((x) => x.name === info.name)) {
+      const item = cartItems.find((x) => x.product.id === info.product_id);
+      if (item) {
+        const remaining = Math.max(0, info.remaining ?? 0);
+        adjustments.push({ name: info.name ?? item.product.name, remaining, requested: info.requested ?? item.qty });
+        nextCart[item.product.id] = Math.min(nextCart[item.product.id] ?? item.qty, remaining);
+      }
+    }
+    if (adjustments.length === 0 && !info) return true;
+    if (adjustments.length === 0) return true;
+    setCart(nextCart);
+    setCouponId('');
+    setPaying(null);
+    setShowCheckout(true);
+    setCheckoutStep(1);
+    setCheckoutError('');
+    const first = adjustments[0];
+    const names = adjustments.map((x) => x.remaining <= 0
+      ? `「${x.name}」已售罄`
+      : `「${x.name}」只剩 ${x.remaining} 份`).join('、');
+    setStockConflict({
+      title: first.remaining <= 0
+        ? `此商品已售罄：「${first.name}」`
+        : `「${first.name}」只剩 ${first.remaining} 份`,
+      detail: `${names}。購物車已更新，訂單未成立、未扣款。`,
+      storeId: cartStore,
+      remaining: first.remaining,
+    });
+    void data.refresh({ scope: 'products' });
+    return false;
+  }
+
+  function browseSameStore() {
+    const storeId = stockConflict?.storeId ?? cartStore;
+    setStockConflict(null);
+    setCheckoutError('');
+    setShowCheckout(false);
+    setPaying(null);
+    setCategory('全部');
+    setQuery('');
+    if (storeId) setStoreFilter(storeId);
+    setTab('home');
+    scrollToFirstProduct();
+  }
+
   async function checkout() {
-    if (!supabase || cartItems.length === 0) return;
+    if (!supabase || cartItems.length === 0 || checkoutBusyRef.current) return;
     if (cartUnavailable.length > 0) {
       setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完、已過保存期限或今日取餐時間已過，請先移除再結帳。`);
+      return;
+    }
+    if (cartShortages.length > 0) {
+      const x = cartShortages[0];
+      setStockConflict({
+        title: x.product.stock <= 0
+          ? `此商品已售罄：「${x.product.name}」`
+          : `「${x.product.name}」只剩 ${x.product.stock} 份`,
+        detail: '購物車數量超過目前庫存，請調整後再結帳。訂單未成立、未扣款。',
+        storeId: cartStore, remaining: x.product.stock,
+      });
+      setCheckoutStep(1);
       return;
     }
     if (!effectivePickup) {
@@ -582,8 +686,15 @@ export default function CustomerApp() {
       return;
     }
     if (!profile) { setShowAuth(true); return; }
+    setStockConflict(null);
+    // 進付款畫面前先確認最新庫存，避免已售罄還跳付款；最後仍由後端原子檢查。
+    checkoutBusyRef.current = true;
+    setBusy(true);
+    const stockOk = await reconcileCartStock();
+    checkoutBusyRef.current = false;
+    setBusy(false);
+    if (!stockOk) return;
     if (isOnlinePayment(paymentMethod)) {
-      // 線上付款：先進模擬付款畫面，確認付款成功後才建立訂單（避免未付款佔庫存）
       const store = cartStore ? storeById[cartStore] : undefined;
       setCheckoutError('');
       setPaying({
@@ -600,20 +711,26 @@ export default function CustomerApp() {
   }
 
   async function confirmOnlinePay() {
-    if (!paying || paying.phase === 'processing') return;
+    if (!paying || paying.phase === 'processing' || checkoutBusyRef.current) return;
+    // 按下確認付款的當下再查一次；若最後一份剛被買走，不進付款處理、不扣款。
+    checkoutBusyRef.current = true;
+    setBusy(true);
+    const stockOk = await reconcileCartStock();
+    checkoutBusyRef.current = false;
+    setBusy(false);
+    if (!stockOk) return;
     setPaying({ ...paying, phase: 'processing' });
     await new Promise((r) => window.setTimeout(r, 1000)); // 模擬付款處理中
     await placeOrder(true);
   }
 
   async function placeOrder(fromOnlinePay: boolean) {
-    if (!supabase || cartItems.length === 0 || !effectivePickup) return;
+    if (!supabase || cartItems.length === 0 || !effectivePickup || checkoutBusyRef.current) return;
+    checkoutBusyRef.current = true;
     setBusy(true);
     setNotice('');
     setCheckoutError('');
-    // 單筆訂單、一個 QR：取餐時間由客人在打烊前 5 小時–打烊前 1 小時自選，
-    // 後端再驗證不晚於最早保存期限。舊資料庫未跑 upgrade-all.sql 時逐版退回，
-    // 成功畫面會提醒取餐時間/付款方式可能沒存入。
+    setStockConflict(null);
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
     let pickupSaved = true;
     let paymentSaved = true;
@@ -622,30 +739,40 @@ export default function CustomerApp() {
       p_payment_method: paymentMethod, p_pickup_at: effectivePickup.iso,
       p_note: orderNote.trim(),
     });
-    if (error && /p_pickup_at|p_note|place_order|function|schema cache/i.test(error.message)) {
+    if (error && /p_pickup_at|p_note|place_order|function|schema cache/i.test(error.message)
+      && !error.message.includes('STOCK_CONFLICT:')) {
       pickupSaved = false;
       ({ data: result, error } = await supabase.rpc('place_order', {
         p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
         p_payment_method: paymentMethod,
       }));
-      if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)) {
+      if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)
+        && !error.message.includes('STOCK_CONFLICT:')) {
         paymentSaved = false;
         ({ data: result, error } = await supabase.rpc('place_order', {
           p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
         }));
-        if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)) {
+        if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)
+          && !error.message.includes('STOCK_CONFLICT:')) {
           ({ data: result, error } = await supabase.rpc('place_order', {
             p_store_id: cartStore, p_items: items,
           }));
         }
       }
     }
+    checkoutBusyRef.current = false;
     setBusy(false);
     if (error) {
-      setPaying(null); // 回到結帳視窗，購物車保留
+      const conflict = parseStockConflict(error.message);
+      if (conflict || /庫存不足|已下架|已售罄|已賣完/.test(error.message)) {
+        const reconciled = await reconcileCartStock(conflict);
+        if (!reconciled) return;
+      }
+      setPaying(null);
+      setShowCheckout(true);
       setCheckoutError(fromOnlinePay
-        ? `下單失敗：${error.message}。這是課堂示範模擬付款，不會真的扣款，請調整購物車後再試。`
-        : `下單失敗：${error.message}`);
+        ? `下單失敗：${error.message}。訂單未成立、未扣款，請調整購物車後再試。`
+        : `下單失敗：${error.message}。訂單未成立。`);
       return;
     }
     const order = Array.isArray(result) ? result[0] : result;
@@ -1175,7 +1302,7 @@ export default function CustomerApp() {
         {NAV.map((n) => (
           <button key={n.id} className={`bottom-nav-item ${tab === n.id ? 'on' : ''}`}
             aria-current={tab === n.id ? 'page' : undefined}
-            onClick={() => { setTab(n.id); window.scrollTo({ top: 0 }); }}>
+            onClick={() => { setTab(n.id); window.scrollTo({ top: 0, behavior: 'auto' }); }}>
             <span className="bottom-nav-icon">{n.icon(22)}</span>
             <span className="bottom-nav-label">{n.label}</span>
             {n.id === 'orders' && activeOrders.length > 0 && (
@@ -1249,6 +1376,21 @@ export default function CustomerApp() {
               </span>
             </div>
             {checkoutError && <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>{checkoutError}</div>}
+            {stockConflict && (
+              <div className="stock-conflict" role="alert">
+                <strong>⚠ {stockConflict.title}</strong>
+                <span>{stockConflict.detail}</span>
+                <div className="stock-conflict-actions">
+                  <button type="button" onClick={browseSameStore}>看同門市其他商品</button>
+                  {cartItems.length > 0 && (
+                    <button type="button" className="ghost"
+                      onClick={() => { setStockConflict(null); setCheckoutStep(1); }}>
+                      回購物車確認
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {cartUnavailable.length > 0 && (
               <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>
                 有商品已賣完、已過保存期限或剩食時段已結束，不能預約明日，請先移除：
@@ -1284,6 +1426,9 @@ export default function CustomerApp() {
                         <div className="checkout-item-main">
                           <span className="checkout-item-name">{product.name}
                             {!purchasable(product) && <span className="cart-unavailable-tag">剩食時段已結束・請移除</span>}
+                            {purchasable(product) && qty > product.stock && (
+                              <span className="cart-unavailable-tag">只剩 {product.stock} 份・請調整</span>
+                            )}
                           </span>
                           <span className="checkout-item-price">
                             <span className="was">{nt(product.original_price)}</span>
@@ -1313,8 +1458,8 @@ export default function CustomerApp() {
                 <p className="muted" style={{ marginTop: 8 }}>購物車只保留當天，隔日自動清空。</p>
                 <div className="checkout-actions">
                   <button className="ghost" onClick={() => setShowCheckout(false)}>繼續逛逛</button>
-                  <button className="checkout-btn" disabled={cartUnavailable.length > 0}
-                    onClick={() => { setCheckoutError(''); setCheckoutStep(2); }}>
+                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0 || cartShortages.length > 0}
+                    onClick={() => { setCheckoutError(''); setStockConflict(null); setCheckoutStep(2); }}>
                     去結帳・{cartCount} 件・{nt(cartTotal)}
                   </button>
                 </div>
@@ -1453,9 +1598,9 @@ export default function CustomerApp() {
                 </p>
                 <div className="checkout-actions">
                   <button className="ghost" onClick={() => setCheckoutStep(1)}>返回</button>
-                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0 || !effectivePickup}
+                  <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0 || cartShortages.length > 0 || !effectivePickup}
                     onClick={(e) => { e.stopPropagation(); checkout(); }}>
-                    {busy ? '下單中…'
+                    {busy ? '確認庫存中…'
                       : !profile ? `登入後結帳・${nt(payable)}`
                       : `${effectivePickup?.label ?? ''} 取餐・${isOnlinePayment(paymentMethod) ? '確認付款' : '確認結帳'} ${nt(payable)}`}
                   </button>
@@ -1536,7 +1681,7 @@ export default function CustomerApp() {
             <p className="muted" style={{ textAlign: 'center', marginTop: 6 }}>完成取貨後可得 {successOrder.points} 點。</p>
             <div className="checkout-actions">
               <button className="ghost" onClick={() => setSuccessOrder(null)}>繼續逛逛</button>
-              <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setOrderView('active'); setTab('orders'); window.scrollTo({ top: 0 }); }}>
+              <button className="checkout-btn" onClick={() => { setSuccessOrder(null); setOrderView('active'); setTab('orders'); window.scrollTo({ top: 0, behavior: 'auto' }); }}>
                 看我的訂單
               </button>
             </div>
