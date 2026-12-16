@@ -2723,15 +2723,16 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
 
 type ScrapSort = 'date' | 'qty' | 'cost' | 'store' | 'item';
 /** 報廢明細：門市／品項／日期時間／原因篩選；顯示門市、品項、日期時間、單位、原因、成本。 */
-const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '本月', onClose }: {
-  rows: ScrapRow[]; storeLabel: string; periodLabel?: string; onClose: () => void;
+const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '本月', initialMethod = 'all', onClose }: {
+  rows: ScrapRow[]; storeLabel: string; periodLabel?: string;
+  initialMethod?: 'all' | DisposalMethod; onClose: () => void;
 }) {
   const [storeId, setStoreId] = useState('all');
   const [itemQuery, setItemQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [reason, setReason] = useState('all');
-  const [method, setMethod] = useState<'all' | DisposalMethod>('all');
+  const [method, setMethod] = useState<'all' | DisposalMethod>(initialMethod);
   const [sort, setSort] = useState<ScrapSort>('date');
   const [visibleCount, setVisibleCount] = useState(50);
   useBodyScrollLock(true);
@@ -2759,8 +2760,9 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
       .filter((row) => storeId === 'all' || row.storeId === storeId)
       .filter((row) => !q || `${row.name} ${row.category}`.toLowerCase().includes(q))
       .filter((row) => {
-        const date = taipeiDateStr(new Date(row.disposedAt));
-        return (!fromDate || date >= fromDate) && (!toDate || date <= toDate);
+        const at = new Date(row.disposedAt).getTime();
+        return (!fromDate || at >= new Date(fromDate).getTime())
+          && (!toDate || at <= new Date(toDate).getTime());
       })
       .filter((row) => reason === 'all' || row.reason === reason)
       .filter((row) => method === 'all' || row.method === method)
@@ -2780,6 +2782,27 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
     cost: filtered.filter((r) => r.method === o.value).reduce((sum, r) => sum + r.cost, 0),
   }));
   const maxQty = Math.max(1, ...byMethod.map((x) => x.qty));
+  // 報廢最多項目：依目前篩選結果彙總同品項，一眼看哪個項目最常報廢；點列直接篩該品項。
+  const topItems = useMemo(() => {
+    const grouped = new Map<string, {
+      name: string; category: string; qty: number; cost: number; stores: Set<string>;
+    }>();
+    for (const row of filtered) {
+      const key = `${row.name}\u0000${row.category}`;
+      const cur = grouped.get(key) ?? {
+        name: row.name, category: row.category, qty: 0, cost: 0, stores: new Set<string>(),
+      };
+      cur.qty += row.qty;
+      cur.cost += row.cost;
+      cur.stores.add(row.storeName);
+      grouped.set(key, cur);
+    }
+    return [...grouped.values()]
+      .sort((a, b) => b.qty - a.qty || b.cost - a.cost
+        || a.name.localeCompare(b.name, 'zh-Hant'))
+      .slice(0, 3);
+  }, [filtered]);
+  const maxTopQty = Math.max(1, ...topItems.map((x) => x.qty));
   const hasFilter = storeId !== 'all' || itemQuery || fromDate || toDate || reason !== 'all' || method !== 'all';
   const clearFilters = () => {
     setStoreId('all'); setItemQuery(''); setFromDate(''); setToDate('');
@@ -2802,6 +2825,23 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
             </button>
           ))}
         </div>
+        {topItems.length > 0 && (
+          <section className="scrap-top-items" aria-label="報廢最多項目">
+            <div className="scrap-top-head"><strong>報廢最多項目</strong><span>點項目只看它</span></div>
+            {topItems.map((item, index) => (
+              <button key={`${item.name}-${item.category}`} type="button" className="scrap-top-row"
+                onClick={() => setItemQuery(item.name)}
+                aria-label={`${item.name} 報廢 ${item.qty} 份，點選只看此品項`}>
+                <span className="scrap-top-rank">{index + 1}</span>
+                <span className="scrap-top-main">
+                  <span><strong>{item.name}</strong><small>{item.category}・{item.stores.size} 家門市</small></span>
+                  <span className="scrap-top-track"><span style={{ width: `${(item.qty / maxTopQty) * 100}%` }} /></span>
+                </span>
+                <span className="scrap-top-num"><strong>{item.qty} 份</strong><small>{totalQty ? Math.round((item.qty / totalQty) * 100) : 0}%・{nt(item.cost)}</small></span>
+              </button>
+            ))}
+          </section>
+        )}
         <div className="scrap-filter-grid" aria-label="報廢明細篩選">
           <label>門市
             <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
@@ -2813,16 +2853,22 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
             <input placeholder="搜尋品項…" value={itemQuery}
               onChange={(e) => setItemQuery(e.target.value)} />
           </label>
-          <label>開始日期
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          <label>開始日期時間
+            <input type="datetime-local" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
           </label>
-          <label>結束日期
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          <label>結束日期時間
+            <input type="datetime-local" value={toDate} onChange={(e) => setToDate(e.target.value)} />
           </label>
           <label>原因
             <select value={reason} onChange={(e) => setReason(e.target.value)}>
               <option value="all">全部原因</option>
               {reasonOptions.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label>處理方式
+            <select value={method} onChange={(e) => setMethod(e.target.value as 'all' | DisposalMethod)}>
+              <option value="all">全部處理方式</option>
+              {DISPOSAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.icon} {o.label}</option>)}
             </select>
           </label>
           <label>排序
@@ -2841,7 +2887,7 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
           </button>
         )}
         <div className="scrap-detail-head" aria-hidden="true">
-          <span>品項／門市</span><span>日期時間</span><span>數量</span><span>原因／處理</span><span>成本</span>
+          <span>品項／門市</span><span>日期時間</span><span>數量／單位</span><span>原因／處理方式</span><span>成本</span>
         </div>
         <div className="report-list scrap-detail-list">
           {filtered.slice(0, visibleCount).map((row) => (
@@ -2851,8 +2897,8 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
                 <span><strong>{row.name}</strong><small>{row.storeName}・{row.category}</small></span>
               </span>
               <span className="scrap-detail-cell"><small>日期時間</small>{dateLabel(row.disposedAt)}</span>
-              <span className="scrap-detail-cell"><small>數量</small><strong>{row.qty} {row.unit}</strong></span>
-              <span className="scrap-detail-cell"><small>原因／處理</small>{row.reason}<em>{disposalLabel(row.method)}</em></span>
+              <span className="scrap-detail-cell"><small>數量／單位</small><strong>{row.qty} {row.unit}</strong></span>
+              <span className="scrap-detail-cell"><small>原因／處理方式</small>{row.reason}<em>{disposalLabel(row.method)}</em></span>
               <span className="scrap-detail-cell cost"><small>成本</small><strong>{nt(row.cost)}</strong></span>
             </div>
           ))}
@@ -2951,6 +2997,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   const [openList, setOpenList] = useState<'stores' | 'leftover' | 'scrap' | 'scrapRank' | null>(null);
   const [openAdviceCategory, setOpenAdviceCategory] = useState<string | null | undefined>(undefined);
   const [scrapStore, setScrapStore] = useState<ScrapRankRow | null>(null);
+  const [scrapMethodFilter, setScrapMethodFilter] = useState<'all' | DisposalMethod>('all');
   // 報表只有一個範圍切換：預設目前門市（頂部選定），或全部分店一起看；
   // 永續成果、最常剩下、進貨建議、趨勢都跟著它，不再另選一家分店造成衝突。
   const leftoverStore = storeFilter;
@@ -2987,6 +3034,14 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   const leftoverStoreLabel = storeLabel;
   const rescueRate = periodMetrics.listed ? (periodMetrics.sold / periodMetrics.listed) * 100 : 0;
   const scrapRate = periodMetrics.listed ? (periodMetrics.scrap / periodMetrics.listed) * 100 : 0;
+  const consumerSaved = Math.max(0, ops.original - ops.promo);
+  const hotEntry = [...ops.hot.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'))[0];
+  const trees = periodMetrics.impact.co2Kg / CO2_PER_TREE_YEAR;
+  const disposalTotal = DISPOSAL_OPTIONS.reduce((sum, o) => sum + periodMetrics.scrapByMethod[o.value].qty, 0);
+  const openScrap = (method: 'all' | DisposalMethod = 'all') => {
+    setScrapMethodFilter(method);
+    setOpenList('scrap');
+  };
   const defaultAdviceCategory = adviceRows.find((row) => row.stock > 0)?.name ?? null;
   const effectiveAdviceCategory = openAdviceCategory === undefined ? defaultAdviceCategory : openAdviceCategory;
 
@@ -3035,15 +3090,64 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           ⚠️ 報廢率最高：{scrapRankingAll.find((r) => r.hasData && r.scrap > 0)!.name} {oneDecimal(scrapRankingAll.find((r) => r.hasData && r.scrap > 0)!.scrapRate)}%・點看哪家差 ›
         </button>
       )}
+      <section className="boss-panel sustain-panel" aria-label={`${periodLabel}永續成果`}>
+        <div className="boss-panel-head"><div>
+          <h4>🌱 {periodLabel}永續成果</h4>
+          <p className="muted boss-rank-note">{storeLabel}・救回 {periodMetrics.impact.portions} 份・估算值</p>
+        </div></div>
+        <div className="boss-kpis sustain-kpis">
+          <div className="boss-kpi"><span>♻️ 減少浪費</span><strong>{oneDecimal(periodMetrics.impact.foodKg)} <small>kg</small></strong></div>
+          <div className="boss-kpi"><span>🌍 減碳</span><strong>{oneDecimal(periodMetrics.impact.co2Kg)} <small>kg CO₂e</small></strong></div>
+          <div className="boss-kpi"><span>🌳 等值樹木</span><strong>{oneDecimal(trees)} <small>棵</small></strong></div>
+          <div className="boss-kpi"><span>🗑 真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
+        </div>
+        <div className="sdg-strip" aria-label="SDG 對應成果">
+          <span><strong>SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
+          <span><strong>SDG 12 負責任消費</strong>救回率 {oneDecimal(rescueRate)}%・報廢率 {oneDecimal(scrapRate)}%</span>
+          <span><strong>SDG 13 氣候行動</strong>減碳 {oneDecimal(periodMetrics.impact.co2Kg)} kg</span>
+        </div>
+        <details className="coef-details">
+          <summary>換算方式</summary>
+          <p>{CATEGORIES.map((name) => `${name} ${COEFFICIENTS[name].foodKg} kg／${COEFFICIENTS[name].co2Kg} kg CO₂e`).join('・')}；1 棵樹以一年吸收 {CO2_PER_TREE_YEAR} kg CO₂e 估算。</p>
+        </details>
+      </section>
+
       <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
         <div className="boss-panel-head"><div>
           <h4>💰 {periodLabel}營運・收入</h4>
                   </div></div>
-        <div className="boss-kpis ops-kpis">
-          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>{ops.orders} 筆訂單</small></div>
-          <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrap')} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
+        <div className="boss-kpis ops-kpis restored-ops">
+          <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} <small>筆</small></strong><small>{periodLabel}</small></div>
+          <div className="boss-kpi"><span>原價總值</span><strong>{nt(ops.original)}</strong><small>賣出商品原價</small></div>
+          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>惜食價賣出</small></div>
+          <div className="boss-kpi"><span>消費者省下</span><strong>{nt(consumerSaved)}</strong><small>原價－促銷收入</small></div>
+          <button type="button" className="boss-kpi clickable" onClick={() => openScrap()} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
           <div className="boss-kpi"><span>收入－報廢成本</span><strong>{nt(ops.promo - periodMetrics.scrapCost)}</strong><small>{periodLabel}</small></div>
           <div className="boss-kpi"><span>取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
+          <div className="boss-kpi hot-kpi"><span>賣最多</span><strong>{hotEntry?.[0] ?? '—'}</strong><small>{hotEntry ? `賣出 ${hotEntry[1]} 份` : '尚無訂單'}</small></div>
+        </div>
+      </section>
+
+      <section className="boss-panel disposal-panel" aria-label={`${periodLabel}報廢處理方式`}>
+        <div className="boss-panel-head"><div>
+          <h4>🗑 {periodLabel}報廢處理</h4>
+          <p className="muted boss-rank-note">{storeLabel}・三種都計報廢成本・點看明細</p>
+        </div></div>
+        <div className="disposal-strip">
+          {DISPOSAL_OPTIONS.map((option) => {
+            const row = periodMetrics.scrapByMethod[option.value];
+            const pct = disposalTotal ? Math.round((row.qty / disposalTotal) * 100) : 0;
+            return (
+              <button key={option.value} type="button" className={`disposal-card ${option.value}`}
+                onClick={() => openScrap(option.value)} aria-haspopup="dialog"
+                aria-label={`${option.label} ${row.qty} 份，點看報廢明細`}>
+                <span>{option.icon} {option.label}</span>
+                <strong>{row.qty} 份</strong>
+                <small>{pct}%・成本 {nt(row.cost)}</small>
+                <span className="disposal-track"><span style={{ width: `${pct}%` }} /></span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -3105,7 +3209,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
       </section>
       {openList === 'stores' && <StoreRankingModal rows={rankingAll} onClose={() => setOpenList(null)} />}
       {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
-      {openList === 'scrap' && <ScrapModal rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
+      {openList === 'scrap' && <ScrapModal key={scrapMethodFilter} rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} initialMethod={scrapMethodFilter} onClose={() => setOpenList(null)} />}
       {openList === 'scrapRank' && !scrapStore && (
         <ScrapRankingModal rows={scrapRankingAll} onClose={() => setOpenList(null)}
           onSelect={(row) => setScrapStore(row)} />
@@ -3196,6 +3300,12 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
       <ListedSoldTrend daily={[]} storeId={storeFilter} days={range} onDays={setRange}
         loading={loading} rowsByDays={data.trendRows}
         title={`近 ${range} 天剩食趨勢`} scopeLabel={storeLabel} />
+      <div className="range-summary-strip" aria-label={`近 ${range} 天剩食摘要`}>
+        <span>上架 <strong>{data.byRange[range].totalListed} 份</strong></span>
+        <span>賣出 <strong>{data.byRange[range].totalSold} 份</strong></span>
+        <span>剩下 <strong>{Math.max(0, data.byRange[range].totalListed - data.byRange[range].totalSold)} 份</strong></span>
+        <span>售出率 <strong>{data.byRange[range].sellRate}%</strong></span>
+      </div>
     </section>
   );
 });

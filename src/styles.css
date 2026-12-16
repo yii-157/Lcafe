@@ -3035,3 +3035,57 @@ input,select,textarea{font-size:16px}
 .trend-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .range-surplus-summary{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
 .range-surplus-summary .stat-tiles{margin-top:0}
+
+/* 報表恢復有價值項目：永續/SDG/處理方式/營運明細，緊湊不重複 */
+.boss-panel{margin-top:12px}
+.boss-kpis.sustain-kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0}
+.boss-kpis.sustain-kpis .boss-kpi{padding:12px}
+.boss-kpis.sustain-kpis .boss-kpi strong{font-size:clamp(24px,4vw,34px);white-space:nowrap;overflow-wrap:normal}
+.boss-kpis.sustain-kpis .boss-kpi strong small{font-size:13px}
+.sdg-strip{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}
+.sdg-strip span{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:14px;background:rgba(91,122,78,.12);font-weight:800;color:#415c36}
+.coef-details{margin-top:10px;color:var(--dim);font-size:13px;font-weight:700}
+.coef-details summary{cursor:pointer;font-weight:900;color:#415c36}
+.coef-details p{margin-top:6px;line-height:1.6}
+.boss-kpis.restored-ops .boss-kpi.hot-kpi strong{font-size:clamp(20px,3.4vw,28px);white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+.disposal-strip{display:grid;grid-template-columns:1fr;gap:8px}
+.disposal-card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:12px;border-radius:16px;border:1px solid rgba(91,122,78,.22);background:rgba(255,253,248,.92);font:inherit;text-align:left;cursor:pointer}
+.disposal-card span{font-weight:900;color:var(--dim)}
+.disposal-card strong{font-family:var(--serif);font-size:28px;line-height:1.1;color:#334d2a}
+.disposal-card small{font-weight:900;color:var(--dim)}
+.disposal-track{display:block;width:100%;height:8px;margin-top:7px;border-radius:999px;background:#f0d9c8;overflow:hidden}
+.disposal-track span{display:block;height:100%;border-radius:inherit;background:var(--terra)}
+.disposal-card.staff .disposal-track span{background:#b7791f}
+.disposal-card.welfare .disposal-track span{background:var(--leaf)}
+.range-summary-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.range-summary-strip span{padding:9px 12px;border-radius:14px;background:var(--surface-alt,#fff8ec);font-weight:800;color:var(--dim)}
+.range-summary-strip strong{color:#334d2a}
+@media(min-width:640px){
+  .boss-kpis.sustain-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sdg-strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sdg-strip span{flex-direction:column;justify-content:flex-start}
+  .disposal-strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .range-summary-strip{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:380px){
+  .boss-kpis.sustain-kpis .boss-kpi{padding:10px}
+  .boss-kpis.sustain-kpis .boss-kpi strong{font-size:22px}
+  .sdg-strip span{font-size:13px}
+}
+
+/* 報廢明細：最多項目一眼看，篩選與欄位簡潔直觀 */
+.scrap-top-items{margin:12px 0;padding:12px;border:1px solid var(--border);border-radius:18px;background:var(--surface-alt,#fff8ec)}
+.scrap-top-head{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px}
+.scrap-top-head strong{font-family:var(--serif);font-size:17px}
+.scrap-top-head span{color:var(--dim);font-size:12px;font-weight:900}
+.scrap-top-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;padding:8px 6px;border:0;border-top:1px dashed var(--border);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.scrap-top-row:first-of-type{border-top:0}
+.scrap-top-rank{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--terra-soft,#f6ddcf);color:var(--terra);font-family:var(--serif);font-weight:900}
+.scrap-top-main{display:flex;flex-direction:column;gap:5px;min-width:0}
+.scrap-top-main>span:first-child{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;min-width:0}
+.scrap-top-main small,.scrap-top-num small{color:var(--dim);font-weight:800}
+.scrap-top-track{display:block;height:8px;border-radius:999px;background:#f0d9c8;overflow:hidden}
+.scrap-top-track span{display:block;height:100%;border-radius:inherit;background:var(--terra)}
+.scrap-top-num{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}
+.scrap-top-num strong{font-family:var(--serif);font-size:18px}
+@media(max-width:480px){.scrap-top-row{grid-template-columns:26px minmax(0,1fr) auto;gap:7px}.scrap-top-num strong{font-size:16px}.scrap-top-num small{font-size:11px}}
