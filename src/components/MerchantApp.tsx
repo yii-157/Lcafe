@@ -2949,6 +2949,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
 }) {
   // 核心不是賣越多越好：剩食越少越好、救回率（賣出÷上架）越高越好；不設目標，只看實際數字。
   const [openList, setOpenList] = useState<'stores' | 'leftover' | 'scrap' | 'scrapRank' | null>(null);
+  const [openAdviceCategory, setOpenAdviceCategory] = useState<string | null>(null);
   const [scrapStore, setScrapStore] = useState<ScrapRankRow | null>(null);
   // 報表只有一個範圍切換：預設目前門市（頂部選定），或全部分店一起看；
   // 永續成果、最常剩下、進貨建議、趨勢都跟著它，不再另選一家分店造成衝突。
@@ -3118,14 +3119,46 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           </div>
         </div>
         <div className="report-rows advice-rows">
-          {adviceRows.map((row) => (
-            <div key={row.name} className="report-row">
-              <span>{row.name}・還剩 {row.stock} 份・已賣 {row.sold} 份</span>
-              <span className={`advice-pill ${row.tone}`}>{row.advice}</span>
-            </div>
-          ))}
+          {adviceRows.map((row) => {
+            const expanded = openAdviceCategory === row.name;
+            const details = leftoverAll.filter((item) => item.category === row.name);
+            return (
+              <div key={row.name} className="advice-category">
+                <button type="button" className="report-row advice-category-btn"
+                  aria-expanded={expanded}
+                  onClick={() => setOpenAdviceCategory(expanded ? null : row.name)}>
+                  <span>{row.name}・還剩 {row.stock} 份・已賣 {row.sold} 份</span>
+                  <span className="advice-category-end">
+                    <span className={`advice-pill ${row.tone}`}>{row.advice}</span>
+                    <span className="advice-chevron" aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
+                  </span>
+                </button>
+                {expanded && (
+                  <div className="advice-details">
+                    {details.length === 0
+                      ? <p className="muted advice-detail-empty">{periodLabel}這個分類沒有剩餘商品，不用調整。</p>
+                      : details.map((item) => {
+                        const keep = item.stock <= 2
+                          && item.stock / Math.max(1, item.stock + item.sold) <= 0.25;
+                        return (
+                          <div key={item.key} className="advice-detail-row">
+                            <span className="advice-detail-main">
+                              <strong>{item.name}</strong>
+                              <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}還剩 {item.stock} 份・已賣 {item.sold} 份</small>
+                            </span>
+                            <span className={`advice-pill ${keep ? 'keep' : 'cut'}`}>
+                              {keep ? '維持進貨' : `下次少進約 ${item.reduce} 份`}
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
-        <p className="muted" style={{ marginTop: 8 }}>剩下多的分類下次少進一點，從源頭減少剩食；每家店剩下不同，建議也不同。</p>
+        <p className="muted" style={{ marginTop: 8 }}>點分類看每項商品；剩下多的下次少進一點，從源頭減少剩食。</p>
       </section>
 
       <div className="sdg-grid" aria-label="SDG 對應">
@@ -3223,7 +3256,7 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
   loading?: boolean;
 }) {
   const [range, setRange] = useState<7 | 30>(7);
-  const { totalListed, totalSold, sellRate, surplusStores, surplusCategories } = data.byRange[range];
+  const { totalListed, totalSold, sellRate, surplusStores } = data.byRange[range];
 
   return (
     <>
@@ -3253,17 +3286,6 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
                   <span className="surplus-fill" style={{ width: `${row.listed ? (row.sold / row.listed) * 100 : 0}%` }} />
                 </span>
                 <span className="surplus-nums">賣 {row.sold}／{row.listed}・剩 {row.left}</span>
-                <span className="surplus-suggest">{row.suggest > 0 ? <>建議 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
-              </div>
-            ))}
-            <h4 className="surplus-sub">各分類</h4>
-            {surplusCategories.filter((row) => row.name !== '咖啡飲品').map((row) => (
-              <div key={row.name} className="surplus-row">
-                <span className="surplus-name">{row.name}</span>
-                <span className="surplus-track">
-                  <span className="surplus-fill" style={{ width: `${row.sold + row.stock ? (row.sold / (row.sold + row.stock)) * 100 : 0}%` }} />
-                </span>
-                <span className="surplus-nums">賣 {row.sold}・剩 {row.stock}</span>
                 <span className="surplus-suggest">{row.suggest > 0 ? <>建議 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
               </div>
             ))}
