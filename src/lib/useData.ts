@@ -191,22 +191,34 @@ export function useData(): AppData {
         const fetchOrders = async (prof: Profile) => {
           const orderItems = 'order_items(id,order_id,product_id,name_snapshot,category_snapshot,price,qty,expires_at_snapshot,pickup_start_at,pickup_end_at)';
           const baseFields = `id,order_no,customer_id,customer_name,store_id,status,total,discount_amount,coupon_id,points_earned,payment_method,payment_status,pickup_code,pickup_at,pickup_start_at,pickup_end_at,note,created_at,completed_at,${orderItems}`;
-          const withCancel = await withTimeout(client.from('orders')
-            .select(`${baseFields},cancelled_by,cancelled_at,cancellation_reason,refund_status`)
-            .order('created_at', { ascending: false }).limit(300));
+          // 店家報表要看近一個月全部分店訂單，分頁抓到 2000 筆，避免只剩最新 300 筆；
+          // 消費者只看自己的訂單，維持 300 筆。
+          const maxOrders = prof.role === 'merchant' ? 2000 : 300;
+          const fetchAll = async (fields: string) => {
+            const rows: Order[] = [];
+            for (let from = 0; from < maxOrders; from += 1000) {
+              const page = await withTimeout(client.from('orders')
+                .select(fields)
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: false })
+                .range(from, Math.min(from + 999, maxOrders - 1)));
+              if (page.error) return { data: null, error: page.error };
+              const batch = (page.data as unknown as Order[]) ?? [];
+              rows.push(...batch);
+              if (batch.length < 1000) break;
+            }
+            return { data: rows, error: null };
+          };
           // 舊資料庫尚未跑最新取消/退款 SQL：逐級退回舊欄位，訂單頁仍可正常顯示
-          let result: { data: unknown; error: { message: string } | null } = withCancel;
+          let result = await fetchAll(
+            `${baseFields},cancelled_by,cancelled_at,cancellation_reason,refund_status`);
           if (result.error) {
-            result = await withTimeout(client.from('orders')
-              .select(`${baseFields},cancelled_by,cancelled_at`)
-              .order('created_at', { ascending: false }).limit(300));
+            result = await fetchAll(`${baseFields},cancelled_by,cancelled_at`);
           }
           if (result.error) {
-            result = await withTimeout(client.from('orders')
-              .select(baseFields)
-              .order('created_at', { ascending: false }).limit(300));
+            result = await fetchAll(baseFields);
           }
-          const list = (result.data as unknown as Order[]) ?? [];
+          const list = result.data ?? [];
           setStable(setOrders, list);
           if (prof.role === 'merchant') {
             const pending = list.filter((o) => o.status === 'pending').length;
