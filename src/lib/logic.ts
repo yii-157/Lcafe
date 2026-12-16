@@ -527,7 +527,7 @@ export function weeklyTrend30(daily: DailyListing[], storeId?: string): TrendDay
   return weeklyTrendFromRows(dailyTrend(daily, 30, storeId));
 }
 
-/** 成功售出率（賣出 ÷ 上架） */
+/** 救回率（賣出 ÷ 上架） */
 export function sellThrough(daily: DailyListing[], days: number, storeId?: string) {
   const rows = dailyTrend(daily, days, storeId);
   const listed = rows.reduce((s, d) => s + d.listed, 0);

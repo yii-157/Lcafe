@@ -2049,7 +2049,8 @@ interface ReportStoreAgg {
 type ReportPeriod = 'today' | 'month' | 'total';
 interface AdviceItemAgg { name: string; category: string; storeId: string; stock: number; sold: number }
 interface CategoryAdviceRow {
-  name: string; stock: number; sold: number; reduce: number;
+  name: string; listed: number; stock: number; sold: number;
+  leftoverRate: number; reduce: number;
   advice: string; tone: 'cut' | 'keep';
 }
 interface StoreRankRow {
@@ -2066,10 +2067,10 @@ const byRescueRate = (a: StoreRankRow, b: StoreRankRow) =>
   || a.name.localeCompare(b.name, 'zh-Hant');
 interface LeftoverRow {
   key: string; name: string; category: string;
-  stock: number; sold: number;
+  listed: number; stock: number; sold: number; leftoverRate: number;
   /** 單一分店顯示店名；全部分店彙總且跨店時顯示「N 家分店合計」。 */
   storeName: string; storeNames: string[]; storeCount: number;
-  reduce: number;
+  reduce: number; advice: string; tone: 'cut' | 'keep';
 }
 /** 本月報廢明細一筆：點報廢卡看報廢了什麼（品名／門市／份數／日期／分類）。 */
 interface ScrapRow {
@@ -2095,7 +2096,7 @@ const byScrapRate = (a: ScrapRankRow, b: ScrapRankRow) =>
 const scrapReducePerWeek = (scrap: number) => Math.max(1, Math.ceil(scrap / 4));
 interface RangeReportData {
   byRange: Record<7 | 30, {
-    totalListed: number; totalSold: number; sellRate: number;
+    totalListed: number; totalSold: number; rescueRate: number;
     surplusStores: { id: string; name: string; listed: number; sold: number; left: number; suggest: number }[];
     surplusCategories: { name: string; sold: number; stock: number; suggest: number }[];
   }>;
@@ -2104,6 +2105,22 @@ interface RangeReportData {
 
 const emptyImpact = (): ReportImpact => ({ portions: 0, foodKg: 0, co2Kg: 0 });
 const emptyRangeAgg = (): ReportRangeAgg => ({ listed: 0, sold: 0, categorySold: new Map() });
+/**
+ * 進貨調整口徑：上架＝已賣＋剩下。
+ * 少進份數依剩下比例計算（剩下 ÷ 上架），不再一律砍半；
+ * 只剩少量且剩下比例不高時維持，避免賣得好的品項被誤砍。
+ */
+const purchaseAdvice = (stock: number, sold: number) => {
+  const listed = sold + stock;
+  const leftoverRate = listed > 0 ? stock / listed : 0;
+  const keep = stock <= 0 || (stock <= 2 && leftoverRate <= 0.25);
+  const reduce = keep ? 0 : Math.min(stock, Math.max(1, Math.ceil(stock * leftoverRate)));
+  return {
+    listed, leftoverRate, reduce,
+    advice: keep ? '維持進貨' : `下次少進約 ${reduce} 份`,
+    tone: keep ? 'keep' as const : 'cut' as const,
+  };
+};
 
 /**
  * 數據報表單次彙總：
@@ -2335,8 +2352,8 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
   for (const row of daily) {
     const agg = getAgg(row.store_id);
     const isMonth = row.listing_date.startsWith(ym);
-    const in7 = row.listing_date >= start7;
-    const in30 = row.listing_date >= start30;
+    const in7 = row.listing_date >= start7 && row.listing_date <= today;
+    const in30 = row.listing_date >= start30 && row.listing_date <= today;
     for (const target of [all, agg]) {
       target.totalListed += row.listed_count;
       target.totalSold += row.sold_count;
@@ -2460,21 +2477,21 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       .map(([key, row]) => ({
         key, name: row.name, category: row.category,
         stock: row.stock, sold: row.sold,
+        ...purchaseAdvice(row.stock, row.sold),
         storeName: row.storeIds.size > 1
           ? `${row.storeIds.size} 家分店合計`
           : [...row.storeNames][0] ?? '未命名門市',
         storeNames: [...row.storeNames],
         storeCount: row.storeIds.size,
-        reduce: Math.max(1, Math.ceil(row.stock / 2)),
       }))
-      .sort((a, b) => b.stock - a.stock || a.sold - b.sold
+      .sort((a, b) => b.stock - a.stock || b.leftoverRate - a.leftoverRate
         || a.name.localeCompare(b.name, 'zh-Hant'));
     leftoverCache.set(cacheKey, rows);
     return rows;
   };
   const categoryAdviceCache = new Map<string, CategoryAdviceRow[]>();
-  // 進貨怎麼調整：依分店差異化。選單店只看該店分類剩下／已賣；
-  // 全部分店看彙總。剩下多或剩下比例高，下次少進約一半；賣得好只剩一點就維持。
+  // 進貨怎麼調整：依分店差異化。選單店只看該店分類；全部分店看彙總。
+  // 上架＝已賣＋剩下，少進份數依剩下比例算；賣得好只剩一點就維持。
   const getCategoryAdvice = (filter: 'all' | string, period: ReportPeriod = 'month'): CategoryAdviceRow[] => {
     const cacheKey = `${filter}:${period}`;
     const cached = categoryAdviceCache.get(cacheKey);
@@ -2483,15 +2500,8 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
     const rows = CATEGORIES.map((name) => {
       const stock = agg.stockByCategoryByPeriod[period].get(name) ?? 0;
       const sold = agg.soldByCategoryByPeriod[period].get(name) ?? 0;
-      const leftoverPct = stock + sold > 0 ? stock / (stock + sold) : 0;
-      const shouldCut = stock > 0 && !(stock <= 2 && leftoverPct <= 0.25);
-      const reduce = shouldCut ? Math.max(1, Math.ceil(stock / 2)) : 0;
-      return {
-        name, stock, sold, reduce,
-        advice: shouldCut ? `下次少進 ${reduce} 份` : '維持進貨',
-        tone: shouldCut ? 'cut' as const : 'keep' as const,
-      };
-    }).sort((a, b) => b.stock - a.stock || a.sold - b.sold
+      return { name, stock, sold, ...purchaseAdvice(stock, sold) };
+    }).sort((a, b) => b.stock - a.stock || b.leftoverRate - a.leftoverRate
       || a.name.localeCompare(b.name, 'zh-Hant'));
     categoryAdviceCache.set(cacheKey, rows);
     return rows;
@@ -2535,8 +2545,18 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
       if (sold / listed >= 0.95) return Math.max(1, Math.ceil(avgListed * 1.1));
       return Math.max(1, Math.min(Math.round(avgListed), Math.round(avgSold / 0.9)));
     };
+    const rows30 = trendDates.map((date) => {
+      const value = agg.trendByDate.get(date) ?? { listed: 0, sold: 0 };
+      return { date, label: date.slice(5).replace('-', '/'), ...value };
+    });
+    const trendRows: RangeReportData['trendRows'] = {
+      7: rows30.slice(-7), 30: weeklyTrendFromRows(rows30),
+    };
     const buildRange = (days: 7 | 30) => {
       const rangeAgg = days === 7 ? agg.range7 : agg.range30;
+      // 摘要直接加總目前顯示的趨勢列，確保切 7／30 日時上架、賣出、剩下、救回率同步更新。
+      const totalListed = trendRows[days].reduce((sum, row) => sum + row.listed, 0);
+      const totalSold = trendRows[days].reduce((sum, row) => sum + row.sold, 0);
       const surplusStores = (filter === 'all'
         ? [...perStore.values()].filter((storeAgg) => storeAgg.active)
         : [agg])
@@ -2561,18 +2581,14 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
         return { name, sold, stock, suggest };
       });
       return {
-        totalListed: rangeAgg.listed, totalSold: rangeAgg.sold,
-        sellRate: rangeAgg.listed ? Math.round((rangeAgg.sold / rangeAgg.listed) * 100) : 0,
+        totalListed, totalSold,
+        rescueRate: totalListed ? (totalSold / totalListed) * 100 : 0,
         surplusStores, surplusCategories,
       };
     };
-    const rows30 = trendDates.map((date) => {
-      const value = agg.trendByDate.get(date) ?? { listed: 0, sold: 0 };
-      return { date, label: date.slice(5).replace('-', '/'), ...value };
-    });
     const data: RangeReportData = {
       byRange: { 7: buildRange(7), 30: buildRange(30) },
-      trendRows: { 7: rows30.slice(-7), 30: weeklyTrendFromRows(rows30) },
+      trendRows,
     };
     rangeCache.set(filter, data);
     return data;
@@ -2717,7 +2733,7 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
         <h2>📦 最常剩下・進貨調整</h2>
-        <p className="muted">{periodLabel}・{storeLabel}・還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
+        <p className="muted">{periodLabel}・{storeLabel}・上架＝已賣＋剩下・還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
         <div className="report-list-tools">
           <input placeholder="搜尋品項、分類或分店…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋品項" />
           <select value={sort} onChange={(e) => setSort(e.target.value as LeftoverSort)} aria-label="品項排序">
@@ -2734,7 +2750,7 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
               <span className="boss-rank-main">
                 <span className="boss-rank-label"><strong>{row.name}</strong><span>還剩 {row.stock} 份</span></span>
                 <span className="boss-rank-track leftover"><span style={{ width: `${(row.stock / max) * 100}%` }} /></span>
-                <small className="muted">{row.storeName}・{row.category}・已賣 {row.sold} 份・下次少進約 {row.reduce} 份</small>
+                <small className="muted">{row.storeName}・{row.category}・上架 {row.listed}＝已賣 {row.sold}＋剩下 {row.stock} 份（剩 {Math.round(row.leftoverRate * 100)}%）・{row.advice}</small>
               </span>
             </div>
           ))}
@@ -3215,7 +3231,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
             <h4>📦 最常剩下・進貨調整</h4>
             <p className="muted boss-rank-note">{periodLabel}・{adviceStore === 'all'
               ? '全部分店彙總・點分類看商品明細'
-              : `${adviceStoreLabel}・點分類看商品明細`}・剩下含報廢與目前庫存</p>
+              : `${adviceStoreLabel}・點分類看商品明細`}・上架＝已賣＋剩下（含報廢／庫存）</p>
           </div>
           {leftoverAll.length > 0 && (
             <button type="button" className="report-view-all" onClick={() => setOpenList('leftover')}>
@@ -3232,7 +3248,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                 <button type="button" className="report-row advice-category-btn"
                   aria-expanded={expanded}
                   onClick={() => setOpenAdviceCategory(expanded ? null : row.name)}>
-                  <span>{row.name}・剩下 {row.stock} 份・已賣 {row.sold} 份</span>
+                  <span>{row.name}・上架 {row.listed}＝已賣 {row.sold}＋剩下 {row.stock} 份（剩 {Math.round(row.leftoverRate * 100)}%）</span>
                   <span className="advice-category-end">
                     <span className={`advice-pill ${row.tone}`}>{row.advice}</span>
                     <span className="advice-chevron" aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
@@ -3242,22 +3258,16 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                   <div className="advice-details">
                     {details.length === 0
                       ? <p className="muted advice-detail-empty">{periodLabel}這個分類沒有剩餘商品，不用調整。</p>
-                      : details.map((item) => {
-                        const keep = item.stock <= 2
-                          && item.stock / Math.max(1, item.stock + item.sold) <= 0.25;
-                        return (
+                      : details.map((item) => (
                           <div key={item.key} className="advice-detail-row">
                             <span className="boss-rank-art advice-detail-art"><ProductIllustration category={item.category} name={item.name} /></span>
                             <span className="advice-detail-main">
                               <strong>{item.name}</strong>
-                              <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}剩下 {item.stock} 份・已賣 {item.sold} 份</small>
+                              <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}上架 {item.listed}＝已賣 {item.sold}＋剩下 {item.stock} 份（剩 {Math.round(item.leftoverRate * 100)}%）</small>
                             </span>
-                            <span className={`advice-pill ${keep ? 'keep' : 'cut'}`}>
-                              {keep ? '維持進貨' : `下次少進約 ${item.reduce} 份`}
-                            </span>
+                            <span className={`advice-pill ${item.tone}`}>{item.advice}</span>
                           </div>
-                        );
-                      })}
+                        ))}
                   </div>
                 )}
               </div>
@@ -3353,17 +3363,21 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
   loading?: boolean;
 }) {
   const [range, setRange] = useState<7 | 30>(7);
+  const summary = data.byRange[range];
 
   return (
     <section className="card range-surplus-card" style={{ marginTop: 16 }}>
       <ListedSoldTrend daily={[]} storeId={storeFilter} days={range} onDays={setRange}
         loading={loading} rowsByDays={data.trendRows}
         title={`近 ${range} 天剩食趨勢`} scopeLabel={storeLabel} />
-      <div className="range-summary-strip" aria-label={`近 ${range} 天剩食摘要`}>
-        <span>上架 <strong>{data.byRange[range].totalListed} 份</strong></span>
-        <span>賣出 <strong>{data.byRange[range].totalSold} 份</strong></span>
-        <span>剩下 <strong>{Math.max(0, data.byRange[range].totalListed - data.byRange[range].totalSold)} 份</strong></span>
-        <span>售出率 <strong>{data.byRange[range].sellRate}%</strong></span>
+      <div className="range-summary" aria-label={`近 ${range} 日整合統計`}>
+        <h4>近 {range} 日整合統計</h4>
+        <div className="range-summary-strip">
+          <span>上架 <strong>{summary.totalListed} 份</strong></span>
+          <span>賣出 <strong>{summary.totalSold} 份</strong></span>
+          <span>剩下 <strong>{Math.max(0, summary.totalListed - summary.totalSold)} 份</strong></span>
+          <span>救回率 <strong>{oneDecimal(summary.rescueRate)}%</strong></span>
+        </div>
       </div>
     </section>
   );

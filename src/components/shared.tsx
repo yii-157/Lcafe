@@ -417,6 +417,9 @@ export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, d
     () => Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold])),
     [rows],
   );
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  useEffect(() => { setSelectedKey(null); }, [days, storeId]);
+  const selected = rows.find((d) => `${d.date}-${d.label}` === selectedKey) ?? null;
   return (
     <div>
       <div className="spread">
@@ -432,20 +435,39 @@ export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, d
         <span><i style={{ background: '#ddc096' }} />上架</span>
         <span><i style={{ background: '#5b7a4e' }} />賣出</span>
         {days === 30 && <span>近30日（每週）</span>}
+        <span className="trend-hint">點長條看詳細</span>
       </div>
       {loading ? <LoadingSkeleton rows={1} label="趨勢載入中" /> : (
+      <>
       <div className="bars">
-        {rows.map((d) => (
-          <div key={`${d.date}-${d.label}`} className="bar-day">
-            <div className="bar-pair">
-              <div className="bar listed" style={{ height: `${(d.listed / max) * 100}%` }} title={`${d.label} 上架 ${d.listed}`} />
-              <div className="bar sold" style={{ height: `${(d.sold / max) * 100}%` }} title={`${d.label} 賣出 ${d.sold}`} />
-            </div>
-            <div className="muted bar-label">{d.label}</div>
-            <div className="bar-num">賣{d.sold}／上{d.listed}</div>
-          </div>
-        ))}
+        {rows.map((d) => {
+          const key = `${d.date}-${d.label}`;
+          const rate = d.listed ? `${oneDecimal((d.sold / d.listed) * 100)}%` : '—';
+          return (
+          <button key={key} type="button" className={`bar-day ${selectedKey === key ? 'selected' : ''}`}
+            aria-pressed={selectedKey === key}
+            aria-label={`${d.label}，救回率 ${rate}，點看詳細`}
+            onClick={() => setSelectedKey((current) => current === key ? null : key)}>
+            <span className="bar-pair" aria-hidden="true">
+              <span className="bar listed" style={{ height: `${(d.listed / max) * 100}%` }} />
+              <span className="bar sold" style={{ height: `${(d.sold / max) * 100}%` }} />
+            </span>
+            <span className="muted bar-label">{d.label}</span>
+            <span className="bar-rate"><span>救回率</span><strong>{rate}</strong></span>
+          </button>
+          );
+        })}
       </div>
+      {selected && (
+        <div className="bar-detail" role="status" aria-label={`${selected.label}詳細`}>
+          <strong>{selected.label}</strong>
+          <span>上架 {selected.listed} 份</span>
+          <span>賣出 {selected.sold} 份</span>
+          <span>剩下 {Math.max(0, selected.listed - selected.sold)} 份</span>
+          <span>救回率 {selected.listed ? `${oneDecimal((selected.sold / selected.listed) * 100)}%` : '—'}</span>
+        </div>
+      )}
+      </>
       )}
     </div>
   );

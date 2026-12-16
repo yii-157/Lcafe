@@ -2986,8 +2986,15 @@ button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
 .surplus-fill{background:linear-gradient(90deg,#6b8f5a,var(--leaf))}
 .surplus-suggest strong{font-size:15px}
 @media(max-width:640px){.surplus-row{grid-template-columns:64px 1fr auto}.surplus-name{font-size:13px}.surplus-nums{font-size:12px}}
-.bar-num{font-size:11px;font-weight:900;color:var(--text);white-space:nowrap;text-align:center}
-.bars{align-items:end}
+.bar-rate{display:flex;flex-direction:column;align-items:center;gap:0;font-size:10px;font-weight:800;line-height:1.15;color:var(--dim);white-space:nowrap;text-align:center}
+.bar-rate strong{font-size:11px;font-weight:900;color:#415c36}
+.trend-hint{margin-left:auto;font-size:12px;font-weight:800;color:var(--dim)}
+.bars{align-items:end;height:242px}
+button.bar-day{appearance:none;background:transparent;border:0;border-radius:14px;padding:4px 0;font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button.bar-day.selected{background:var(--leaf-soft);box-shadow:inset 0 0 0 1px rgba(91,122,78,.35)}
+button.bar-day:focus-visible{outline:3px solid rgba(91,122,78,.45);outline-offset:2px}
+.bar-detail{display:flex;align-items:center;justify-content:center;gap:8px 16px;flex-wrap:wrap;margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--surface-alt,#fff8ec);font-size:13px;font-weight:800;color:var(--dim);text-align:center}
+.bar-detail strong{font-family:var(--serif);font-size:15px;color:var(--text)}
 .bar{border-radius:8px 8px 3px 3px;min-height:4px}
 .bar.sold{background:linear-gradient(180deg,#6b8f5a,var(--leaf))}
 .bar.listed{background:#e6cda8}
@@ -3060,7 +3067,9 @@ input,select,textarea{font-size:16px}
 .disposal-track span{display:block;height:100%;border-radius:inherit;background:var(--terra)}
 .disposal-card.staff .disposal-track span{background:#b7791f}
 .disposal-card.welfare .disposal-track span{background:var(--leaf)}
-.range-summary-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.range-summary{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.range-summary h4{margin:0 2px 8px;font-family:var(--serif);font-size:16px;color:var(--text)}
+.range-summary-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .range-summary-strip span{padding:9px 12px;border-radius:14px;background:var(--surface-alt,#fff8ec);font-weight:800;color:var(--dim)}
 .range-summary-strip strong{color:#334d2a}
 @media(min-width:640px){
@@ -3185,3 +3194,39 @@ input,select,textarea{font-size:16px}
 .boss-kpi strong.money-negative{color:#c0392b}
 .boss-kpis.ops-kpis .boss-kpi.is-negative{background:#fbe3dd;border-color:rgba(192,57,43,.45)}
 .boss-kpis.ops-kpis .boss-kpi.is-negative>span,.boss-kpis.ops-kpis .boss-kpi.is-negative small{color:#8a2f23}
+
+/* 報表卡片整體平衡對稱：指標卡內容置中、左右留白一致；清單列維持左資訊／右結果 */
+.boss-dashboard .boss-kpis,
+.boss-dashboard .disposal-strip,
+.boss-dashboard .sdg-strip,
+.range-summary-strip{align-items:stretch}
+.boss-dashboard .boss-kpi,
+.boss-dashboard button.boss-kpi.clickable{align-items:center;justify-content:center;text-align:center;padding-left:15px;padding-right:15px}
+.boss-dashboard .boss-kpi>span,
+.boss-dashboard .boss-kpi>small{width:100%;text-align:center}
+.boss-dashboard .boss-kpi>span{display:flex;align-items:center;justify-content:center;gap:5px}
+.boss-dashboard .boss-kpi>strong{display:flex;align-items:baseline;justify-content:center;gap:6px;width:100%;min-width:0;text-align:center;overflow-wrap:anywhere}
+.boss-dashboard .boss-summary-note{text-align:center}
+.boss-dashboard .sdg-strip>span{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-left:14px;padding-right:14px}
+.boss-dashboard .sdg-strip>span>strong{width:100%;text-align:center}
+.boss-dashboard .disposal-card{align-items:center;justify-content:center;text-align:center;padding-left:15px;padding-right:15px}
+.boss-dashboard .disposal-card>span:not(.disposal-track),
+.boss-dashboard .disposal-card>strong,
+.boss-dashboard .disposal-card>small{width:100%;text-align:center}
+.boss-dashboard .disposal-card>span:not(.disposal-track){display:flex;align-items:center;justify-content:center;gap:5px}
+.boss-dashboard .disposal-track{align-self:stretch}
+.range-summary-strip>span{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;text-align:center;padding-left:12px;padding-right:12px}
+.boss-dashboard .stat-tile,
+.range-surplus-card .stat-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-left:16px;padding-right:16px}
+.boss-dashboard .stat-tile-label,
+.boss-dashboard .stat-tile-value,
+.boss-dashboard .stat-tile-sub,
+.range-surplus-card .stat-tile-label,
+.range-surplus-card .stat-tile-value,
+.range-surplus-card .stat-tile-sub{width:100%;text-align:center}
+@media(max-width:639px){
+  .boss-dashboard .boss-kpi,
+  .boss-dashboard button.boss-kpi.clickable,
+  .boss-dashboard .disposal-card{padding-left:13px;padding-right:13px}
+  .boss-dashboard .sdg-strip>span{padding-left:12px;padding-right:12px}
+}
