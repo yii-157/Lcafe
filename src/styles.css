@@ -1888,7 +1888,8 @@ button.advice-category-btn:focus-visible { outline: 3px solid rgba(185, 28, 28, 
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .advice-detail-row + .advice-detail-row { border-top: 1px dashed var(--border); padding-top: 8px; }
-.advice-detail-main { display: grid; gap: 2px; min-width: 0; }
+.advice-detail-art { width: 52px; height: 38px; border-radius: 10px; }
+.advice-detail-main { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .advice-detail-main strong { overflow-wrap: anywhere; }
 .advice-detail-main small { color: var(--muted); }
 .advice-detail-empty { margin: 0; }

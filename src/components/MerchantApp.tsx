@@ -2687,7 +2687,7 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
       <div className="modal report-list-modal" role="dialog" aria-modal="true" aria-label="最常剩下全部品項"
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>📦 最常剩下・少進貨</h2>
+        <h2>📦 最常剩下・進貨調整</h2>
         <p className="muted">{periodLabel}・{storeLabel}・還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
         <div className="report-list-tools">
           <input placeholder="搜尋品項、分類或分店…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋品項" />
@@ -2949,7 +2949,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
 }) {
   // 核心不是賣越多越好：剩食越少越好、救回率（賣出÷上架）越高越好；不設目標，只看實際數字。
   const [openList, setOpenList] = useState<'stores' | 'leftover' | 'scrap' | 'scrapRank' | null>(null);
-  const [openAdviceCategory, setOpenAdviceCategory] = useState<string | null>(null);
+  const [openAdviceCategory, setOpenAdviceCategory] = useState<string | null | undefined>(undefined);
   const [scrapStore, setScrapStore] = useState<ScrapRankRow | null>(null);
   // 報表只有一個範圍切換：預設目前門市（頂部選定），或全部分店一起看；
   // 永續成果、最常剩下、進貨建議、趨勢都跟著它，不再另選一家分店造成衝突。
@@ -2989,8 +2989,8 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
   const periodImpact = periodMetrics.impact;
   const rescueRate = periodMetrics.listed ? (periodMetrics.sold / periodMetrics.listed) * 100 : 0;
   const scrapRate = periodMetrics.listed ? (periodMetrics.scrap / periodMetrics.listed) * 100 : 0;
-  const leftoverTop = leftoverAll.slice(0, 4);
-  const maxLeftover = Math.max(1, ...leftoverTop.map((row) => row.stock));
+  const defaultAdviceCategory = adviceRows.find((row) => row.stock > 0)?.name ?? null;
+  const effectiveAdviceCategory = openAdviceCategory === undefined ? defaultAdviceCategory : openAdviceCategory;
 
   return (
     <section className="boss-dashboard" aria-label="老闆永續儀表板">
@@ -3077,50 +3077,23 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
         <p className="boss-summary-note">賣最多：{hotBest ? `${hotBest[0]}・${hotBest[1]} 份` : '—'}</p>
       </section>
 
-      <div className="boss-grid single">
-        <section className="boss-panel">
-          <div className="boss-panel-head">
-            <div>
-              <h4>📦 最常剩下・少進貨</h4>
-              <p className="muted boss-rank-note">{periodLabel}・{leftoverStore === 'all'
-                ? '全部分店彙總・同品名合併'
-                : `${leftoverStoreLabel}剩最多品項`}</p>
-            </div>
-            {leftoverAll.length > 0 && (
-              <button type="button" className="report-view-all" onClick={() => setOpenList('leftover')}>
-                查看全部 {leftoverAll.length} 項
-              </button>
-            )}
-          </div>
-          <div className="boss-rank-list">
-            {leftoverTop.length === 0
-              ? <p className="muted">{periodLabel}沒有剩餘商品。</p>
-              : leftoverTop.map((row) => (
-                <div key={row.key} className="boss-rank-row">
-                  <span className="boss-rank-art"><ProductIllustration category={row.category} name={row.name} /></span>
-                  <span className="boss-rank-main">
-                    <span className="boss-rank-label"><strong>{row.name}</strong><span>還剩 {row.stock} 份</span></span>
-                    <span className="boss-rank-track leftover"><span style={{ width: `${(row.stock / maxLeftover) * 100}%` }} /></span>
-                    <small className="boss-advice">{row.storeName}・下次少進約 {row.reduce} 份</small>
-                  </span>
-                </div>
-              ))}
-          </div>
-        </section>
-      </div>
-
-      <section className="boss-panel advice-panel" aria-label="進貨怎麼調整">
+      <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整">
         <div className="boss-panel-head">
           <div>
-            <h4>🧺 進貨怎麼調整</h4>
+            <h4>📦 最常剩下・進貨調整</h4>
             <p className="muted boss-rank-note">{periodLabel}・{adviceStore === 'all'
-              ? '全部分店彙總・依分類剩下給建議'
-              : `${adviceStoreLabel}專屬建議・只看這家店`}</p>
+              ? '全部分店彙總・點分類看商品明細'
+              : `${adviceStoreLabel}・點分類看商品明細`}</p>
           </div>
+          {leftoverAll.length > 0 && (
+            <button type="button" className="report-view-all" onClick={() => setOpenList('leftover')}>
+              查看全部 {leftoverAll.length} 項
+            </button>
+          )}
         </div>
         <div className="report-rows advice-rows">
           {adviceRows.map((row) => {
-            const expanded = openAdviceCategory === row.name;
+            const expanded = effectiveAdviceCategory === row.name;
             const details = leftoverAll.filter((item) => item.category === row.name);
             return (
               <div key={row.name} className="advice-category">
@@ -3142,6 +3115,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
                           && item.stock / Math.max(1, item.stock + item.sold) <= 0.25;
                         return (
                           <div key={item.key} className="advice-detail-row">
+                            <span className="boss-rank-art advice-detail-art"><ProductIllustration category={item.category} name={item.name} /></span>
                             <span className="advice-detail-main">
                               <strong>{item.name}</strong>
                               <small>{adviceStore === 'all' ? `${item.storeName}・` : ''}還剩 {item.stock} 份・已賣 {item.sold} 份</small>
