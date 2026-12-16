@@ -1392,7 +1392,7 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .notif-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .notif-item {
   display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left;
-  padding: 14px; border-radius: 18px; background: var(--surface);
+  padding: 11px 13px; border-radius: 16px; background: var(--surface);
   border: 1px solid var(--border); color: var(--text); font-family: var(--sans);
   box-shadow: none; touch-action: manipulation;
 }
@@ -1400,7 +1400,7 @@ button, .product-clickable, .bottom-nav-item, .cart-bar {
 .notif-icon { font-size: 22px; line-height: 1.2; flex: 0 0 auto; }
 .notif-main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .notif-title { font-weight: 900; font-size: 15px; }
-.notif-body { color: var(--dim); font-size: 14px; font-weight: 700; }
+.notif-body { color: var(--dim); font-size: 13px; font-weight: 700; line-height: 1.35; }
 .notif-time { color: var(--dim); font-size: 12px; font-weight: 700; }
 .notif-dot {
   flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%;
@@ -2546,13 +2546,15 @@ button.scrap-rank-btn.danger { background: rgba(185,28,28,.07); border-radius: 1
   .admin-toast { animation: none; }
 }
 
-/* 永續成果核心指標 4 格：救回率／報廢率／真正浪費／報廢，填滿不留空位 */
+/* 永續成果核心指標 4 格：救回率／報廢率（目前門市一眼看，點卡進全部分店排行）／真正浪費／報廢成本。
+   下方不再整段顯示排行，點上方卡才進排行。 */
+button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
+.boss-grid.single { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 640px) {
   .boss-kpis.core-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .boss-kpis.core-kpis .boss-kpi { padding: 14px 12px; }
   .boss-kpis.core-kpis .boss-kpi strong { font-size: 30px; }
 }
-
 /* 目前門市（後台最大類）：五頁共用頂部選擇；
    數據報表與消費者惜食預設看目前門市，只用切換鈕改看全部分店。 */
 .consumer-scope-filter { margin: 0 0 10px; }
@@ -2699,4 +2701,140 @@ button.scrap-rank-btn.danger { background: rgba(185,28,28,.07); border-radius: 1
 }
 @media (min-width: 1100px) {
   .discount-chip-row { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* 2026-12-16 修：手機選門市底部面板（Portal 到 body）＋統一處理緊湊卡片列 */
+.store-picker-backdrop {
+  position: fixed; inset: 0; z-index: 89;
+  background: rgba(61, 39, 22, .38);
+}
+.store-picker-panel {
+  z-index: 90; display: flex; flex-direction: column;
+  max-height: min(78dvh, calc(100dvh - 96px)); overflow: hidden;
+}
+.store-picker-head {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 10px;
+}
+.store-picker-head strong { font-size: 16px; }
+.store-picker-close {
+  flex: 0 0 auto; width: 40px; height: 40px; min-height: 40px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface-alt, #fff8ec);
+  color: var(--text); font-size: 16px; font-weight: 900; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  touch-action: manipulation;
+}
+.store-picker-nearby {
+  flex: 0 0 auto; flex-direction: row; align-items: center; flex-wrap: wrap;
+}
+.store-picker-nearby .nearby-msg { flex: 1 1 160px; min-width: 0; }
+.store-picker-tools { flex: 0 0 auto; }
+.store-picker-list {
+  flex: 1 1 auto; min-height: 0; max-height: none;
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 767px) {
+  .store-picker-panel {
+    position: fixed; left: 12px; right: 12px; top: auto;
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    width: auto; max-width: none; box-sizing: border-box;
+    /* 頂部至少留 76px，附近門市／縣市／搜尋完整可見，不再向上蓋住頁首被切 */
+    max-height: min(72dvh, calc(100dvh - 164px));
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+    border-radius: 22px;
+  }
+  .store-picker-tools {
+    display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 8px;
+  }
+  .store-picker-tools select, .store-picker-tools input {
+    width: 100%; min-width: 0; min-height: 46px; font-size: 16px;
+  }
+  .store-picker-nearby .nearby-btn.compact { min-height: 42px; }
+}
+@media (max-width: 380px) {
+  .store-picker-tools { grid-template-columns: 100px minmax(0, 1fr); }
+}
+
+/* 統一處理：勾選框＋品名資訊＋按鈕同一卡片列，不再分離留大空白 */
+.unavailable-intro { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; }
+.unavailable-modal .batch-toolbar { margin: 10px 0; padding: 8px 10px; gap: 6px 10px; }
+.unavailable-modal .batch-select-all { min-height: 40px; }
+.unavailable-modal .batch-scrap-btn { min-height: 44px; padding: 8px 14px; }
+.unavailable-list.in-modal {
+  grid-template-columns: minmax(0, 1fr); gap: 8px;
+  margin-top: 0; padding-top: 2px; border-top: 0; max-height: 54dvh;
+}
+.unavailable-list.in-modal li.unavailable-card {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface);
+}
+.unavailable-list.in-modal li.unavailable-card.no-check {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.unavailable-card .unavailable-check {
+  min-height: 44px; padding: 0; background: transparent; border-radius: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.unavailable-card .unavailable-check input { width: 26px; height: 26px; }
+.unavailable-item-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.unavailable-item-info strong { font-size: 15.5px; overflow-wrap: anywhere; }
+.unavailable-item-info span {
+  color: var(--dim); font-size: 12.5px; font-weight: 700;
+  text-align: left; overflow-wrap: anywhere; line-height: 1.45;
+}
+.unavailable-card .unavailable-item-actions {
+  display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto;
+}
+.unavailable-card .unavailable-item-actions .unavailable-item-btn {
+  flex: 0 0 auto; min-height: 40px; padding: 7px 14px;
+  font-size: 13.5px; border-radius: 999px; white-space: nowrap;
+}
+@media (max-width: 380px) {
+  .unavailable-list.in-modal li.unavailable-card { gap: 8px; padding: 9px 10px; }
+  .unavailable-card .unavailable-item-actions .unavailable-item-btn { padding: 7px 10px; }
+}
+
+/* 總覽警示直達待處理＋待處理簡潔版 */
+.unavailable-jump{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;cursor:pointer;font:inherit}
+.unavailable-jump .unavailable-summary{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.unavailable-jump-action{flex:none;font-weight:900;padding:8px 14px;border-radius:999px;background:#fff8ec;border:1px solid #e7dbc6}
+.pending-panel{margin:12px 0;padding:14px;display:grid;gap:12px}
+.pending-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pending-summary span{background:#fff8ec;border:1px solid #e7dbc6;border-radius:14px;padding:10px;display:grid;gap:2px}
+.pending-summary small{color:#8a6d4f;font-weight:700}
+.pending-summary strong{font-size:18px}
+.pending-batch{margin:0}
+.pending-row .product-main{display:grid;gap:6px}
+.pending-data-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.pending-data-grid span{background:#faf6ef;border:1px solid #e7dbc6;border-radius:10px;padding:7px 8px;font-weight:800;overflow-wrap:anywhere}
+.pending-data-grid small{display:block;color:#8a6d4f;font-weight:700;margin-bottom:2px}
+@media(max-width:767px){.pending-summary{grid-template-columns:repeat(2,1fr)}.pending-data-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.unavailable-jump{align-items:flex-start}.unavailable-jump-action{padding:7px 10px}}
+
+/* 2026-12-16 修：折扣預設均分、自訂整列不擠壓 */
+.discount-chip-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.discount-chip { white-space: nowrap; padding-inline: 6px; }
+.discount-custom {
+  grid-column: 1 / -1; width: 100%; min-height: 64px; padding: 10px 14px;
+  justify-content: center; gap: 10px; white-space: nowrap; box-sizing: border-box;
+}
+.discount-custom-control { gap: 8px; }
+.discount-custom-control input { flex: 0 0 88px; width: 88px; min-height: 44px; font-size: 18px; }
+@media (min-width: 640px) {
+  .discount-chip-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* 2026-12-16 修：折扣格式整區重排（切換＋預設＋自訂） */
+.discount-format-row { display: grid; grid-template-columns: auto minmax(240px, 340px); align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
+.discount-format-row .quick-label { white-space: nowrap; }
+.discount-mode-toggle { width: 100%; box-sizing: border-box; }
+.discount-mode-toggle button { min-height: 48px; padding: 8px 12px; font-size: 16px; }
+.discount-chip-row { gap: 10px; margin-top: 12px; }
+.discount-chip { min-height: 60px; font-size: 17px; }
+.discount-custom { justify-content: space-between; padding: 10px 16px; font-size: 16px; }
+.discount-custom-control input { flex-basis: 96px; width: 96px; }
+@media (max-width: 639px) {
+  .discount-format-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .discount-chip-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

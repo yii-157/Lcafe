@@ -446,29 +446,39 @@ export function expiryFromChoice(choice: ShelfLifeChoice, closingTime: string): 
 }
 
 export interface ExpiryInfo {
-  label: string; // 保存至 18:00・剩 2小時15分／已過保存時限
-  state: 'ok' | 'soon' | 'expired'; // soon = 不到 1 小時
+  label: string; // 剩 3小時43分下架／已下架／已過保存時限
+  state: 'ok' | 'soon' | 'expired'; // soon = 距下架不到 1 小時
   minutesLeft: number;
   expiresAt: Date;
 }
-/** 保存時限倒數；沒有 expires_at 的舊商品以「上架當日」打烊為準，隔天不會自動變今日再上架。 */
+/** 下架倒數；沒有 expires_at 的舊商品以「上架當日」打烊為準，隔天不會自動變今日再上架。 */
 export function expiryInfo(product: Product, store?: Store | null): ExpiryInfo {
   const createdDate = product.created_at ? taipeiDateStr(new Date(product.created_at)) : taipeiDateStr();
   const closing = store?.closing_time ?? '22:00';
   const expiresAt = product.expires_at
     ? new Date(product.expires_at)
     : new Date(`${createdDate}T${closing.length === 5 ? `${closing}:00` : closing}+08:00`);
-  const minutesLeft = Math.floor((expiresAt.getTime() - Date.now()) / 60000);
-  if (minutesLeft <= 0) {
+  const now = Date.now();
+  const minutesLeft = Math.floor((expiresAt.getTime() - now) / 60000);
+  if (expiresAt.getTime() <= now) {
     return { label: '已過保存時限', state: 'expired', minutesLeft, expiresAt };
   }
-  const h = Math.floor(minutesLeft / 60);
-  const m = minutesLeft % 60;
-  const expiryParts = taipeiParts(expiresAt);
-  const expiryDay = pickupDateLabel(expiryParts.date);
-  const remain = h > 0 ? `剩 ${h}小時${m ? `${m}分` : ''}` : `剩 ${m}分`;
-  const label = `保存至 ${expiryDay === '今日' ? '' : `${expiryDay} `}${expiryParts.time}・${remain}`;
-  return { label, state: minutesLeft < 60 ? 'soon' : 'ok', minutesLeft, expiresAt };
+  // 實際下架取「保存期限」與「剩食時段結束（打烊前 1 小時）」較早者；
+  // 保存期限非今日的商品不開放販售，膠囊仍只顯示距離保存期限的剩餘時間。
+  const expiryDate = taipeiDateStr(expiresAt);
+  const delistAt = expiryDate === taipeiDateStr()
+    ? new Date(Math.min(floorHalfHour(expiresAt).getTime(), closingMinusHour(expiryDate, closing).getTime()))
+    : expiresAt;
+  if (delistAt.getTime() <= now) {
+    return { label: '已下架', state: 'expired', minutesLeft, expiresAt };
+  }
+  const minutesToDelist = Math.ceil((delistAt.getTime() - now) / 60000);
+  return {
+    label: `剩 ${durationLabel(minutesToDelist)}下架`,
+    state: minutesToDelist <= 60 ? 'soon' : 'ok',
+    minutesLeft,
+    expiresAt,
+  };
 }
 
 export interface TrendDay { date: string; label: string; listed: number; sold: number }

@@ -298,7 +298,7 @@ export default function CustomerApp() {
   // 站內通知中心：只通知個人操作（訂單狀態/取餐提醒/點數/任務/折價券），不通知新上架商品；不是推播
   interface AppNotification {
     id: string; icon: string; title: string; body: string;
-    at: number; priority: number; target: Tab | 'rewards'; storeId?: string; orderView?: 'active' | 'past';
+    at: number; priority: number; target: Tab | 'rewards'; storeId?: string; orderView?: 'active' | 'past'; orderId?: string;
   }
   const notifications: AppNotification[] = useMemo(() => {
     if (!profile) return []; // 未登入不產生個人通知，也不會顯示未讀紅點
@@ -371,9 +371,9 @@ export default function CustomerApp() {
         && cancelledAt >= recent) {
         list.push({
           id: `order-cancelled-by-merchant-${o.id}`, icon: '⚠️',
-          title: '商家已取消你的訂單',
-          body: `${storeShortName(store?.name) || '門市'}・取消原因：${o.cancellation_reason?.trim() || '門市未填寫原因'}・${itemsLabel}・訂單金額 ${nt(o.total)}・${cancellationDetails(o).join('；')}`,
-          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past',
+          title: '商家已取消訂單',
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${nt(o.total)}・${o.cancellation_reason?.trim() || '未填原因'}・${isOnlinePayment(o.payment_method) ? '退款退回原付款管道' : '現場未付款'}`,
+          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
         });
       }
       // 消費者自己取消已完成線上付款：自動發退款通知，說明退回原付款管道。
@@ -381,19 +381,19 @@ export default function CustomerApp() {
         && isOnlinePayment(o.payment_method) && cancelledAt >= recent) {
         list.push({
           id: `order-refund-${o.id}`, icon: '↩️',
-          title: `退款通知・${nt(o.total)} 退回原付款管道`,
-          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${cancellationDetails(o).join('；')}`,
-          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past',
+          title: `退款 ${nt(o.total)}`,
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${paymentLabel(o.payment_method)}退回原付款管道`,
+          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
         });
       }
       if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
         const pk = orderPickupInfo(o, store, products);
         list.push({
           id: `order-status-${o.id}-ready`, icon: '🛍️',
-          title: '店家已確認，餐點可以取貨了，帶 QR 到門市取餐',
+          title: '可取貨・帶 QR 到店',
           body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 1,
-          target: 'orders', orderView: 'active',
+          target: 'orders', orderView: 'active', orderId: o.id,
         });
       }
       if (settings.notifyPickup && isActiveOrder(o.status)) {
@@ -402,9 +402,9 @@ export default function CustomerApp() {
         if (mins <= settings.pickupReminderMinutes && pk.state !== 'after') {
           list.push({
             id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
-            title: mins > 0 ? `取餐提醒：還有 ${mins} 分鐘` : '取餐時間到了，帶 QR 到門市取餐',
+            title: mins > 0 ? `取餐提醒・還有 ${mins} 分鐘` : '取餐時間到了・帶 QR 到店',
             body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
-            at: pk.startAt.getTime(), priority: 0, target: 'orders', orderView: 'active',
+            at: pk.startAt.getTime(), priority: 0, target: 'orders', orderView: 'active', orderId: o.id,
           });
         }
       }
@@ -413,7 +413,7 @@ export default function CustomerApp() {
         list.push({
           id: `points-${o.id}`, icon: '⭐',
           title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
-          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・完成取貨入帳`,
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
         });
       }
@@ -430,7 +430,7 @@ export default function CustomerApp() {
         list.push({
           id: `task-claimed-${t.task_key}-${t.week_key}`, icon: '⭐',
           title: `任務點數入帳 +${t.points} 點${balanceLabel(key)}`,
-          body: `${taskNames[t.task_key] ?? '本週任務'}・任務獎勵入帳`,
+          body: `${taskNames[t.task_key] ?? '本週任務'}`,
           at: claimedAt, priority: 4, target: 'rewards',
         });
       }
@@ -438,8 +438,8 @@ export default function CustomerApp() {
         if (t.done && !t.claimed) {
           list.push({
             id: `task-${taipeiWeekKey()}-${t.key}`, icon: t.icon,
-            title: `任務完成，可領 +${t.reward} 點：${t.name}`,
-            body: `${t.desc}（${t.progress}/${t.target}）・去惜食頁領取`,
+            title: `任務完成・可領 +${t.reward} 點`,
+            body: `${t.name}・${t.progress}/${t.target}`,
             at: now, priority: 2, target: 'rewards',
           });
         }
@@ -459,9 +459,9 @@ export default function CustomerApp() {
           list.push({
             id: `coupon-redeemed-${c.id}`, icon: '🎟️',
             title: redeemed
-              ? `已扣除 ${redeemed.points} 點，兌換 NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
-              : `折價券已入帳 NT$${c.amount}`,
-            body: `${c.title}折 ${nt(c.amount)}${c.expires_at ? `・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 前可用` : ''}`,
+              ? `-${redeemed.points} 點・NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
+              : `NT$${c.amount} 折價券入帳`,
+            body: c.expires_at ? `期限 ${new Date(c.expires_at).toLocaleDateString('zh-TW')}` : c.title,
             at: createdAt, priority: 4, target: 'rewards',
           });
         }
@@ -474,7 +474,7 @@ export default function CustomerApp() {
             title: daysLeft <= 1
               ? `NT$${c.amount} 折價券今天到期`
               : `NT$${c.amount} 折價券 ${daysLeft} 天後到期`,
-            body: `${c.title}折 ${nt(c.amount)}・${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期，結帳時記得使用`,
+            body: `期限 ${new Date(c.expires_at).toLocaleDateString('zh-TW')}`,
             at: now, priority: 2, target: 'rewards',
           });
         }
@@ -501,7 +501,10 @@ export default function CustomerApp() {
     if (n.storeId) setStoreFilter(n.storeId);
     if (n.orderView) setOrderView(n.orderView);
     setTab(n.target);
-    window.scrollTo({ top: 0 });
+    if (n.orderId) {
+      window.setTimeout(() => document.getElementById(`order-${n.orderId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+    } else window.scrollTo({ top: 0 });
     if (n.target === 'home') scrollToFirstProduct();
   }
 
@@ -896,7 +899,7 @@ export default function CustomerApp() {
                             <span className="line"><StoreIcon />{storeShortName(store?.name)}</span>
                             {pk && (
                               <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
-                                <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
+                                <ClockIcon />{pk.shortLabel}
                               </span>
                             )}
                             <span className="line"><ExpiryPill product={p} store={store} /></span>
@@ -950,7 +953,6 @@ export default function CustomerApp() {
                 <article key={s.id} className="card store-card">
                   <div className="spread">
                     <strong className="serif" style={{ fontSize: 19 }}>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong>
-                    <span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
                   </div>
                   <p className="store-line"><MapPinIcon size={16} />{s.address || '地址請洽門市'}</p>
                   <p className="store-line"><ClockIcon size={16} />打烊 {s.closing_time.slice(0, 5)}・剩食取餐 {pk.windowLabel} 自選時間</p>
@@ -1027,7 +1029,7 @@ export default function CustomerApp() {
               const soon = isActiveOrder(o.status)
                 && minutesUntilPickupWindow(pk) <= settings.pickupReminderMinutes && pk.state !== 'after';
               return (
-                <article key={o.id} className={`card ${soon ? 'order-soon' : ''}`} style={{ marginBottom: 12 }}>
+                <article key={o.id} id={`order-${o.id}`} className={`card ${soon ? 'order-soon' : ''}`} style={{ marginBottom: 12 }}>
                   <div className="spread">
                     <strong className="serif">{o.order_no}</strong>
                     <span className={`badge ${o.status === 'cancelled' ? 'gray' : effectiveStatus(o.status) === 'ready' ? '' : o.status === 'completed' ? 'done' : 'warn'}`}>
@@ -1195,13 +1197,10 @@ export default function CustomerApp() {
                 </button>
               )}
             </div>
-            <p className="muted" style={{ marginTop: 4 }}>
-              站內通知，開網站時更新；取餐瀏覽器提醒在「我的」頁設定。
-            </p>
             {notifications.length === 0 ? (
               <div className="empty-note">
                 <div className="big">目前沒有通知</div>
-                <p>依你的通知設定，訂單、取餐、點數與折價券通知會出現在這裡。</p>
+                
               </div>
             ) : (
               <div className="notif-list">
@@ -1651,7 +1650,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <div className="product-meta" style={{ marginTop: 12 }}>
           {pk ? (
             <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
-              <ClockIcon />{pk.shortLabel}<span className={`pickup-pill ${pk.state}`}>{pk.countdownLabel}</span>
+              <ClockIcon />{pk.shortLabel}
             </span>
           ) : (
             <span className="line pickup urgent"><ClockIcon />{range.label}</span>
