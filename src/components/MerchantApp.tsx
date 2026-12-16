@@ -3153,37 +3153,6 @@ const RevenueSection = memo(function RevenueSection({ agg }: { agg: ReportStoreA
   );
 });
 
-const ComparisonSection = memo(function ComparisonSection({ categoryRows, storeRows }: {
-  categoryRows: ReturnType<ReturnType<typeof buildReportData>['getCategoryRows']>; storeRows: StoreRankRow[];
-}) {
-  return (
-    <div className="board report-board" style={{ marginTop: 16 }}>
-      <section className="card">
-        <CategoryBars orders={[]} rows={categoryRows} title="各分類賣出份數" />
-      </section>
-      <section className="card">
-        <h3 className="report-sec">門市惜食比較</h3>
-        {storeRows.map((row, i) => (
-          <div key={row.id} className="cat-bar-row">
-            <span className="cat-bar-name">{row.name}</span>
-            <span className="cat-bar-track">
-              <span className="cat-bar-fill" style={{ width: `${row.hasData ? Math.min(100, row.rate) : 0}%`,
-                background: ['#5b7a4e', '#c96f4a', '#b7791f'][i % 3] }} />
-            </span>
-            <span className="cat-bar-num">{row.hasData ? `救回率 ${row.rate}%・剩下 ${row.leftover} 份` : '尚無惜食數據'}</span>
-          </div>
-        ))}
-        {storeRows.map((row) => (
-          <div key={`${row.id}-sub`} className="spread muted" style={{ marginTop: 6 }}>
-            <span>{row.name}</span>
-            <span>減少浪費 {oneDecimal(row.foodKg)} kg・減少碳排 {oneDecimal(row.co2Kg)} kg</span>
-          </div>
-        ))}
-      </section>
-    </div>
-  );
-});
-
 function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, currentStoreName }: {
   orders: Order[]; products: Product[];
   daily: DailyListing[];
@@ -3245,13 +3214,10 @@ function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, 
         <RevenueSection agg={agg} />
       </DeferredReportSection>
       <DeferredReportSection minHeight={620}>
-        <RangeSurplusReport
+        <RangeSurplusReport storeLabel={storeLabel}
           data={report.getRange(storeFilter)}
           storeFilter={storeFilter} loading={loading}
         />
-      </DeferredReportSection>
-      <DeferredReportSection minHeight={360}>
-        <ComparisonSection categoryRows={report.getCategoryRows(storeFilter)} storeRows={report.getComparison(storeFilter)} />
       </DeferredReportSection>
     </>
   );
@@ -3261,8 +3227,8 @@ function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, 
  * 近7日/近30日趨勢＋剩食區：兩組數據已在 buildReportData 預先算好，
  * 切換只換已算好的數據，不重新查詢、不重算整頁報表。
  */
-const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter, loading }: {
-  data: RangeReportData;
+const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter, loading, storeLabel }: {
+  data: RangeReportData; storeLabel: string;
   storeFilter: 'all' | string;
   loading?: boolean;
 }) {
@@ -3277,15 +3243,14 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
       </section>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <h3>近 {range} 天剩食</h3>
-        <p className="muted">跟著上方報表範圍</p>
+        <div className="surplus-head"><h3>近 {range} 天剩食</h3><span className="surplus-scope">{storeLabel}</span></div>
         {loading && totalListed === 0 && totalSold === 0 ? <LoadingSkeleton rows={2} label="剩食數據載入中" /> : (
           <>
             <StatTiles tiles={[
               { label: '上架', value: `${totalListed} 份` },
               { label: '賣出', value: `${totalSold} 份`, tone: 'leaf' },
               { label: '剩下', value: `${Math.max(0, totalListed - totalSold)} 份`, tone: 'sun' },
-              { label: '成功售出率', value: `${sellRate}%` },
+              { label: '售出率', value: `${sellRate}%` },
             ]} />
             <div className="legend">
               <span><i style={{ background: '#5b7a4e' }} />賣出</span>
@@ -3297,19 +3262,19 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
                 <span className="surplus-track">
                   <span className="surplus-fill" style={{ width: `${row.listed ? (row.sold / row.listed) * 100 : 0}%` }} />
                 </span>
-                <span className="surplus-nums">上架 {row.listed}・賣出 {row.sold}・剩下 {row.left}</span>
-                <span className="surplus-suggest">{row.suggest > 0 ? <>下次建議上架 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
+                <span className="surplus-nums">賣 {row.sold}／{row.listed}・剩 {row.left}</span>
+                <span className="surplus-suggest">{row.suggest > 0 ? <>建議 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
               </div>
             ))}
             <h4 className="surplus-sub">各分類</h4>
-            {surplusCategories.map((row) => (
+            {surplusCategories.filter((row) => row.name !== '咖啡飲品').map((row) => (
               <div key={row.name} className="surplus-row">
                 <span className="surplus-name">{row.name}</span>
                 <span className="surplus-track">
                   <span className="surplus-fill" style={{ width: `${row.sold + row.stock ? (row.sold / (row.sold + row.stock)) * 100 : 0}%` }} />
                 </span>
-                <span className="surplus-nums">賣出 {row.sold}・現在還剩 {row.stock}</span>
-                <span className="surplus-suggest">{row.suggest > 0 ? <>下次建議上架 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
+                <span className="surplus-nums">賣 {row.sold}・剩 {row.stock}</span>
+                <span className="surplus-suggest">{row.suggest > 0 ? <>建議 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
               </div>
             ))}
           </>

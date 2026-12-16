@@ -2913,3 +2913,18 @@ button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
 .merchant-bell-item span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .merchant-bell-empty { margin:8px 2px; }
 @media (max-width:480px) { .admin-top-actions .user-pill { display:none; } }
+
+/* 近7天剩食美化：少字、大條、隨門市標籤 */
+.surplus-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.surplus-head h3{margin:0}
+.surplus-scope{padding:5px 12px;border-radius:999px;background:var(--leaf-soft);color:#415c36;font-size:13px;font-weight:900;white-space:nowrap}
+.surplus-row{padding:12px 14px;border:1px solid var(--border);border-radius:16px;background:var(--surface);margin-top:10px}
+.surplus-track{height:14px;background:#f0d9c8}
+.surplus-fill{background:linear-gradient(90deg,#6b8f5a,var(--leaf))}
+.surplus-suggest strong{font-size:15px}
+@media(max-width:640px){.surplus-row{grid-template-columns:64px 1fr auto}.surplus-name{font-size:13px}.surplus-nums{font-size:12px}}
+.bar-num{font-size:11px;font-weight:900;color:var(--text);white-space:nowrap;text-align:center}
+.bars{align-items:end}
+.bar{border-radius:8px 8px 3px 3px;min-height:4px}
+.bar.sold{background:linear-gradient(180deg,#6b8f5a,var(--leaf))}
+.bar.listed{background:#e6cda8}

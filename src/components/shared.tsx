@@ -442,7 +442,7 @@ export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, d
               <div className="bar sold" style={{ height: `${(d.sold / max) * 100}%` }} title={`${d.label} 賣出 ${d.sold}`} />
             </div>
             <div className="muted bar-label">{d.label}</div>
-            <div className="muted bar-label">{d.sold}/{d.listed}</div>
+            <div className="bar-num">賣{d.sold}／上{d.listed}</div>
           </div>
         ))}
       </div>
