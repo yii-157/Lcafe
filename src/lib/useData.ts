@@ -138,7 +138,7 @@ export function useData(): AppData {
 
         const fetchProducts = async () => {
           const pr = await withTimeout(client.from('products')
-            .select('id,store_id,name,category,description,original_price,rescue_price,stock,sold_count,is_on_shelf,expires_at,ingredients,allergens,calories,disposal_status,disposal_qty,disposed_at,created_at')
+            .select('id,store_id,name,category,description,original_price,rescue_price,stock,sold_count,is_on_shelf,expires_at,ingredients,allergens,calories,disposal_status,disposal_qty,disposed_at,disposal_reason,disposal_cost,created_at')
             .order('created_at', { ascending: false }));
           if (pr.data) { setStable(setProducts, pr.data as Product[]); return; }
           if (!pr.error) return;
@@ -191,14 +191,20 @@ export function useData(): AppData {
           const orderItems = 'order_items(id,order_id,product_id,name_snapshot,category_snapshot,price,qty,expires_at_snapshot,pickup_start_at,pickup_end_at)';
           const baseFields = `id,order_no,customer_id,customer_name,store_id,status,total,discount_amount,coupon_id,points_earned,payment_method,payment_status,pickup_code,pickup_at,pickup_start_at,pickup_end_at,note,created_at,completed_at,${orderItems}`;
           const withCancel = await withTimeout(client.from('orders')
-            .select(`${baseFields},cancelled_by,cancelled_at`)
+            .select(`${baseFields},cancelled_by,cancelled_at,cancellation_reason,refund_status`)
             .order('created_at', { ascending: false }).limit(300));
-          // 舊資料庫尚未跑商家取消通知 SQL：退回舊欄位，訂單頁仍可正常顯示
-          const result = withCancel.error
-            ? await withTimeout(client.from('orders')
+          // 舊資料庫尚未跑最新取消/退款 SQL：逐級退回舊欄位，訂單頁仍可正常顯示
+          let result: { data: unknown; error: { message: string } | null } = withCancel;
+          if (result.error) {
+            result = await withTimeout(client.from('orders')
+              .select(`${baseFields},cancelled_by,cancelled_at`)
+              .order('created_at', { ascending: false }).limit(300));
+          }
+          if (result.error) {
+            result = await withTimeout(client.from('orders')
               .select(baseFields)
-              .order('created_at', { ascending: false }).limit(300))
-            : withCancel;
+              .order('created_at', { ascending: false }).limit(300));
+          }
           const list = (result.data as unknown as Order[]) ?? [];
           setStable(setOrders, list);
           if (prof.role === 'merchant') {

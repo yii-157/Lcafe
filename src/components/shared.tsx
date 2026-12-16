@@ -200,7 +200,7 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
     if (!open) { setPanelStyle(undefined); return; }
     const place = () => {
       const el = pickerRef.current;
-      if (!el || window.innerWidth <= 480) { setPanelStyle(undefined); return; }
+      if (!el || window.innerWidth <= 767) { setPanelStyle(undefined); return; }
       const rect = el.getBoundingClientRect();
       const width = Math.min(420, window.innerWidth - 24);
       const left = Math.min(Math.max(rect.left, 12), window.innerWidth - width - 12);
@@ -473,8 +473,9 @@ export function OrderTimeline({ order, compact }: { order: Order; compact?: bool
 }
 
 /** 站內確認視窗（取代 window.confirm，避免瀏覽器封鎖時按了沒反應） */
-export function ConfirmModal({ title, message, confirmLabel, busy, onCancel, onConfirm }: {
+export function ConfirmModal({ title, message, confirmLabel, busy, confirmDisabled, children, onCancel, onConfirm }: {
   title: string; message: string; confirmLabel: string; busy?: boolean;
+  confirmDisabled?: boolean; children?: React.ReactNode;
   onCancel: () => void; onConfirm: () => void;
 }) {
   useBodyScrollLock(true);
@@ -490,9 +491,10 @@ export function ConfirmModal({ title, message, confirmLabel, busy, onCancel, onC
         <button className="close-x" aria-label="關閉" disabled={busy} onClick={onCancel}>✕</button>
         <h2>{title}</h2>
         <p style={{ marginTop: 10, lineHeight: 1.6 }}>{message}</p>
+        {children}
         <div className="row" style={{ marginTop: 20, justifyContent: 'flex-end' }}>
           <button className="ghost" disabled={busy} onClick={onCancel}>取消</button>
-          <button className="danger" disabled={busy} onClick={onConfirm}>
+          <button className="danger" disabled={busy || confirmDisabled} onClick={onConfirm}>
             {busy ? '處理中…' : confirmLabel}
           </button>
         </div>

@@ -24,8 +24,8 @@ insert into public.products (id, store_id, name, category, description, original
 select v.id, s.id, '驚喜盲包', '盲包', v.description, v.original_price, v.rescue_price, v.stock, v.sold_count, true
 from (values
   ('a0000000-0000-4000-8000-000000000012'::uuid, 'L咖啡廳 台中科大門市', '隨機組合：麵包＋甜點，拆開才知道', 150, 89, 6, 18),
-  ('a0000000-0000-4000-8000-000000000013'::uuid, 'L咖啡廳 健行門市', '隨機組合：三明治＋飲品，拆開才知道', 160, 95, 5, 15),
-  ('a0000000-0000-4000-8000-000000000014'::uuid, 'L咖啡廳 文心一店', '隨機組合：糕點＋咖啡，拆開才知道', 145, 85, 4, 12)
+  ('a0000000-0000-4000-8000-000000000013'::uuid, 'L咖啡廳 健行門市', '隨機組合：三明治＋甜點，拆開才知道', 160, 95, 5, 15),
+  ('a0000000-0000-4000-8000-000000000014'::uuid, 'L咖啡廳 文心一店', '隨機組合：糕點＋輕食，拆開才知道', 145, 85, 4, 12)
 ) as v(id, store_name, description, original_price, rescue_price, stock, sold_count)
 join public.stores s on s.name = v.store_name
 on conflict (id) do update set

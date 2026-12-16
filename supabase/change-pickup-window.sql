@@ -11,11 +11,11 @@ alter table public.products add column if not exists disposal_status text;
 alter table public.products add column if not exists disposal_qty int;
 alter table public.products add column if not exists disposed_at timestamptz;
 -- 舊版其他去向紀錄統一改為報廢，限制收緊為只接受 scrap
+alter table public.products
+  drop constraint if exists products_disposal_status_check;
 update public.products
    set disposal_status = 'scrap'
  where disposal_status is not null and disposal_status <> 'scrap';
-alter table public.products
-  drop constraint if exists products_disposal_status_check;
 alter table public.products
   add constraint products_disposal_status_check
   check (disposal_status is null or disposal_status = 'scrap');

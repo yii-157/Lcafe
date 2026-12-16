@@ -122,7 +122,7 @@ function makeChosenInfo(at: Date): PickupInfo {
 export interface ProductPickupRange {
   info: PickupInfo | null;
   available: boolean; // 剩食營業時間內還有可選時段（且在保存期限內）
-  reason: 'ok' | 'expired' | 'too-early' | 'no-slot' | 'not-today';
+  reason: 'ok' | 'expired' | 'too-early' | 'no-slot' | 'not-today' | 'drink';
   label: string; // 今日 16:00–18:00 可取餐／保存期限太早・剩食時段賣不了
   expiresAt: Date;
   startAt: Date;
@@ -143,6 +143,9 @@ export function productPickupRange(product: Product, store?: Store | null): Prod
   const lastSlotAt = new Date(Math.min(
     closingMinusHour(date, closing).getTime(), floorHalfHour(expiresAt).getTime()));
   const base = { expiresAt, startAt, lastSlotAt };
+  if (product.category === '咖啡飲品') {
+    return { ...base, info: null, available: false, reason: 'drink', label: '飲品現做・不列入剩食' };
+  }
   if (expiresAt.getTime() <= Date.now()) {
     return { ...base, info: null, available: false, reason: 'expired', label: '已過保存時限' };
   }
@@ -278,13 +281,21 @@ export function minutesUntilPickupWindow(info: PickupInfo): number {
 
 /** 消費者買不到的原因（後台提示用）；買得到回傳 null */
 export function productUnavailableReason(product: Product, store?: Store | null): string | null {
+  if (product.category === '咖啡飲品') return '飲品現做・不列入剩食';
   if (product.stock <= 0) return '已賣完';
   const range = productPickupRange(product, store);
   if (range.reason === 'expired') return '已過保存時限';
   if (range.reason === 'too-early') return '保存期限太早・剩食時段賣不了';
   if (range.reason === 'not-today') return '非今日惜食';
-  if (range.reason === 'no-slot') return '剩食時段已結束・待處理去向';
+  if (range.reason === 'no-slot') return '剩食時段已結束・已自動下架，待處理報廢';
   return null;
+}
+
+/** 當日時段結束/過期且未報廢：自動下架待處理，隔天不自動上架。 */
+export function isEndedUnsold(product: Product, store?: Store | null): boolean {
+  if (product.stock <= 0 || product.disposal_status) return false;
+  const reason = productPickupRange(product, store).reason;
+  return reason === 'expired' || reason === 'no-slot' || reason === 'not-today' || reason === 'drink';
 }
 
 export interface Impact { portions: number; moneySaved: number; foodKg: number; co2Kg: number; trees: number }
@@ -440,11 +451,13 @@ export interface ExpiryInfo {
   minutesLeft: number;
   expiresAt: Date;
 }
-/** 保存時限倒數；沒有 expires_at 的舊商品預設今日打烊前 */
+/** 保存時限倒數；沒有 expires_at 的舊商品以「上架當日」打烊為準，隔天不會自動變今日再上架。 */
 export function expiryInfo(product: Product, store?: Store | null): ExpiryInfo {
+  const createdDate = product.created_at ? taipeiDateStr(new Date(product.created_at)) : taipeiDateStr();
+  const closing = store?.closing_time ?? '22:00';
   const expiresAt = product.expires_at
     ? new Date(product.expires_at)
-    : taipeiClosingInstant(store?.closing_time ?? '22:00', 0);
+    : new Date(`${createdDate}T${closing.length === 5 ? `${closing}:00` : closing}+08:00`);
   const minutesLeft = Math.floor((expiresAt.getTime() - Date.now()) / 60000);
   if (minutesLeft <= 0) {
     return { label: '已過保存時限', state: 'expired', minutesLeft, expiresAt };

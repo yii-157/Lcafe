@@ -1,5 +1,22 @@
 export type Role = 'customer' | 'merchant';
 
+/** 報廢處理方式：丟掉、給員工、捐社福；三種都列入報廢成本。 */
+export type DisposalMethod = 'discard' | 'staff' | 'welfare';
+export const DISPOSAL_OPTIONS: { value: DisposalMethod; label: string; icon: string; hint: string }[] = [
+  { value: 'discard', label: '丟掉', icon: '🗑', hint: '直接丟棄' },
+  { value: 'staff', label: '員工', icon: '🧑‍🍳', hint: '給門市員工' },
+  { value: 'welfare', label: '社福', icon: '🤝', hint: '捐社福機構' },
+];
+export function normalizeDisposalMethod(v?: string | null): DisposalMethod | null {
+  if (v === 'discard' || v === 'scrap') return 'discard';
+  if (v === 'staff' || v === 'welfare') return v;
+  return null;
+}
+export function disposalLabel(v?: string | null): string {
+  const m = normalizeDisposalMethod(v);
+  return DISPOSAL_OPTIONS.find((o) => o.value === m)?.label ?? '丟掉';
+}
+
 export interface Profile {
   id: string;
   role: Role;
@@ -33,9 +50,11 @@ export interface Product {
   ingredients?: string | null; // 成分（舊資料可能沒有，前端依分類給預設提示）
   allergens?: string | null; // 過敏原
   calories?: number | null; // 熱量 kcal（估算）
-  disposal_status?: 'scrap' | null; // 沒賣出去向：只留直接報廢
+  disposal_status?: DisposalMethod | 'scrap' | null; // 報廢處理：丟掉／員工／社福（scrap 為舊資料）
   disposal_qty?: number | null; // 報廢記錄份數
   disposed_at?: string | null; // 報廢記錄時間
+  disposal_reason?: string | null; // 報廢原因
+  disposal_cost?: number | null; // 報廢成本快照（原價×份數；三種處理都計入）
   created_at: string;
 }
 
@@ -112,6 +131,8 @@ export interface Order {
   completed_at: string | null;
   cancelled_by?: 'customer' | 'merchant' | null; // 誰取消（舊訂單可能沒有，不推測）
   cancelled_at?: string | null;
+  cancellation_reason?: string | null; // 店家取消原因（必填並通知消費者）
+  refund_status?: string | null; // refund_to_original=退款退回原付款管道
   order_items?: OrderItem[];
 }
 
@@ -130,7 +151,8 @@ export interface PlatformStats {
   total_portions: number;
 }
 
-export const CATEGORIES = ['麵包糕點', '輕食三明治', '甜點蛋糕', '咖啡飲品', '盲包'] as const;
+// 飲品現做、不列入剩食；咖啡飲品係數/成分僅保留給歷史訂單顯示。
+export const CATEGORIES = ['麵包糕點', '輕食三明治', '甜點蛋糕', '盲包'] as const;
 
 // 每個分類一份惜食的估算值（報告中請標註為估算值並附來源）
 export const COEFFICIENTS: Record<string, { foodKg: number; co2Kg: number }> = {
@@ -206,6 +228,6 @@ export const CATEGORY_FOOD_INFO: Record<string, { ingredients: string; allergens
   '輕食三明治': { ingredients: '吐司或貝果、火腿或雞肉、起司、生菜、番茄、美乃滋', allergens: '麩質、蛋、奶、大豆', calories: 420 },
   '甜點蛋糕': { ingredients: '麵粉、雞蛋、奶油、牛奶、糖、可可或焦糖', allergens: '麩質、蛋、奶', calories: 350 },
   '咖啡飲品': { ingredients: '咖啡豆、水（拿鐵另含牛奶）', allergens: '奶（拿鐵）；美式無常見過敏原', calories: 120 },
-  '盲包': { ingredients: '隨機組合當日剩餘麵包、甜點或飲品，內容以取餐時為準', allergens: '可能含麩質、蛋、奶、堅果，過敏者請先詢問店員', calories: 550 },
+  '盲包': { ingredients: '隨機組合當日剩餘麵包、甜點或輕食，內容以取餐時為準', allergens: '可能含麩質、蛋、奶、堅果，過敏者請先詢問店員', calories: 550 },
 };
 export const DEFAULT_FOOD_INFO = { ingredients: '成分請洽店員確認', allergens: '過敏原請洽店員確認', calories: 300 };

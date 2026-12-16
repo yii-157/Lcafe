@@ -38,14 +38,16 @@ create table if not exists public.products (
   stock int not null default 0 check (stock >= 0),
   sold_count int not null default 0,
   is_on_shelf boolean not null default true,
-  expires_at timestamptz,  -- 保存時限；null = 今日打烊前
+  expires_at timestamptz,  -- 保存時限；null = 上架當日打烊前（隔天不自動上架）
   ingredients text not null default '',  -- 成分（消費者詳情頁）
   allergens text not null default '',    -- 過敏原
   serving text not null default '',      -- 份量
   calories int,                          -- 熱量 kcal（估算）
-  disposal_status text check (disposal_status is null or disposal_status = 'scrap'), -- 沒賣掉直接報廢
-  disposal_qty int,                      -- 報廢記錄份數（報廢量計算）
+  disposal_status text check (disposal_status is null or disposal_status in ('discard','staff','welfare')), -- 丟掉/員工/社福，三種都計成本
+  disposal_qty int,                      -- 報廢記錄份數（單位：份）
   disposed_at timestamptz,               -- 報廢記錄時間
+  disposal_reason text,                  -- 報廢原因
+  disposal_cost int,                     -- 報廢成本快照（原價×份數）
   created_at timestamptz not null default now()
 );
 -- 已有資料庫補欄位（重跑 schema 也安全）
@@ -57,6 +59,17 @@ alter table public.products add column if not exists calories int;
 alter table public.products add column if not exists disposal_status text;
 alter table public.products add column if not exists disposal_qty int;
 alter table public.products add column if not exists disposed_at timestamptz;
+alter table public.products add column if not exists disposal_reason text;
+alter table public.products add column if not exists disposal_cost int;
+-- 飲品現做、不列入剩食；既有飲品商品先移除，歷史訂單快照保留。
+delete from public.products where category = '咖啡飲品';
+alter table public.products drop constraint if exists products_category_check;
+alter table public.products add constraint products_category_check
+  check (category in ('麵包糕點', '輕食三明治', '甜點蛋糕', '盲包'));
+alter table public.products drop constraint if exists products_disposal_status_check;
+update public.products set disposal_status = 'discard' where disposal_status = 'scrap';
+alter table public.products add constraint products_disposal_status_check
+  check (disposal_status is null or disposal_status in ('discard', 'staff', 'welfare'));
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -80,11 +93,15 @@ create table if not exists public.orders (
   created_at timestamptz not null default now(),
   completed_at timestamptz,
   cancelled_by text check (cancelled_by is null or cancelled_by in ('customer','merchant')),
-  cancelled_at timestamptz
+  cancelled_at timestamptz,
+  cancellation_reason text,  -- 店家取消原因（必填並通知消費者）
+  refund_status text check (refund_status is null or refund_status in ('refund_to_original','no_refund_needed'))
 );
 -- 已有資料庫補取消者欄位（商家取消才通知消費者；舊訂單不推測）
 alter table public.orders add column if not exists cancelled_by text;
 alter table public.orders add column if not exists cancelled_at timestamptz;
+alter table public.orders add column if not exists cancellation_reason text;
+alter table public.orders add column if not exists refund_status text;
 
 do $$
 begin
@@ -459,8 +476,9 @@ begin
 end $$;
 
 
--- ---------- RPC：取消訂單（庫存加回；折價券退回；記錄取消者） ----------
-create or replace function public.cancel_order(p_order_id uuid)
+-- ---------- RPC：取消訂單（庫存加回；折價券退回；店家填原因；線上付款退款原路退回） ----------
+drop function if exists public.cancel_order(uuid);
+create or replace function public.cancel_order(p_order_id uuid, p_reason text default null)
 returns void language plpgsql security definer set search_path = public as $$
 declare
   v_order public.orders;
@@ -468,6 +486,7 @@ declare
   v_actor_role text;
   v_is_merchant boolean;
   v_is_customer boolean;
+  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
 begin
   select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
@@ -477,6 +496,9 @@ begin
   v_is_customer := v_order.customer_id = auth.uid();
   if not (v_is_merchant or v_is_customer) then
     raise exception '沒有權限取消這筆訂單';
+  end if;
+  if v_is_merchant and v_reason is null then
+    raise exception '店家取消必須填寫取消原因';
   end if;
   if v_order.status in ('completed', 'cancelled') then
     raise exception '訂單已完成或已取消';
@@ -501,9 +523,16 @@ begin
   update public.orders
      set status = 'cancelled',
          cancelled_by = case when v_is_merchant then 'merchant' else 'customer' end,
-         cancelled_at = now()
+         cancelled_at = now(),
+         cancellation_reason = case when v_is_merchant then v_reason else null end,
+         refund_status = case
+           when payment_method in ('line_pay', 'pxpay_plus', 'jkopay')
+             then 'refund_to_original'
+           else 'no_refund_needed'
+         end
    where id = p_order_id;
 end $$;
+grant execute on function public.cancel_order(uuid, text) to authenticated;
 
 -- ---------- RPC：店家確認訂單（確認後直接可取貨，無準備中） ----------
 create or replace function public.update_order_status(p_order_id uuid, p_status text)

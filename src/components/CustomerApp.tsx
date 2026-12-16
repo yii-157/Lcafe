@@ -83,7 +83,7 @@ const NOTIFIED_KEY = 'lcafe-notified-orders';
 /** 取消訂單的退款/退券/點數說明（通知中心與訂單頁共用，避免文案不一致） */
 function cancellationDetails(o: Order): string[] {
   const refund = isOnlinePayment(o.payment_method)
-    ? `${paymentLabel(o.payment_method)} ${nt(o.total)} 將原路退回（示範付款未真扣款）`
+    ? `退款通知：${paymentLabel(o.payment_method)} ${nt(o.total)} 費用會退回原付款管道（示範付款未真扣款）`
     : '現場支付尚未付款，不需退款';
   const coupon = (o.discount_amount ?? 0) > 0
     ? `${nt(o.discount_amount ?? 0)} 折價券已退回帳戶，兌換點數不重複退回`
@@ -366,14 +366,23 @@ export default function CustomerApp() {
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
-      // 商家取消才通知消費者；自己取消不通知自己，舊訂單無取消者紀錄也不推測
       const cancelledAt = o.cancelled_at ? new Date(o.cancelled_at).getTime() : 0;
       if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'merchant'
         && cancelledAt >= recent) {
         list.push({
           id: `order-cancelled-by-merchant-${o.id}`, icon: '⚠️',
           title: '商家已取消你的訂單',
-          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・訂單金額 ${nt(o.total)}・${cancellationDetails(o).join('；')}`,
+          body: `${storeShortName(store?.name) || '門市'}・取消原因：${o.cancellation_reason?.trim() || '門市未填寫原因'}・${itemsLabel}・訂單金額 ${nt(o.total)}・${cancellationDetails(o).join('；')}`,
+          at: cancelledAt, priority: 0, target: 'orders', orderView: 'past',
+        });
+      }
+      // 消費者自己取消已完成線上付款：自動發退款通知，說明退回原付款管道。
+      if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'customer'
+        && isOnlinePayment(o.payment_method) && cancelledAt >= recent) {
+        list.push({
+          id: `order-refund-${o.id}`, icon: '↩️',
+          title: `退款通知・${nt(o.total)} 退回原付款管道`,
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${cancellationDetails(o).join('；')}`,
           at: cancelledAt, priority: 0, target: 'orders', orderView: 'past',
         });
       }
@@ -721,9 +730,14 @@ export default function CustomerApp() {
 
   async function cancelOrder(o: Order) {
     if (!supabase) return;
-    const { error } = await supabase.rpc('cancel_order', { p_order_id: o.id });
+    let { error } = await supabase.rpc('cancel_order', { p_order_id: o.id, p_reason: null });
+    if (error && /p_reason|function.*cancel_order|schema cache/i.test(error.message)) {
+      ({ error } = await supabase.rpc('cancel_order', { p_order_id: o.id }));
+    }
     setNotice(error ? `取消失敗：${error.message}`
-      : `訂單已取消，份數已加回${(o.discount_amount ?? 0) > 0 ? '，折價券也已退回' : ''}。`);
+      : isOnlinePayment(o.payment_method)
+        ? `訂單已取消。退款通知：${paymentLabel(o.payment_method)} ${nt(o.total)} 費用會退回原付款管道${(o.discount_amount ?? 0) > 0 ? '，折價券也已退回' : ''}。`
+        : `訂單已取消，份數已加回${(o.discount_amount ?? 0) > 0 ? '，折價券也已退回' : ''}。`);
     await data.refresh();
   }
 
@@ -1053,6 +1067,7 @@ export default function CustomerApp() {
                     <div className="cancelled-order-note" role="status">
                       <strong>{o.cancelled_by === 'merchant' ? '商家已取消這筆訂單' : '你已取消這筆訂單'}</strong>
                       <span>{storeShortName(store?.name) || '門市'}・訂單金額 {nt(o.total)}</span>
+                      {o.cancelled_by === 'merchant' && <span>取消原因：{o.cancellation_reason?.trim() || '門市未填寫原因'}</span>}
                       {cancellationDetails(o).map((line) => <span key={line}>{line}</span>)}
                     </div>
                   )}
@@ -1536,7 +1551,7 @@ export default function CustomerApp() {
       {cancelTarget && (
         <ConfirmModal
           title="取消這筆訂單？"
-          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品份數會自動加回，取貨 QR Code 也會失效${(cancelTarget.discount_amount ?? 0) > 0 ? '，折價券會退回' : ''}。`}
+          message={`確定要取消訂單 ${cancelTarget.order_no} 嗎？取消後商品份數會自動加回，取貨 QR Code 也會失效${(cancelTarget.discount_amount ?? 0) > 0 ? '，折價券會退回' : ''}。${isOnlinePayment(cancelTarget.payment_method) ? `已完成線上付款，系統會自動發送退款通知，${paymentLabel(cancelTarget.payment_method)} ${nt(cancelTarget.total)} 費用會退回原付款管道。` : ''}`}
           confirmLabel="確定取消訂單"
           busy={cancelBusy}
           onCancel={() => setCancelTarget(null)}
