@@ -249,9 +249,9 @@ export default function CustomerApp() {
   };
 
   const storeById = useMemo(() => Object.fromEntries(stores.map((s) => [s.id, s])), [stores]);
-  // 已賣完／已過保存時限／保存期限早於剩食時段開始／剩食時段已結束：消費者端直接下架不顯示
+  // 剩食時段外（未開始／已結束）、已賣完或已過保存時限：消費者端直接隱藏不顯示
   const purchasable = (x: Product) =>
-    x.is_on_shelf && x.stock > 0 && productPickupRange(x, storeById[x.store_id]).available;
+    x.is_on_shelf && x.stock > 0 && productPickupRange(x, storeById[x.store_id]).visibleNow;
   const visible = products.filter((p) =>
     purchasable(p) &&
     (category === '全部' || p.category === category) &&
@@ -561,8 +561,8 @@ export default function CustomerApp() {
 
   function addToCart(p: Product, qty = 1): boolean {
     const range = productPickupRange(p, storeById[p.store_id]);
-    if (!range.available) {
-      showToast(`「${p.name}」${range.reason === 'too-early' ? '保存期限早於剩食時段開始，賣不了' : range.reason === 'expired' ? '已過保存時限，不能下單' : '剩食時段已結束，已下架不能下單'}`);
+    if (!range.visibleNow) {
+      showToast(`「${p.name}」${range.reason === 'before-window' ? '剩食時段還沒開始，現在不能下單' : range.reason === 'too-early' ? '保存期限早於剩食時段開始，賣不了' : range.reason === 'expired' ? '已過保存時限，不能下單' : '剩食時段已結束，已下架不能下單'}`);
       return false;
     }
     if (p.stock <= 0) { showToast(`「${p.name}」已賣完`); return false; }
@@ -984,7 +984,7 @@ export default function CustomerApp() {
             ) : visible.length === 0 ? (
               <div className="empty-note product-list-anchor" ref={productListRef}>
                 <div className="big">{storeFilter !== 'all' ? '今日尚無惜食商品' : '目前沒有符合的商品'}</div>
-                <p>{storeFilter !== 'all' ? '這家門市今天還沒有上架惜食，換一家或晚一點再來看看。' : '可購買的惜食都賣完或過保存時限了，晚一點再來看看。'}</p>
+                <p>{storeFilter !== 'all' ? '目前不在這家門市的剩食時段，或今天還沒有上架惜食，晚一點再來看看。' : '目前不在剩食時段，或可購買的惜食都賣完、過保存時限了，晚一點再來看看。'}</p>
               </div>
             ) : (
               <>
@@ -1425,7 +1425,7 @@ export default function CustomerApp() {
                         </span>
                         <div className="checkout-item-main">
                           <span className="checkout-item-name">{product.name}
-                            {!purchasable(product) && <span className="cart-unavailable-tag">剩食時段已結束・請移除</span>}
+                            {!purchasable(product) && <span className="cart-unavailable-tag">不在剩食時段・請移除</span>}
                             {purchasable(product) && qty > product.stock && (
                               <span className="cart-unavailable-tag">只剩 {product.stock} 份・請調整</span>
                             )}
@@ -1825,7 +1825,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <div className="detail-add-bar">
           {expired ? (
             <button className="soldout" disabled>已過保存時限・不能買</button>
-          ) : !range.available ? (
+          ) : !range.visibleNow ? (
             <button className="soldout" disabled>{range.label}・不能買</button>
           ) : product.stock <= 0 ? (
             <button className="soldout" disabled>已賣完</button>
@@ -1846,7 +1846,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
             </>
           )}
         </div>
-        {inCart > 0 && range.available && product.stock > 0 && (
+        {inCart > 0 && range.visibleNow && product.stock > 0 && (
           <p className="muted" style={{ marginTop: 8, textAlign: 'center' }}>購物車已有 {inCart} 份</p>
         )}
       </div>

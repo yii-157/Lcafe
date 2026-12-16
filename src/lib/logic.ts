@@ -121,8 +121,9 @@ function makeChosenInfo(at: Date): PickupInfo {
 
 export interface ProductPickupRange {
   info: PickupInfo | null;
-  available: boolean; // 剩食營業時間內還有可選時段（且在保存期限內）
-  reason: 'ok' | 'expired' | 'too-early' | 'no-slot' | 'not-today' | 'drink';
+  available: boolean; // 今日剩食時段內還有可選時段（且在保存期限內）；店家可先準備上架
+  visibleNow: boolean; // 現在已進入該店剩食時段，消費者現在看得到、買得到
+  reason: 'ok' | 'before-window' | 'expired' | 'too-early' | 'no-slot' | 'not-today' | 'drink';
   label: string; // 今日 16:00–18:00 可取餐／保存期限太早・剩食時段賣不了
   expiresAt: Date;
   startAt: Date;
@@ -142,7 +143,7 @@ export function productPickupRange(product: Product, store?: Store | null): Prod
   const startAt = pickupWindowStart(date, closing);
   const lastSlotAt = new Date(Math.min(
     closingMinusHour(date, closing).getTime(), floorHalfHour(expiresAt).getTime()));
-  const base = { expiresAt, startAt, lastSlotAt };
+  const base = { expiresAt, startAt, lastSlotAt, visibleNow: false };
   if (product.category === '咖啡飲品') {
     return { ...base, info: null, available: false, reason: 'drink', label: '飲品現做・不列入剩食' };
   }
@@ -162,7 +163,11 @@ export function productPickupRange(product: Product, store?: Store | null): Prod
   if (firstAvailable.getTime() > lastSlotAt.getTime()) {
     return { ...base, info, available: false, reason: 'no-slot', label: '剩食時段已結束・前端已下架，待店家處理' };
   }
-  return { ...base, info, available: true, reason: 'ok', label: info.shortLabel };
+  if (Date.now() < startAt.getTime()) {
+    return { ...base, info, available: true, reason: 'before-window',
+      label: `剩食時段未開始・今日 ${taipeiParts(startAt).time} 才顯示` };
+  }
+  return { ...base, info, available: true, visibleNow: true, reason: 'ok', label: info.shortLabel };
 }
 
 /** 門市今日剩食時段（地圖頁顯示用）：打烊前 5 小時–打烊前 1 小時 */
@@ -279,7 +284,7 @@ export function minutesUntilPickupWindow(info: PickupInfo): number {
   return Math.floor((info.startAt.getTime() - Date.now()) / 60000);
 }
 
-/** 消費者買不到的原因（後台提示用）；買得到回傳 null */
+/** 消費者買不到且需要店家處理的原因（後台提示用）；時段未開始只是待顯示，不列待處理 */
 export function productUnavailableReason(product: Product, store?: Store | null): string | null {
   if (product.category === '咖啡飲品') return '飲品現做・不列入剩食';
   if (product.stock <= 0) return '已賣完';

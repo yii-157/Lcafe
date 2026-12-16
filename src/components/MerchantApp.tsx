@@ -351,8 +351,8 @@ export default function MerchantApp() {
   const bellCount = bellOverdue.length + bellPending.length + bellCustomerCancelled.length + bellSoon.length + bellDelisted.length;
   const bellHasAny = bellCount > 0 || bellScrapDone.length > 0;
   const currentOnShelfCount = useMemo(() => products.filter(
-    (x) => x.store_id === currentStoreId && x.is_on_shelf
-      && productUnavailableReason(x, storeById[x.store_id]) === null).length,
+    (x) => x.store_id === currentStoreId && x.is_on_shelf && x.stock > 0
+      && productPickupRange(x, storeById[x.store_id]).visibleNow).length,
   [products, storeById, currentStoreId]);
   // 總覽本月惜食成果只算目前門市，與上方目前門市一致；全體比較只在數據報表切換。
   const currentMonthStats = useMemo<PlatformStats>(() => {
@@ -1689,7 +1689,9 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                         ? '保存期限不是今日，惜食只賣當天、不能預約明日，消費者會看不到。'
                         : preview.reason === 'no-slot'
                           ? '剩食時段已結束，商品已自動下架、隔天不自動上架；請記錄報廢，或編輯今日日期金額後手動上架。'
-                          : `客人可在 ${preview.info?.dateLabel} ${preview.info?.windowLabel} 選取餐時間（不晚於保存期限）。`}
+                          : preview.reason === 'before-window'
+                            ? `現在還沒到剩食時段，消費者看不到；今日 ${taipeiTimeLabel(preview.startAt)} 起才顯示，客人可在 ${preview.info?.windowLabel} 選取餐時間。`
+                            : `客人可在 ${preview.info?.dateLabel} ${preview.info?.windowLabel} 選取餐時間（不晚於保存期限）。`}
               </p>
             </>
           );
@@ -1939,7 +1941,8 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                 title={p.is_on_shelf ? '停止販售（會移到未販售頁籤）'
                   : isEndedUnsold(p, storeById[p.store_id]) ? '先編輯今日日期金額，再手動重新上架' : '開始販售'}
                 onClick={() => toggleShelf(p)}>
-                {p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? '販售中'
+                {p.is_on_shelf && productPickupRange(p, storeById[p.store_id]).reason === 'before-window' ? '待時段開始'
+                  : p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? '販售中'
                   : isEndedUnsold(p, storeById[p.store_id]) ? '已自動下架' : '未販售'}
               </button>
               <span className="row">
