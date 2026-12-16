@@ -2521,7 +2521,7 @@ function buildReportData(orders: Order[], products: Product[], daily: DailyListi
           };
         })
         .filter((row) => row.listed > 0 || row.sold > 0 || filter !== 'all')
-        .sort((a, b) => b.left - a.left || a.sold / Math.max(1, a.listed) - b.sold / Math.max(1, b.listed))
+        .sort((a, b) => (b.left / Math.max(1, b.listed)) - (a.left / Math.max(1, a.listed)) || b.left - a.left)
         .slice(0, 5);
       const surplusCategories = CATEGORIES.map((name) => {
         const sold = rangeAgg.categorySold.get(name) ?? 0;
@@ -2983,21 +2983,19 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
     orders: agg.totalOrderCount, total: agg.totalOrderTotal, original: agg.totalOriginal,
     promo: agg.totalPromo, completed: agg.totalCompleted, valid: agg.totalValid, hot: agg.totalHotQty,
   };
-  const hotBest = [...ops.hot.entries()].sort((a, b) => b[1] - a[1])[0];
   const leftoverAll = getLeftover(leftoverStore, period);
   const leftoverStoreLabel = storeLabel;
-  const periodImpact = periodMetrics.impact;
   const rescueRate = periodMetrics.listed ? (periodMetrics.sold / periodMetrics.listed) * 100 : 0;
   const scrapRate = periodMetrics.listed ? (periodMetrics.scrap / periodMetrics.listed) * 100 : 0;
   const defaultAdviceCategory = adviceRows.find((row) => row.stock > 0)?.name ?? null;
   const effectiveAdviceCategory = openAdviceCategory === undefined ? defaultAdviceCategory : openAdviceCategory;
 
   return (
-    <section className="boss-dashboard" aria-label="老闆永續儀表板">
+    <section className="boss-dashboard" aria-label="老闆報表">
       <div className="boss-head">
         <div>
-          <h3>🌿 {periodLabel}永續成果</h3>
-          <p>{storeLabel}・剩食越少越好</p>
+          <h3>{periodLabel}報表</h3>
+          <p>{storeLabel}</p>
         </div>
         <span className="trend-toggle period-toggle" role="group" aria-label="報表期間">
           {([['today', '今日'], ['month', '本月'], ['total', '累計']] as [ReportPeriod, string][]).map(([value, label]) => (
@@ -3018,13 +3016,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
             全部分店一起看
           </button>
         </span>
-        <small>{scope === 'current'
-          ? `目前查看：${currentStoreName}；下方分店排行固定全部分店比較`
-          : `目前查看：全部分店；切回目前門市只看${currentStoreName}`}</small>
       </div>
-      <p className="boss-summary-note">
-        {periodLabel}上架 {periodMetrics.listed} 份・賣出 {periodMetrics.sold} 份・核心項目今日／本月／累計定義一致，隨報表範圍變化
-      </p>
 
       <div className="boss-kpis core-kpis">
         <button type="button" className="boss-kpi main clickable" onClick={() => setOpenList('stores')}
@@ -3036,45 +3028,23 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           aria-haspopup="dialog" aria-label={`${periodLabel}報廢率 ${oneDecimal(scrapRate)}%，點看本月分店報廢率排行`}>
           <span>📉 報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
         </button>
-        <div className="boss-kpi"><span>🗑 真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)}</strong><small>kg</small></div>
-        <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrap')}
-          aria-haspopup="dialog" aria-label={`${periodLabel}報廢 ${periodMetrics.scrap} 份，點看報廢明細`}>
-          <span>🗑 報廢成本</span><strong>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small>
+      </div>
+
+      {scrapRankingAll.find((r) => r.hasData && r.scrap > 0) && (
+        <button type="button" className="boss-summary-note clickable-note" onClick={() => setOpenList('scrapRank')}>
+          ⚠️ 報廢率最高：{scrapRankingAll.find((r) => r.hasData && r.scrap > 0)!.name} {oneDecimal(scrapRankingAll.find((r) => r.hasData && r.scrap > 0)!.scrapRate)}%・點看哪家差 ›
         </button>
-      </div>
-
-      <div className="boss-kpis disposal-kpis" aria-label={`${periodLabel}惜食換算`}>
-        <div className="boss-kpi"><span>♻️ 減少浪費</span><strong>{oneDecimal(periodImpact.foodKg)}</strong><small>kg</small></div>
-        <div className="boss-kpi"><span>🌍 減碳</span><strong>{oneDecimal(periodImpact.co2Kg)}</strong><small>kg CO₂e</small></div>
-        <div className="boss-kpi"><span>🌳 等值樹木</span><strong>{oneDecimal(periodImpact.co2Kg / CO2_PER_TREE_YEAR)}</strong><small>棵</small></div>
-      </div>
-      <div className="disposal-summary" aria-label={`${periodLabel}報廢處理統計`}>
-        {DISPOSAL_OPTIONS.map((o) => {
-          const v = periodMetrics.scrapByMethod[o.value];
-          const pct = periodMetrics.scrap ? Math.round((v.qty / periodMetrics.scrap) * 100) : 0;
-          return (
-            <div key={o.value} className={`disposal-summary-card ${o.value}`}>
-              <span>{o.icon} {o.label}</span><strong>{v.qty} 份</strong>
-              <small>{pct}%・成本 {nt(v.cost)}</small>
-              <span className="disposal-summary-track"><span style={{ width: `${pct}%` }} /></span>
-            </div>
-          );
-        })}
-      </div>
-      <p className="boss-summary-note">丟掉／員工／社福都計報廢成本；依最常剩下少進貨，從源頭減少剩食。</p>
-
+      )}
       <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
         <div className="boss-panel-head"><div>
           <h4>💰 {periodLabel}營運・收入</h4>
-          <p className="muted boss-rank-note">{storeLabel}・跟上方同一期間</p>
-        </div></div>
+                  </div></div>
         <div className="boss-kpis ops-kpis">
-          <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} 筆</strong><small>{periodLabel}訂單</small></div>
-          <div className="boss-kpi"><span>原價總值</span><strong>{nt(ops.original)}</strong><small>消費者省下 {nt(Math.max(0, ops.original - ops.promo))}</small></div>
-          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>報廢成本 {nt(periodMetrics.scrapCost)}</small></div>
+          <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>{ops.orders} 筆訂單</small></div>
+          <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrap')} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
+          <div className="boss-kpi"><span>收入－報廢成本</span><strong>{nt(ops.promo - periodMetrics.scrapCost)}</strong><small>{periodLabel}</small></div>
           <div className="boss-kpi"><span>取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
         </div>
-        <p className="boss-summary-note">賣最多：{hotBest ? `${hotBest[0]}・${hotBest[1]} 份` : '—'}</p>
       </section>
 
       <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整">
@@ -3132,17 +3102,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
             );
           })}
         </div>
-        <p className="muted" style={{ marginTop: 8 }}>點分類看每項商品；剩下多的下次少進一點，從源頭減少剩食。</p>
       </section>
-
-      <div className="sdg-grid" aria-label="SDG 對應">
-        <div className="sdg-card sdg2"><span className="sdg-no">SDG 2</span><strong>零飢餓</strong><span>{periodLabel}救回 {periodImpact.portions} 份食物</span></div>
-        <div className="sdg-card sdg12"><span className="sdg-no">SDG 12</span><strong>負責任消費與生產</strong><span>剩食越少越好・從源頭減少浪費</span></div>
-        <div className="sdg-card sdg13"><span className="sdg-no">SDG 13</span><strong>氣候行動</strong><span>{periodLabel}減碳 {oneDecimal(periodImpact.co2Kg)} kg CO₂e・約 {oneDecimal(periodImpact.co2Kg / CO2_PER_TREE_YEAR)} 棵樹</span></div>
-      </div>
-      <p className="boss-coef-note">
-        換算係數（估算）：{CATEGORIES.map((c) => `${c} ${COEFFICIENTS[c].foodKg}kg／${COEFFICIENTS[c].co2Kg}kgCO₂e`).join('・')}；1 棵樹一年約吸收 12kg CO₂。
-      </p>
       {openList === 'stores' && <StoreRankingModal rows={rankingAll} onClose={() => setOpenList(null)} />}
       {openList === 'leftover' && <LeftoverModal rows={leftoverAll} storeLabel={leftoverStoreLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
       {openList === 'scrap' && <ScrapModal rows={periodMetrics.scrapRows} storeLabel={storeLabel} periodLabel={periodLabel} onClose={() => setOpenList(null)} />}
@@ -3230,35 +3190,12 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
   loading?: boolean;
 }) {
   const [range, setRange] = useState<7 | 30>(7);
-  const { totalListed, totalSold, sellRate, surplusStores } = data.byRange[range];
 
   return (
     <section className="card range-surplus-card" style={{ marginTop: 16 }}>
       <ListedSoldTrend daily={[]} storeId={storeFilter} days={range} onDays={setRange}
         loading={loading} rowsByDays={data.trendRows}
         title={`近 ${range} 天剩食趨勢`} scopeLabel={storeLabel} />
-      <div className="range-surplus-summary">
-        {loading && totalListed === 0 && totalSold === 0 ? <LoadingSkeleton rows={2} label="剩食數據載入中" /> : (
-          <>
-            <StatTiles tiles={[
-              { label: '上架', value: `${totalListed} 份` },
-              { label: '賣出', value: `${totalSold} 份`, tone: 'leaf' },
-              { label: '剩下', value: `${Math.max(0, totalListed - totalSold)} 份`, tone: 'sun' },
-              { label: '售出率', value: `${sellRate}%` },
-            ]} />
-            {surplusStores.map((row) => (
-              <div key={row.id} className="surplus-row">
-                <span className="surplus-name">{row.name}</span>
-                <span className="surplus-track">
-                  <span className="surplus-fill" style={{ width: `${row.listed ? (row.sold / row.listed) * 100 : 0}%` }} />
-                </span>
-                <span className="surplus-nums">賣 {row.sold}／{row.listed}・剩 {row.left}</span>
-                <span className="surplus-suggest">{row.suggest > 0 ? <>建議 <strong>{row.suggest} 份/天</strong></> : <strong>少進貨・先消化庫存</strong>}</span>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
     </section>
   );
 });

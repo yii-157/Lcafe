@@ -2609,7 +2609,8 @@ button.scrap-rank-btn.danger { background: rgba(185,28,28,.07); border-radius: 1
 button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
 .boss-grid.single { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 640px) {
-  .boss-kpis.core-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .boss-kpis.core-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.clickable-note{display:block;width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit}
   .boss-kpis.core-kpis .boss-kpi { padding: 14px 12px; }
   .boss-kpis.core-kpis .boss-kpi strong { font-size: 30px; }
 }
@@ -2976,6 +2977,7 @@ button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
 .surplus-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .surplus-head h3{margin:0}
 .surplus-scope{padding:5px 12px;border-radius:999px;background:var(--leaf-soft);color:#415c36;font-size:13px;font-weight:900;white-space:nowrap}
+.surplus-rank-label{margin:14px 2px 0;font-weight:900;color:var(--muted)}
 .surplus-row{padding:12px 14px;border:1px solid var(--border);border-radius:16px;background:var(--surface);margin-top:10px}
 .surplus-track{height:14px;background:#f0d9c8}
 .surplus-fill{background:linear-gradient(90deg,#6b8f5a,var(--leaf))}
