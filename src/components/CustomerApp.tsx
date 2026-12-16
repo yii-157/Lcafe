@@ -371,9 +371,20 @@ export default function CustomerApp() {
       const balance = balanceAfter(key);
       return balance === null ? '' : `・餘額 ${balance} 點`;
     };
+    let latestCompleted: {
+      order: (typeof orders)[number]; store: (typeof storeById)[string] | undefined;
+      itemsLabel: string; completedAt: number;
+    } | null = null;
     for (const o of orders) {
       const store = storeById[o.store_id];
       const itemsLabel = (o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、');
+      if (o.status === 'completed') {
+        const completedAt = new Date(o.completed_at ?? o.created_at).getTime();
+        if (completedAt >= recent && completedAt <= now
+          && (!latestCompleted || completedAt > latestCompleted.completedAt)) {
+          latestCompleted = { order: o, store, itemsLabel, completedAt };
+        }
+      }
       const cancelledAt = o.cancelled_at ? new Date(o.cancelled_at).getTime() : 0;
       if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'merchant'
         && cancelledAt >= recent) {
@@ -423,6 +434,31 @@ export default function CustomerApp() {
           title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
+        });
+      }
+    }
+    // 通知中心保留最近一筆完成訂單曾發出的可取貨/取餐提醒（歷史通知），
+    // 不必為了截圖在時段外造一筆目前可取貨訂單；有目前訂單通知時不重複顯示歷史版。
+    if (latestCompleted) {
+      const { order: o, store, itemsLabel } = latestCompleted;
+      const pk = orderPickupInfo(o, store, products);
+      if (settings.notifyOrders && !list.some((n) => n.id.startsWith('order-status-'))) {
+        list.push({
+          id: `order-status-${o.id}-ready`, icon: '🛍️',
+          title: '可取貨・帶 QR 到店',
+          body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
+          at: new Date(o.created_at).getTime(), priority: 4,
+          target: 'orders', orderView: 'past', orderId: o.id,
+        });
+      }
+      const reminderAt = pk.startAt.getTime() - settings.pickupReminderMinutes * 60000;
+      if (settings.notifyPickup && reminderAt >= recent && reminderAt <= now
+        && !list.some((n) => n.id.startsWith('pickup-'))) {
+        list.push({
+          id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
+          title: `取餐提醒・還有 ${settings.pickupReminderMinutes} 分鐘`,
+          body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
+          at: reminderAt, priority: 4, target: 'orders', orderView: 'past', orderId: o.id,
         });
       }
     }
