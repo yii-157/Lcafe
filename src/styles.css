@@ -2838,3 +2838,78 @@ button.boss-kpi.main.clickable small { color: rgba(255,248,234,.92); }
   .discount-format-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .discount-chip-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* 2026-12-16 修：手機選門市近全屏底部面板，好搜、好點、不蓋頁首 */
+.store-picker-grab { display:none; }
+.store-picker-head > div { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.store-picker-head small { color:var(--dim); font-size:12.5px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.store-picker-search { position:relative; flex:0 0 auto; }
+.store-picker-search input { width:100%; min-height:52px; box-sizing:border-box; border-radius:16px; padding:12px 48px 12px 16px; font-size:16px; }
+.store-picker-clear { position:absolute; right:6px; top:50%; transform:translateY(-50%); width:42px; height:42px; min-height:42px; border-radius:50%; border:0; background:rgba(122,90,60,.12); color:var(--text); font-weight:900; }
+.store-picker-tools { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; margin-top:8px; }
+.store-picker-tools .nearby-btn, .store-picker-tools select { width:100%; min-width:0; min-height:50px; box-sizing:border-box; border-radius:16px; font-size:15px; }
+.store-picker-nearby-msg { flex:0 0 auto; margin:8px 2px 0; }
+.store-picker-count { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:12px 2px 8px; color:var(--dim); font-size:13px; font-weight:900; }
+.store-picker-count button, .store-picker-empty button { min-height:40px; padding:7px 12px; border-radius:999px; border:1px solid var(--border); background:var(--surface-alt,#fff8ec); color:var(--text); font-weight:900; }
+.store-picker-list { margin-top:0; gap:8px; padding-bottom:4px; }
+.store-picker-list > button { min-height:64px; padding:12px 14px; border-radius:16px; touch-action:manipulation; }
+.store-picker-list > button.on { border:2px solid var(--accent); background:var(--terra-soft); }
+.store-picker-list strong { font-size:16px; }
+.store-picker-list small { font-size:13px; line-height:1.45; }
+.store-picker-check { flex:0 0 auto; padding:6px 10px; border-radius:999px; background:var(--accent); color:var(--on-accent); font-size:12.5px; font-weight:900; white-space:nowrap; }
+.store-picker-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:28px 12px; text-align:center; color:var(--dim); }
+.store-picker-empty strong { color:var(--text); font-size:16px; }
+.store-picker-more { justify-content:center !important; font-weight:900; }
+@media (max-width:767px) {
+  .store-picker-backdrop { background:rgba(61,39,22,.46); }
+  .store-picker-panel {
+    left:0; right:0; top:calc(58px + env(safe-area-inset-top)); bottom:0;
+    width:auto; max-width:none; max-height:none; height:auto;
+    padding:8px 16px calc(14px + env(safe-area-inset-bottom));
+    border-radius:24px 24px 0 0; border-bottom:0;
+  }
+  .store-picker-grab { display:block; flex:0 0 auto; width:44px; height:5px; margin:2px auto 10px; border-radius:999px; background:rgba(122,90,60,.32); }
+  .store-picker-head { margin-bottom:12px; }
+  .store-picker-head strong { font-size:20px; }
+  .store-picker-close { width:48px; height:48px; min-height:48px; font-size:18px; }
+  .store-picker-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .store-picker-list { -webkit-overflow-scrolling:touch; }
+}
+@media (max-width:360px) {
+  .store-picker-panel { padding-inline:12px; }
+  .store-picker-tools .nearby-btn, .store-picker-tools select { font-size:14px; padding-inline:8px; }
+  .store-picker-check { padding-inline:8px; }
+}
+
+/* 選門市滑動/鍵盤修：整個面板可捲，搜尋列 sticky 在最上方 */
+.store-picker-search-row { display:flex; gap:8px; align-items:center; flex:0 0 auto; }
+.store-picker-search-row .store-picker-search { flex:1; min-width:0; }
+.store-picker-sticky { flex:0 0 auto; }
+@media (max-width:767px) {
+  .store-picker-panel {
+    overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch; touch-action:pan-y; display:block;
+  }
+  .store-picker-sticky {
+    position:sticky; top:-8px; z-index:2; background:var(--surface);
+    padding-top:8px; padding-bottom:2px;
+  }
+  .store-picker-list { overflow:visible; max-height:none; touch-action:pan-y; }
+  .store-picker-list > button { touch-action:pan-y; }
+  .store-picker-head { margin:10px 0 0; }
+}
+
+/* 後台小鈴鐺：隨目前門市，一行一類 */
+.admin-top-actions { align-items:center; gap:8px; }
+.merchant-bell-wrap { position:relative; flex:0 0 auto; }
+.merchant-bell { position:relative; width:46px; height:46px; min-height:46px; border-radius:50%; border:1px solid rgba(255,248,236,.45); background:rgba(255,248,236,.14); color:#fff8ec; display:inline-flex; align-items:center; justify-content:center; touch-action:manipulation; }
+.merchant-bell-badge { position:absolute; top:-4px; right:-4px; min-width:22px; height:22px; padding:0 6px; border-radius:999px; background:#c0392b; color:#fff; font-size:12px; font-weight:900; display:inline-flex; align-items:center; justify-content:center; }
+.merchant-bell-backdrop { position:fixed; inset:0; z-index:94; background:rgba(61,39,22,.28); }
+.merchant-bell-panel { position:fixed; z-index:95; top:calc(64px + env(safe-area-inset-top)); right:12px; width:min(360px,calc(100vw - 24px)); box-sizing:border-box; padding:14px; border-radius:20px; background:var(--surface); border:1px solid var(--border); box-shadow:0 18px 44px rgba(74,44,26,.24); color:var(--text); }
+.merchant-bell-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+.merchant-bell-head strong { font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.merchant-bell-head button { width:42px; height:42px; min-height:42px; border-radius:50%; border:1px solid var(--border); background:var(--surface-alt,#fff8ec); color:var(--text); font-weight:900; }
+.merchant-bell-item { width:100%; min-height:54px; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; margin-top:8px; border-radius:16px; border:1px solid var(--border); background:var(--surface-alt,#fff8ec); color:var(--text); font-size:15px; font-weight:900; text-align:left; touch-action:manipulation; }
+.merchant-bell-item span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.merchant-bell-empty { margin:8px 2px; }
+@media (max-width:480px) { .admin-top-actions .user-pill { display:none; } }

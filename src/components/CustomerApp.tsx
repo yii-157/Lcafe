@@ -137,9 +137,12 @@ export default function CustomerApp() {
   const productListRef = useRef<HTMLDivElement | null>(null);
   // 切換分店/分類後捲到第一項商品（等列表重繪後再捲，初次載入不觸發）
   function scrollToFirstProduct() {
-    window.setTimeout(() => {
-      productListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
+    // 等選門市面板關閉、背景捲動鎖解除與新列表重繪後，再捲到第一項
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        productListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 30);
+    }));
   }
   function showToast(msg: string) {
     setToast(msg);

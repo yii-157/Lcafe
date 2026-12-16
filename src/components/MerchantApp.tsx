@@ -9,7 +9,7 @@ import {
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
-import { BagIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
+import { BagIcon, BellIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
 
@@ -266,6 +266,9 @@ export default function MerchantApp() {
   const data = useData();
   const [tab, setTab] = useState<Tab>('overview');
   const [pendingJumpSeq, setPendingJumpSeq] = useState(0);
+  const [sellingJumpSeq, setSellingJumpSeq] = useState(0);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [orderJump, setOrderJump] = useState<{ seq: number; status: 'all' | OrderStatus }>({ seq: 0, status: 'pending' });
   // 報表/消費者頁不需要取餐倒數；停用每 30 秒 tick，避免整頁報表被迫重畫。
   useMinuteTick(tab !== 'reports' && tab !== 'consumers');
   const { profile, stores, products, orders, daily } = data;
@@ -326,6 +329,26 @@ export default function MerchantApp() {
   const unavailable = useMemo(() => products.filter((x) => x.store_id === currentStoreId &&
     ((x.is_on_shelf && productUnavailableReason(x, storeById[x.store_id]) !== null)
       || isEndedUnsold(x, storeById[x.store_id]))), [products, storeById, currentStoreId]);
+  // 後台小鈴鐺：只看目前門市，切門市自動跟著換；一行一類，不寫長文
+  const bellPending = useMemo(() => orders.filter((o) => o.store_id === currentStoreId && o.status === 'pending'), [orders, currentStoreId]);
+  const bellOverdue = useMemo(() => orders.filter((o) => o.store_id === currentStoreId && isActiveOrder(o.status)
+    && orderPickupInfo(o, storeById[o.store_id], products).state === 'after'), [orders, products, storeById, currentStoreId]);
+  const bellCustomerCancelled = useMemo(() => orders.filter((o) => o.store_id === currentStoreId
+    && o.status === 'cancelled' && o.cancelled_by === 'customer' && orderTaipeiDate(o) === today), [orders, currentStoreId, today]);
+  const bellSoon = useMemo(() => products.filter((x) => x.store_id === currentStoreId && x.is_on_shelf && x.stock > 0
+    && productUnavailableReason(x, storeById[x.store_id]) === null
+    && expiryInfo(x, storeById[x.store_id]).state === 'soon'), [products, storeById, currentStoreId]);
+  const bellDelisted = useMemo(() => products.filter((x) => x.store_id === currentStoreId && x.stock > 0
+    && ((x.is_on_shelf && productUnavailableReason(x, storeById[x.store_id]) !== null)
+      || isEndedUnsold(x, storeById[x.store_id]))), [products, storeById, currentStoreId]);
+  const bellScrapDone = useMemo(() => products.filter((x) => x.store_id === currentStoreId
+    && x.disposal_status && (x.disposal_qty ?? 0) > 0 && x.disposed_at
+    && taipeiDateStr(new Date(x.disposed_at)) === today), [products, currentStoreId, today]);
+  const bellScrapDoneQty = bellScrapDone.reduce((n, x) => n + (x.disposal_qty ?? 0), 0);
+  const bellScrapDoneCost = bellScrapDone.reduce((n, x) => n + (x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0)), 0);
+  // 徽章只算要處理的；報廢結果是資訊列，不灌水
+  const bellCount = bellOverdue.length + bellPending.length + bellCustomerCancelled.length + bellSoon.length + bellDelisted.length;
+  const bellHasAny = bellCount > 0 || bellScrapDone.length > 0;
   const currentOnShelfCount = useMemo(() => products.filter(
     (x) => x.store_id === currentStoreId && x.is_on_shelf
       && productUnavailableReason(x, storeById[x.store_id]) === null).length,
@@ -444,7 +467,49 @@ export default function MerchantApp() {
               <div className="brand-date">{taipeiDateLabel()}</div>
             </div>
           </div>
-          <div className="row">
+          <div className="row admin-top-actions">
+            <div className="merchant-bell-wrap">
+              <button type="button" className="merchant-bell" aria-label={`門市通知${bellCount ? `，${bellCount} 則` : ''}`} aria-expanded={bellOpen}
+                onClick={() => setBellOpen((v) => !v)}>
+                <BellIcon size={20} />
+                {bellCount > 0 && <span className="merchant-bell-badge">{bellCount > 9 ? '9+' : bellCount}</span>}
+              </button>
+              {bellOpen && (
+                <>
+                  <div className="merchant-bell-backdrop" onClick={() => setBellOpen(false)} aria-hidden="true" />
+                  <section className="merchant-bell-panel" role="dialog" aria-label={`${currentStoreName}通知`}>
+                    <div className="merchant-bell-head"><strong>{currentStoreName}通知</strong>
+                      <button type="button" aria-label="關閉通知" onClick={() => setBellOpen(false)}>✕</button></div>
+                    {!bellHasAny ? <p className="muted merchant-bell-empty">目前沒有通知</p> : (<>
+                      {bellOverdue.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
+                          <span>⌛ 訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
+                        </button>)}
+                      {bellPending.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
+                          <span>🧾 新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
+                        </button>)}
+                      {bellCustomerCancelled.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
+                          <span>↩️ 客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
+                        </button>)}
+                      {bellSoon.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
+                          <span>⏰ 快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                        </button>)}
+                      {bellDelisted.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
+                          <span>🗑 已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                        </button>)}
+                      {bellScrapDone.length > 0 && (
+                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
+                          <span>✓ 今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
+                        </button>)}
+                    </>)}
+                  </section>
+                </>
+              )}
+            </div>
             <span className="user-pill" style={{ background: 'rgba(255,255,255,.15)', color: '#fff8ec' }}>{profile.name}</span>
             <button className="topbar-btn" style={{ background: '#fff8ec', color: '#4a2c1a', fontWeight: 900 }}
               onClick={() => supabase?.auth.signOut()}>登出</button>
@@ -520,13 +585,13 @@ export default function MerchantApp() {
 
         {tab === 'orders' && (
           <OrdersTab orders={orders} stores={stores} products={products} storeById={storeById} renderCard={orderCard}
-            refresh={data.refresh} currentStoreId={currentStoreId} currentStoreName={currentStoreName} />
+            refresh={data.refresh} currentStoreId={currentStoreId} currentStoreName={currentStoreName} orderJump={orderJump} />
         )}
         {tab === 'products' && (
           <ProductsTab products={products} stores={stores} storeById={storeById}
             refresh={data.refresh} setNotice={setNotice}
             currentStoreId={currentStoreId} currentStoreName={currentStoreName}
-            pendingJumpSeq={pendingJumpSeq} />
+            pendingJumpSeq={pendingJumpSeq} sellingJumpSeq={sellingJumpSeq} />
         )}
         {tab === 'reports' && (
           <ReportsTab orders={orders} products={products} daily={daily} stores={stores} loading={data.loading}
@@ -938,13 +1003,14 @@ function MerchantLogin({ onDone, loadError, retrying, onRetry }: { onDone: () =>
   );
 }
 
-function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, currentStoreId, currentStoreName }: {
+function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, currentStoreId, currentStoreName, orderJump }: {
   orders: Order[]; stores: Store[]; products: Product[];
   storeById: Record<string, { name: string }>; renderCard: (o: Order) => JSX.Element;
   refresh: () => Promise<unknown>;
-  currentStoreId: string; currentStoreName: string;
+  currentStoreId: string; currentStoreName: string; orderJump?: { seq: number; status: 'all' | OrderStatus };
 }) {
   const [status, setStatus] = useState<'all' | OrderStatus>('all');
+  useEffect(() => { if (orderJump && orderJump.seq > 0) { setStatus(orderJump.status); setQuery(''); } }, [orderJump]);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'new' | 'old' | 'amount'>('new');
   const storeOrders = orders.filter((o) => o.store_id === currentStoreId);
@@ -982,11 +1048,11 @@ function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, c
   );
 }
 
-function ProductsTab({ products, stores, storeById, refresh, setNotice, currentStoreId, currentStoreName, pendingJumpSeq = 0 }: {
+function ProductsTab({ products, stores, storeById, refresh, setNotice, currentStoreId, currentStoreName, pendingJumpSeq = 0, sellingJumpSeq = 0 }: {
   products: Product[]; stores: Store[];
   storeById: Record<string, Store>;
   refresh: () => Promise<unknown>; setNotice: (s: string) => void;
-  currentStoreId: string; currentStoreName: string; pendingJumpSeq?: number;
+  currentStoreId: string; currentStoreName: string; pendingJumpSeq?: number; sellingJumpSeq?: number;
 }) {
   const [query, setQuery] = useState('');
   // 正常上架與待處理分開：預設看販售中，過期/買不到集中在待處理同一頁處理
@@ -997,6 +1063,10 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
     if (pendingJumpSeq > 0) { setProductView('pending'); setCategory('all'); setQuery(''); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingJumpSeq]);
+  useEffect(() => {
+    if (sellingJumpSeq > 0) { setProductView('selling'); setCategory('all'); setQuery(''); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sellingJumpSeq]);
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [category, setCategory] = useState<'all' | string>('all');

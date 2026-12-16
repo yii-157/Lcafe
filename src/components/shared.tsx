@@ -170,11 +170,15 @@ export function storeCity(store: Pick<Store, 'address' | 'city'>): string {
   return m ? m[1].replace('台北', '臺北').replace('台中', '臺中').replace('台南', '臺南').replace('台東', '臺東') : '其他';
 }
 
+const normalizeStoreText = (v: string) => v.toLowerCase().replace(/台/g, '臺').replace(/\s+/g, '');
 export function filterStores(stores: Store[], city: string, query: string): Store[] {
-  const q = query.trim().toLowerCase();
-  return stores.filter((s) =>
-    (city === 'all' || storeCity(s) === city) &&
-    (!q || `${s.name} ${s.address} ${storeCity(s)}`.toLowerCase().includes(q)));
+  const tokens = query.trim().split(/\s+/).map(normalizeStoreText).filter(Boolean);
+  return stores.filter((s) => {
+    if (city !== 'all' && storeCity(s) !== city) return false;
+    if (!tokens.length) return true;
+    const hay = normalizeStoreText(`${s.name} ${storeShortName(s.name)} ${s.address} ${storeCity(s)}`);
+    return tokens.every((t) => hay.includes(t));
+  });
 }
 
 /**
@@ -193,7 +197,9 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
   const [open, setOpen] = useState(false);
   const [city, setCity] = useState('all');
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(40);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [panelStyle, setPanelStyle] = useState<CSSProperties | undefined>(undefined);
   // 面板用 Portal 掛到 body：避免被 sticky 頁首的 backdrop-filter 變成 fixed 的定位祖先，
   // 造成手機面板向上蓋住頁首、頂部附近門市／縣市／搜尋被切掉。
@@ -214,6 +220,22 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
     return () => window.removeEventListener('resize', place);
   }, [open]);
   useEffect(() => {
+    if (!open || window.innerWidth > 767) return;
+    const vv = window.visualViewport;
+    const panel = panelRef.current;
+    if (!vv || !panel) return;
+    // 鍵盤打開時 visualViewport 變矮：面板跟著縮，搜尋與結果不被鍵盤蓋住
+    const fit = () => {
+      panel.style.top = `${vv.offsetTop + 58}px`;
+      panel.style.height = `${Math.max(280, vv.height - 58)}px`;
+      panel.style.bottom = 'auto';
+    };
+    fit();
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); };
+  }, [open ]);
+  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('keydown', onKey);
@@ -230,7 +252,12 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
       : filtered.map((store) => ({ store, km: null as number | null, approximate: false }));
   }, [open, stores, city, query, nearby?.location]);
   const selected = useMemo(() => stores.find((s) => s.id === value), [stores, value]);
-  const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); };
+  const pick = (v: string) => {
+    setOpen(false); setQuery(''); setCity('all'); setLimit(40);
+    // 先關面板解除背景鎖定，下一幀再通知外層，避免還原捲動蓋掉「捲到第一項商品」
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => onChange(v)));
+  };
+  const clearFilters = () => { setQuery(''); setCity('all'); setLimit(40); };
   return (
     <div className="store-picker" ref={pickerRef}>
       <button type="button" className="store-picker-btn" aria-label={label} aria-expanded={open}
@@ -243,40 +270,69 @@ export const StoreSearchSelect = memo(function StoreSearchSelect({ stores, value
       {open && createPortal(
         <>
           <div className="store-picker-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="store-picker-panel" style={panelStyle} role="dialog" aria-modal="true" aria-label={label}>
-            <div className="store-picker-head">
-              <strong>{label}</strong>
+          <div className="store-picker-panel" ref={panelRef} style={panelStyle} role="dialog" aria-modal="true" aria-label={label}>
+            <div className="store-picker-sticky">
+            <div className="store-picker-grab" aria-hidden="true" />
+            <div className="store-picker-search-row">
+              <div className="store-picker-search">
+                <input type="search" placeholder="搜尋門市、縣市或地址" value={query} inputMode="search" enterKeyHint="search" autoComplete="off"
+                  onFocus={() => window.setTimeout(() => panelRef.current?.scrollTo({ top: 0 }), 250)}
+                  onChange={(e) => { setQuery(e.target.value); setLimit(40); panelRef.current?.scrollTo({ top: 0 }); }} aria-label="搜尋門市名稱、縣市或地址" />
+                {query && <button type="button" className="store-picker-clear" aria-label="清除搜尋" onClick={() => { setQuery(''); setLimit(40); }}>✕</button>}
+              </div>
               <button type="button" className="store-picker-close" aria-label="關閉選門市"
                 onClick={() => setOpen(false)}>✕</button>
             </div>
-            {nearby && (
-              <div className="store-picker-nearby">
-                <NearbyButton status={nearby.status} compact onLocate={() => { setCity('all'); setQuery(''); nearby.locate(); }} />
-                {nearbyStatusMessage(nearby.status) && <p className="muted nearby-msg">{nearbyStatusMessage(nearby.status)}</p>}
-              </div>
-            )}
+            <div className="store-picker-head">
+              <div><strong>{label}</strong><small>{selected ? `目前：${storeShortName(selected.name)}` : allowAll && value === 'all' ? '目前：全部門市' : '點一家門市查看商品'}</small></div>
+            </div>
             <div className="store-picker-tools">
-              <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="縣市篩選">
+              {nearby ? (
+                <NearbyButton status={nearby.status} onLocate={() => { setCity('all'); setQuery(''); setLimit(40); nearby.locate(); }} />
+              ) : <span />}
+              <select value={city} onChange={(e) => { setCity(e.target.value); setLimit(40); }} aria-label="縣市篩選">
                 <option value="all">全部縣市</option>
                 {cities.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
-              <input placeholder="搜尋分店或地址…" value={query}
-                onChange={(e) => setQuery(e.target.value)} aria-label="搜尋門市" />
+            </div>
+            {nearby && nearby.status !== 'idle' && (
+              <p className="muted nearby-msg store-picker-nearby-msg" role="status">
+                {nearby.status === 'locating' ? '定位中，好了會依距離排序…' : nearbyStatusMessage(nearby.status)}
+              </p>
+            )}
+            <div className="store-picker-count" aria-live="polite">
+              <span>{results.length} 家門市{nearby?.location ? '・已依距離排序' : ''}</span>
+              {(query || city !== 'all') && <button type="button" onClick={clearFilters}>清除篩選</button>}
+            </div>
             </div>
             <div className="store-picker-list" role="listbox" aria-label={label}>
               {allowAll && (
-                <button type="button" className={value === 'all' ? 'on' : ''} onClick={() => pick('all')}>
-                  <strong>全部門市</strong>
+                <button type="button" role="option" aria-selected={value === 'all'} className={value === 'all' ? 'on' : ''} onClick={() => pick('all')}>
+                  <span className="store-picker-item-main"><strong>全部門市</strong><small>看所有門市的惜食</small></span>
+                  {value === 'all' && <span className="store-picker-check" aria-label="目前選擇">✓ 目前</span>}
                 </button>
               )}
-              {results.slice(0, 30).map(({ store: s, km, approximate }) => (
-                <button key={s.id} type="button" className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
-                  <span className="store-picker-item-main"><strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong><small>{s.address}</small></span>
+              {results.slice(0, limit).map(({ store: s, km, approximate }) => (
+                <button key={s.id} type="button" role="option" aria-selected={value === s.id} className={value === s.id ? 'on' : ''} onClick={() => pick(s.id)}>
+                  <span className="store-picker-item-main">
+                    <strong>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong>
+                    <small>{storeCity(s)}・{s.address}</small>
+                  </span>
                   {(counts?.[s.id] ?? 0) > 0 && <span className="chip-badge">{counts?.[s.id]}</span>}
+                  {value === s.id && <span className="store-picker-check" aria-label="目前選擇">✓ 目前</span>}
                 </button>
               ))}
-              {results.length === 0 && <p className="muted store-picker-empty">找不到門市，換個關鍵字試試。</p>}
-              {results.length > 30 && <p className="muted store-picker-empty">還有 {results.length - 30} 家，請用縣市或關鍵字縮小範圍。</p>}
+              {results.length === 0 && (
+                <div className="store-picker-empty">
+                  <strong>找不到門市</strong><span>換個名稱或縣市試試</span>
+                  <button type="button" onClick={clearFilters}>清除篩選</button>
+                </div>
+              )}
+              {results.length > limit && (
+                <button type="button" className="store-picker-more" onClick={() => setLimit((n) => n + 40)}>
+                  顯示更多（還有 {results.length - limit} 家）
+                </button>
+              )}
             </div>
           </div>
         </>,
