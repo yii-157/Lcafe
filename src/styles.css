@@ -3028,3 +3028,8 @@ input,select,textarea{font-size:16px}
   .boss-kpis.ops-kpis .boss-kpi strong,.boss-kpis.ops-kpis .boss-kpi.money strong{font-size:21px}
   .boss-kpis.ops-kpis .boss-kpi small{font-size:12px}
 }
+
+/* 趨勢＋剩食摘要合併一塊：同一個近7/30切換，不再上下兩張卡重複 */
+.trend-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.range-surplus-summary{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
+.range-surplus-summary .stat-tiles{margin-top:0}

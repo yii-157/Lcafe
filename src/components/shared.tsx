@@ -395,10 +395,11 @@ export function ExpiryPill({ product, store }: { product: Product; store?: Store
   );
 }
 
-/** 惜食銷售趨勢：近7日逐日／近30日每週彙總，上架 vs 賣出長條 */
-export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays, loading, rowsByDays: providedRows }: {
+/** 近7/30天剩食趨勢：逐日／每週彙總，上架 vs 賣出長條；標題與門市範圍由報表合併區塊傳入。 */
+export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, days: controlledDays, onDays, loading, rowsByDays: providedRows, title, scopeLabel }: {
   daily: DailyListing[]; storeId?: string;
   days?: 7 | 30; onDays?: (d: 7 | 30) => void; loading?: boolean;
+  title?: string; scopeLabel?: string;
   rowsByDays?: Record<7 | 30, ReturnType<typeof dailyTrend>>;
 }) {
   const [innerDays, setInnerDays] = useState<7 | 30>(7);
@@ -412,14 +413,14 @@ export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, d
     return { 7: rows30.slice(-7), 30: weeklyTrendFromRows(rows30) };
   }, [daily, storeId, providedRows]);
   const rows = rowsByDays[days];
-  const { max, best } = useMemo(() => ({
-    max: Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold])),
-    best: rows.reduce((b, d) => (d.sold > (b?.sold ?? -1) ? d : b), rows[0]),
-  }), [rows]);
+  const max = useMemo(
+    () => Math.max(1, ...rows.flatMap((d) => [d.listed, d.sold])),
+    [rows],
+  );
   return (
     <div>
       <div className="spread">
-        <h3 className="report-sec" style={{ margin: 0 }}>惜食銷售趨勢</h3>
+        <div className="trend-title-row"><h3 className="report-sec" style={{ margin: 0 }}>{title ?? '惜食銷售趨勢'}</h3>{scopeLabel && <span className="surplus-scope">{scopeLabel}</span>}</div>
         <span className="trend-toggle" role="group" aria-label="趨勢天數">
           {([7, 30] as const).map((d) => (
             <button key={d} className={`trend-btn ${days === d ? 'on' : ''}`}
@@ -431,7 +432,6 @@ export const ListedSoldTrend = memo(function ListedSoldTrend({ daily, storeId, d
         <span><i style={{ background: '#ddc096' }} />上架</span>
         <span><i style={{ background: '#5b7a4e' }} />賣出</span>
         {days === 30 && <span>近30日（每週）</span>}
-        {best && <span>賣最多 {best.label}・{best.sold} 份</span>}
       </div>
       {loading ? <LoadingSkeleton rows={1} label="趨勢載入中" /> : (
       <div className="bars">

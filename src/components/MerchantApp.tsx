@@ -8,7 +8,7 @@ import {
   isEndedUnsold, productPickupRange, productUnavailableReason,
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
-import { CategoryBars, ConfirmModal, ExpiryPill, LoadErrorBanner, ListedSoldTrend, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
+import { CategoryBars, ConfirmModal, ExpiryPill, ListedSoldTrend, LoadErrorBanner, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
 import { BagIcon, BellIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
@@ -3210,7 +3210,7 @@ function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, 
         getCategoryAdvice={report.getCategoryAdvice}
         scrapRankingAll={report.scrapRankingAll}
       />
-      <DeferredReportSection minHeight={620}>
+      <DeferredReportSection minHeight={560}>
         <RangeSurplusReport storeLabel={storeLabel}
           data={report.getRange(storeFilter)}
           storeFilter={storeFilter} loading={loading}
@@ -3233,14 +3233,11 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
   const { totalListed, totalSold, sellRate, surplusStores } = data.byRange[range];
 
   return (
-    <>
-      <section className="card" style={{ marginTop: 16 }}>
-        <ListedSoldTrend daily={[]} storeId={storeFilter} days={range} onDays={setRange}
-          loading={loading} rowsByDays={data.trendRows} />
-      </section>
-
-      <section className="card" style={{ marginTop: 16 }}>
-        <div className="surplus-head"><h3>近 {range} 天剩食</h3><span className="surplus-scope">{storeLabel}</span></div>
+    <section className="card range-surplus-card" style={{ marginTop: 16 }}>
+      <ListedSoldTrend daily={[]} storeId={storeFilter} days={range} onDays={setRange}
+        loading={loading} rowsByDays={data.trendRows}
+        title={`近 ${range} 天剩食趨勢`} scopeLabel={storeLabel} />
+      <div className="range-surplus-summary">
         {loading && totalListed === 0 && totalSold === 0 ? <LoadingSkeleton rows={2} label="剩食數據載入中" /> : (
           <>
             <StatTiles tiles={[
@@ -3249,10 +3246,6 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
               { label: '剩下', value: `${Math.max(0, totalListed - totalSold)} 份`, tone: 'sun' },
               { label: '售出率', value: `${sellRate}%` },
             ]} />
-            <div className="legend">
-              <span><i style={{ background: '#5b7a4e' }} />賣出</span>
-              <span><i style={{ background: '#e0a37e' }} />剩下</span>
-            </div>
             {surplusStores.map((row) => (
               <div key={row.id} className="surplus-row">
                 <span className="surplus-name">{row.name}</span>
@@ -3265,8 +3258,8 @@ const RangeSurplusReport = memo(function RangeSurplusReport({ data, storeFilter,
             ))}
           </>
         )}
-      </section>
-    </>
+      </div>
+    </section>
   );
 });
 
