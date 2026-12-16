@@ -3067,7 +3067,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingAll,
           <h4>💰 {periodLabel}營運・收入</h4>
           <p className="muted boss-rank-note">{storeLabel}・跟上方同一期間</p>
         </div></div>
-        <div className="boss-kpis">
+        <div className="boss-kpis ops-kpis">
           <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} 筆</strong><small>{periodLabel}訂單</small></div>
           <div className="boss-kpi"><span>原價總值</span><strong>{nt(ops.original)}</strong><small>消費者省下 {nt(Math.max(0, ops.original - ops.promo))}</small></div>
           <div className="boss-kpi money"><span>促銷收入</span><strong>{nt(ops.promo)}</strong><small>報廢成本 {nt(periodMetrics.scrapCost)}</small></div>

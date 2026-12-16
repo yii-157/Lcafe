@@ -2990,3 +2990,18 @@ input,select,textarea{font-size:16px}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+
+/* 營運・收入 4 卡均分寬，金額一行不換行（不跟 6 格版面擠） */
+.boss-kpis.ops-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+.boss-kpis.ops-kpis .boss-kpi{padding:14px 12px}
+.boss-kpis.ops-kpis .boss-kpi strong{font-size:clamp(22px,4.2vw,32px);white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
+.boss-kpis.ops-kpis .boss-kpi.money strong{font-size:clamp(22px,4.2vw,32px)}
+.boss-kpis.ops-kpis .boss-kpi small{white-space:nowrap}
+@media(min-width:640px){
+  .boss-kpis.ops-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:380px){
+  .boss-kpis.ops-kpis .boss-kpi{padding:12px 10px}
+  .boss-kpis.ops-kpis .boss-kpi strong,.boss-kpis.ops-kpis .boss-kpi.money strong{font-size:21px}
+  .boss-kpis.ops-kpis .boss-kpi small{font-size:12px}
+}
