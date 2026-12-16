@@ -319,8 +319,63 @@ export function validateTaiwanMobile(phone: string): boolean {
   return /^09\d{8}$/.test(phone.replace(/[\s-]/g, ''));
 }
 
-/** 門市短名：畫面只顯示分店名（如「台中科大門市」），品牌名由標題/頂欄呈現，不每列重複 */
-export const storeShortName = (name?: string | null) => (name ?? '').replace(/^L咖啡廳\s*/, '');
+/**
+ * 門市中文顯示名。
+ * 全台門市清單來自公開清單彙整，其中少數分店在來源裡只有英文拼音名
+ * （如 Banqiao Chongqing Store、Dapinglin Shop），直接顯示會變英文。
+ * 這裡依地址對回中文分店名；資料庫舊名稱不改也能正確顯示，
+ * supabase/fix-store-names-zh.sql（upgrade-all 第 24 段）會把資料庫一併改中文。
+ */
+const STORE_NAME_ZH: Record<string, string> = {
+  'Banqiao Chongqing Store': '板橋重慶門市',
+  'Dapinglin Shop': '大坪林門市',
+  'Jingping Dayong Shop': '景平大勇門市',
+  'Nanshijiao Shop': '南勢角門市',
+  "Yong'an Market": '永安市場門市',
+  'Minquan Chenggong': '民權成功門市',
+  'Neihu Sanmin': '內湖三民門市',
+  '台積電12P6門市': '台積電十二廠六期門市',
+  '台積電12P8門市': '台積電十二廠八期門市',
+  '中壢SOGO門市': '中壢太平洋門市',
+  '環球A19門市': '環球青埔門市',
+  '環球A8門市': '環球林口門市',
+  'TICC外貿協會門市': '外貿協會門市',
+  'Y17門市': '青少年育樂中心門市',
+  '內湖CityLink門市': '內湖購物中心門市',
+  '南港CITYLINK門市': '南港購物中心門市',
+  '景美SOHO門市': '景美門市',
+};
+
+/** 少數地址在來源清單是英文倒裝寫法，顯示時改回中文地址順序 */
+const STORE_ADDRESS_ZH: Record<string, string> = {
+  '1f, No. 168號信一路德義里中正區基隆市': '基隆市中正區德義里信一路168號1樓',
+  '1樓, No. 1號高鐵站前東路一段青埔里中壢區桃園市': '桃園市中壢區青埔里高鐵站前東路一段1號1樓',
+  '3樓, No. 11號松山路永吉里信義區臺北市': '臺北市信義區永吉里松山路11號3樓',
+  '210號, No. 210號青年一路正氣里新興區高雄市': '高雄市新興區正氣里青年一路210號',
+  '雲林縣斗六市龍潭里大學路三段123號雲泰表演廳 EZ Plus': '雲林縣斗六市龍潭里大學路三段123號雲泰表演廳',
+};
+
+export const storeAddressZh = (address?: string | null) =>
+  STORE_ADDRESS_ZH[(address ?? '').trim()] ?? (address ?? '');
+
+/** 門市短名：畫面只顯示分店名（如「台中科大門市」），品牌名由標題/頂欄呈現，不每列重複；英文拼音名改中文 */
+export const storeShortName = (name?: string | null) => {
+  const short = (name ?? '').replace(/^L咖啡廳\s*/, '').trim();
+  return STORE_NAME_ZH[short] ?? short;
+};
+
+/** 門市完整顯示名（保留 L咖啡廳 前綴，英文拼音名改中文） */
+export const storeDisplayName = (name?: string | null) => {
+  const short = storeShortName(name);
+  return short ? `L咖啡廳 ${short}` : '';
+};
+
+/** 資料載入時就把門市名/地址正規化成中文，選門市、地圖、後台、報表全部一致 */
+export const normalizeStoreZh = <T extends { name: string; address?: string | null }>(store: T): T => ({
+  ...store,
+  name: storeDisplayName(store.name) || store.name,
+  address: storeAddressZh(store.address),
+});
 
 export const nt = (n: number) => `NT$ ${n.toLocaleString('zh-TW')}`;
 export const oneDecimal = (n: number) => n.toFixed(1);

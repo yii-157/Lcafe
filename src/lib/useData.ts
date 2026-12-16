@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { supabase, withTimeout } from './supabase';
+import { normalizeStoreZh } from './logic';
 import { Coupon, DailyListing, Order, PlatformStats, PointsTransaction, Product, Profile, Store, TaskClaim } from './types';
 
 export type RefreshScope = 'stores' | 'products' | 'daily' | 'stats' | 'profile' | 'orders' | 'rewards';
@@ -125,15 +126,15 @@ export function useData(): AppData {
           const st = await withTimeout(client.from('stores')
             .select('id,name,address,city,closing_time,latitude,longitude')
             .order('city').order('name').range(0, 999));
-          if (st.data) { setStable(setStores, st.data as Store[]); return; }
+          if (st.data) { setStable(setStores, (st.data as Store[]).map(normalizeStoreZh)); return; }
           if (!st.error) return;
           // 舊資料庫可能尚無座標/縣市欄位：逐級退回，附近排序會改用行政區中心近似
           const fb = await withTimeout(client.from('stores')
             .select('id,name,address,city,closing_time').order('city').order('name').range(0, 999));
-          if (fb.data) { setStable(setStores, fb.data as Store[]); return; }
+          if (fb.data) { setStable(setStores, (fb.data as Store[]).map(normalizeStoreZh)); return; }
           const fb2 = await withTimeout(client.from('stores')
             .select('id,name,address,closing_time').order('name').range(0, 999));
-          if (fb2.data) setStable(setStores, fb2.data as Store[]);
+          if (fb2.data) setStable(setStores, (fb2.data as Store[]).map(normalizeStoreZh));
         };
 
         const fetchProducts = async () => {

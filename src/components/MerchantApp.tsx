@@ -891,7 +891,7 @@ function PickupQrPanel({ orders, stores, products, refresh, currentStoreId }: {
       {pending && pendingPk && (
         <div className="pickup-confirm" role="status">
           <strong>確認這筆訂單</strong>
-          <span>{pending.order_no}・{pending.customer_name}・{pendingStore?.name}</span>
+          <span>{pending.order_no}・{pending.customer_name}・{storeShortName(pendingStore?.name)}</span>
           <span>{(pending.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}</span>
           <span>{pendingPk.shortLabel}・{pendingPk.countdownLabel}・合計 {nt(pending.total)}</span>
           <span>{paymentLabel(pending.payment_method)}・{paymentStatusLabel(pending.payment_method, pending.payment_status)}</span>

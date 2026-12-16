@@ -1078,7 +1078,7 @@ export default function CustomerApp() {
               const pk = pickupInfo(s.closing_time);
               const storeProducts = onShelf.filter((p) => p.store_id === s.id);
               const portions = storeProducts.reduce((n, p) => n + p.stock, 0);
-              const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name} ${s.address}`)}`;
+              const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${storeShortName(s.name)} ${s.address}`)}`;
               return (
                 <article key={s.id} className="card store-card">
                   <div className="spread">
