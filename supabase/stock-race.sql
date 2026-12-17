@@ -48,11 +48,14 @@ begin
      or v_pickup_local::time > (v_closing - interval '1 hour') then
     raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
   end if;
-  if p_pickup_at < now() - interval '1 minute' then
+  if p_pickup_at < now() then
     raise exception '選的取餐時間已經過了，請重新選擇';
   end if;
   if v_pickup_local::date <> (now() at time zone 'Asia/Taipei')::date then
     raise exception '惜食只賣當天，取餐時間只能選今日，不能預約明日';
+  end if;
+  if (now() at time zone 'Asia/Taipei')::time < (v_closing - interval '5 hours') then
+    raise exception '剩食時段還沒開始，現在不能下單';
   end if;
   if length(coalesce(p_note, '')) > 100 then
     raise exception '備註請在 100 字以內';
@@ -97,7 +100,9 @@ begin
           'requested', v_request.qty)::text;
     end if;
     if not v_product.is_on_shelf
-       or (v_product.expires_at is not null and v_product.expires_at <= now()) then
+       or v_product.category not in ('麵包糕點', '輕食三明治', '甜點蛋糕', '盲包')
+       or v_product.disposal_status is not null
+       or v_product.expires_at is null or v_product.expires_at <= now() then
       raise exception 'STOCK_CONFLICT:%',
         jsonb_build_object(
           'kind', 'unavailable', 'product_id', v_product.id,
@@ -120,7 +125,7 @@ begin
   insert into public.orders (
     order_no, customer_id, customer_name, store_id, status, total, pickup_code,
     payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
-  values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
+  values ('L-' || to_char(now() at time zone 'Asia/Taipei', 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
           lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
@@ -141,7 +146,7 @@ begin
        set stock = stock - v_qty, sold_count = sold_count + v_qty
      where id = v_request.product_id
        and store_id = p_store_id and is_on_shelf and stock >= v_qty
-       and (expires_at is null or expires_at > now())
+       and expires_at is not null and expires_at > now()
     returning * into v_product;
     if not found then
       select * into v_product from public.products where id = v_request.product_id;
@@ -177,7 +182,7 @@ begin
     v_total := v_total + v_product.rescue_price * v_qty;
 
     insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
-    values (p_store_id, current_date, 0, v_qty)
+    values (p_store_id, (now() at time zone 'Asia/Taipei')::date, 0, v_qty)
     on conflict (store_id, listing_date)
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;

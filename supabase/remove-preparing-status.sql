@@ -14,11 +14,13 @@ create or replace function public.update_order_status(p_order_id uuid, p_status 
 returns void language plpgsql security definer set search_path = public as $$
 declare v_order public.orders; v_status text;
 begin
-  select * into v_order from public.orders where id = p_order_id;
+  select * into v_order from public.orders where id = p_order_id for update;
   if not found then raise exception '找不到訂單'; end if;
   if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
   v_status := case when p_status = 'preparing' then 'ready' else p_status end;
   if v_status <> 'ready' then raise exception '狀態不正確（確認訂單後直接可取貨，完成取貨請掃 QR）'; end if;
   if v_order.status in ('completed', 'cancelled') then raise exception '訂單已完成或已取消'; end if;
-  update public.orders set status = 'ready' where id = p_order_id;
+  update public.orders set status = 'ready'
+   where id = p_order_id and status in ('pending', 'ready');
+  if not found then raise exception '訂單已完成或已取消'; end if;
 end $$;

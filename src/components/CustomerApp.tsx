@@ -125,11 +125,16 @@ export default function CustomerApp() {
   const [couponId, setCouponId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pay_at_store');
   // 模擬線上付款畫面（課堂示範，不收集帳密、不真的扣款）；付款成功後才建立訂單
-  const [paying, setPaying] = useState<null | { method: PaymentMethod; amount: number; count: number; storeName: string; pickupLabel: string; itemsLabel: string; note: string; phase: 'confirm' | 'processing' }>(null);
+  const [paying, setPaying] = useState<null | { method: PaymentMethod; amount: number; count: number; storeName: string; pickupLabel: string; pickupAtIso: string; itemsLabel: string; note: string; phase: 'confirm' | 'processing' }>(null);
   const [couponMsg, setCouponMsg] = useState('');
   const [detail, setDetail] = useState<Product | null>(null);
   const [showAuth, setShowAuth] = useState(false);
   const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(''), 6500);
+    return () => window.clearTimeout(t);
+  }, [notice]);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
   // 彈窗關閉瞬間的幽靈點擊防護：關閉後 400ms 內不讓後方商品卡被誤觸
@@ -270,15 +275,17 @@ export default function CustomerApp() {
   const cartStore = cartItems[0]?.product.store_id;
   const cartUnavailable = cartItems.filter(({ product }) => !purchasable(product));
   const cartShortages = cartItems.filter(({ product, qty }) => purchasable(product) && qty > product.stock);
-  const availableCoupons = coupons.filter((c) => c.status === 'available');
+  const availableCoupons = coupons.filter((c) => c.status === 'available' && (!c.expires_at || new Date(c.expires_at).getTime() > Date.now()));
   const selectedCoupon = availableCoupons.find((c) => c.id === couponId) ?? null;
   const discount = selectedCoupon ? Math.min(selectedCoupon.amount, cartTotal) : 0;
   const payable = Math.max(0, cartTotal - discount);
   // 取餐時間自選：打烊前 5 小時–打烊前 1 小時每 30 分鐘，超過最早保存期限的時段停用（不拆單）
   const checkoutPickup = cartStore
     ? checkoutPickupOptions(cartItems, storeById[cartStore]) : null;
-  const effectivePickup = checkoutPickup?.availableOptions.find((o) => o.iso === pickupAt)
-    ?? checkoutPickup?.availableOptions[0] ?? null;
+  const cartCrossStore = new Set(cartItems.map((x) => x.product.store_id)).size > 1;
+  const selectedPickup = checkoutPickup?.availableOptions.find((o) => o.iso === pickupAt) ?? null;
+  // 已選時間過期時不靜默改時間，要求客人重選。
+  const effectivePickup = pickupAt ? selectedPickup : checkoutPickup?.availableOptions[0] ?? null;
   const pickupLabel = checkoutPickup && effectivePickup
     ? `${checkoutPickup.dateLabel} ${effectivePickup.label} 取餐` : '';
 
@@ -445,8 +452,8 @@ export default function CustomerApp() {
       if (settings.notifyOrders && !list.some((n) => n.id.startsWith('order-status-'))) {
         list.push({
           id: `order-status-${o.id}-ready`, icon: '🛍️',
-          title: '可取貨・帶 QR 到店',
-          body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
+          title: '昨日可取貨・已完成',
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 4,
           target: 'orders', orderView: 'past', orderId: o.id,
         });
@@ -456,8 +463,8 @@ export default function CustomerApp() {
         && !list.some((n) => n.id.startsWith('pickup-'))) {
         list.push({
           id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
-          title: `取餐提醒・還有 ${settings.pickupReminderMinutes} 分鐘`,
-          body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
+          title: '昨日取餐提醒・已完成',
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: reminderAt, priority: 4, target: 'orders', orderView: 'past', orderId: o.id,
         });
       }
@@ -607,8 +614,10 @@ export default function CustomerApp() {
       return false;
     }
     setNotice('');
+    const added = Math.max(0, Math.min(qty, p.stock - (cart[p.id] ?? 0)));
+    if (added <= 0) { showToast(`「${p.name}」購物車已達庫存上限`); return false; }
     setCart((c) => ({ ...c, [p.id]: Math.min((c[p.id] ?? 0) + qty, p.stock) }));
-    showToast(`✓ 已加入購物車：${p.name} × ${qty}`);
+    showToast(`✓ 已加入購物車：${p.name} × ${added}`);
     return true;
   }
 
@@ -632,22 +641,18 @@ export default function CustomerApp() {
     if (!supabase || cartItems.length === 0) return true;
     const ids = cartItems.map((x) => x.product.id);
     const { data: latestRows, error } = await withTimeout(supabase.from('products')
-      .select('id,store_id,name,stock,is_on_shelf,expires_at')
+      .select('*')
       .in('id', ids));
     if (error || !latestRows) {
       // 查不到最新庫存時不先擋，place_order 的原子鎖列仍是最後把關。
       if (!info) return true;
     }
-    const latest = new Map((latestRows ?? []).map((row: {
-      id: string; store_id: string; name: string; stock: number;
-      is_on_shelf: boolean; expires_at: string | null;
-    }) => [row.id, row]));
+    const latest = new Map(((latestRows ?? []) as Product[]).map((row) => [row.id, row]));
     const adjustments: { name: string; remaining: number; requested: number }[] = [];
     const nextCart = { ...cart };
     for (const { product, qty } of cartItems) {
       const row = latest.get(product.id);
-      const remaining = row && row.is_on_shelf
-        && (!row.expires_at || new Date(row.expires_at).getTime() > Date.now())
+      const remaining = row && row.store_id === cartStore && purchasable(row)
         ? Math.max(0, row.stock) : 0;
       if (qty > remaining) {
         adjustments.push({ name: row?.name ?? product.name, remaining, requested: qty });
@@ -701,6 +706,11 @@ export default function CustomerApp() {
 
   async function checkout() {
     if (!supabase || cartItems.length === 0 || checkoutBusyRef.current) return;
+    if (cartCrossStore) {
+      setCheckoutError('一次只能訂同一家門市，請先移除其他門市商品。');
+      setCheckoutStep(1);
+      return;
+    }
     if (cartUnavailable.length > 0) {
       setCheckoutError(`「${cartUnavailable[0].product.name}」已賣完、已過保存期限或今日取餐時間已過，請先移除再結帳。`);
       return;
@@ -718,7 +728,7 @@ export default function CustomerApp() {
       return;
     }
     if (!effectivePickup) {
-      setCheckoutError(checkoutPickup?.note || '沒有可選的取餐時間，請調整購物車後再試。');
+      setCheckoutError(pickupAt ? '原選取餐時間已過，請重新選一個時間。' : checkoutPickup?.note || '沒有可選的取餐時間，請調整購物車後再試。');
       return;
     }
     if (!profile) { setShowAuth(true); return; }
@@ -736,7 +746,7 @@ export default function CustomerApp() {
       setPaying({
         method: paymentMethod, amount: payable, count: cartCount,
         storeName: storeShortName(store?.name) || '門市',
-        pickupLabel,
+        pickupLabel, pickupAtIso: effectivePickup.iso,
         itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
         note: orderNote.trim(),
         phase: 'confirm',
@@ -755,47 +765,30 @@ export default function CustomerApp() {
     checkoutBusyRef.current = false;
     setBusy(false);
     if (!stockOk) return;
+    if (new Date(paying.pickupAtIso).getTime() < Date.now()
+      || !checkoutPickup?.availableOptions.some((o) => o.iso === paying.pickupAtIso)) {
+      setPaying(null); setShowCheckout(true); setCheckoutStep(2);
+      setCheckoutError('原選取餐時間已過，請重新選一個時間。訂單未成立、未扣款。');
+      return;
+    }
     setPaying({ ...paying, phase: 'processing' });
     await new Promise((r) => window.setTimeout(r, 1000)); // 模擬付款處理中
     await placeOrder(true);
   }
 
   async function placeOrder(fromOnlinePay: boolean) {
-    if (!supabase || cartItems.length === 0 || !effectivePickup || checkoutBusyRef.current) return;
+    if (!supabase || cartItems.length === 0 || !effectivePickup || cartCrossStore || checkoutBusyRef.current) return;
     checkoutBusyRef.current = true;
     setBusy(true);
     setNotice('');
     setCheckoutError('');
     setStockConflict(null);
     const items = cartItems.map((x) => ({ product_id: x.product.id, qty: x.qty }));
-    let pickupSaved = true;
-    let paymentSaved = true;
-    let { data: result, error } = await supabase.rpc('place_order', {
+    const { data: result, error } = await supabase.rpc('place_order', {
       p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
-      p_payment_method: paymentMethod, p_pickup_at: effectivePickup.iso,
+      p_payment_method: paymentMethod, p_pickup_at: fromOnlinePay && paying ? paying.pickupAtIso : effectivePickup.iso,
       p_note: orderNote.trim(),
     });
-    if (error && /p_pickup_at|p_note|place_order|function|schema cache/i.test(error.message)
-      && !error.message.includes('STOCK_CONFLICT:')) {
-      pickupSaved = false;
-      ({ data: result, error } = await supabase.rpc('place_order', {
-        p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
-        p_payment_method: paymentMethod,
-      }));
-      if (error && /place_order|function|schema cache|p_payment_method/i.test(error.message)
-        && !error.message.includes('STOCK_CONFLICT:')) {
-        paymentSaved = false;
-        ({ data: result, error } = await supabase.rpc('place_order', {
-          p_store_id: cartStore, p_items: items, p_coupon_id: selectedCoupon?.id ?? null,
-        }));
-        if (error && !selectedCoupon && /place_order|function|schema cache/i.test(error.message)
-          && !error.message.includes('STOCK_CONFLICT:')) {
-          ({ data: result, error } = await supabase.rpc('place_order', {
-            p_store_id: cartStore, p_items: items,
-          }));
-        }
-      }
-    }
     checkoutBusyRef.current = false;
     setBusy(false);
     if (error) {
@@ -806,9 +799,12 @@ export default function CustomerApp() {
       }
       setPaying(null);
       setShowCheckout(true);
-      setCheckoutError(fromOnlinePay
-        ? `下單失敗：${error.message}。訂單未成立、未扣款，請調整購物車後再試。`
-        : `下單失敗：${error.message}。訂單未成立。`);
+      const oldRpc = /p_pickup_at|p_note|p_payment_method|place_order|schema cache/i.test(error.message);
+      setCheckoutError(oldRpc
+        ? '下單失敗：後端尚未更新，請先在 Supabase 跑最新 upgrade-all.sql。訂單未成立、未扣款。'
+        : fromOnlinePay
+          ? `下單失敗：${error.message}。訂單未成立、未扣款，請調整購物車後再試。`
+          : `下單失敗：${error.message}。訂單未成立。`);
       return;
     }
     const order = Array.isArray(result) ? result[0] : result;
@@ -828,7 +824,7 @@ export default function CustomerApp() {
       pickupLabel,
       itemsLabel: cartItems.map((x) => `${x.product.name} × ${x.qty}`).join('、'),
       discount, points: cartCount * POINTS_PER_PORTION,
-      paymentMethod, paymentSaved, pickupSaved, note: orderNote.trim(),
+      paymentMethod, paymentSaved: true, pickupSaved: true, note: orderNote.trim(),
     });
   }
 
@@ -899,11 +895,11 @@ export default function CustomerApp() {
 
   async function cancelOrder(o: Order) {
     if (!supabase) return;
-    let { error } = await supabase.rpc('cancel_order', { p_order_id: o.id, p_reason: null });
-    if (error && /p_reason|function.*cancel_order|schema cache/i.test(error.message)) {
-      ({ error } = await supabase.rpc('cancel_order', { p_order_id: o.id }));
-    }
-    setNotice(error ? `取消失敗：${error.message}`
+    const { error } = await supabase.rpc('cancel_order', { p_order_id: o.id, p_reason: null });
+    setNotice(error
+      ? (/p_reason|function.*cancel_order|schema cache/i.test(error.message)
+        ? '取消失敗：請先在 Supabase 跑最新 upgrade-all.sql，退款通知才能正確送出'
+        : `取消失敗：${error.message}`)
       : isOnlinePayment(o.payment_method)
         ? `訂單已取消。退款通知：${paymentLabel(o.payment_method)} ${nt(o.total)} 費用會退回原付款管道${(o.discount_amount ?? 0) > 0 ? '，折價券也已退回' : ''}。`
         : `訂單已取消，份數已加回${(o.discount_amount ?? 0) > 0 ? '，折價券也已退回' : ''}。`);
@@ -960,10 +956,7 @@ export default function CustomerApp() {
                 <p>各店打烊前 5 小時到前 1 小時，自選取餐時間。</p>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
-                  <span>今日 {onShelf.length} 項・{totalPortions} 份</span>
-                  {profile
-                    ? <span>本月我拯救 {monthImpact.portions} 份</span>
-                    : <button className="hero-login" onClick={() => setShowAuth(true)}>登入看我的惜食成果</button>}
+                  {!profile && <button className="hero-login" onClick={() => setShowAuth(true)}>登入下單</button>}
                 </div>
               </div>
               <div className="hero-art" aria-hidden="true"><HeroIllustration /></div>
@@ -1033,8 +1026,8 @@ export default function CustomerApp() {
                     const store = storeById[p.store_id];
                     const range = productPickupRange(p, store);
                     const pk = range.info;
-                    const discountPct = p.original_price > 0
-                      ? Math.round((1 - p.rescue_price / p.original_price) * 100) : 0;
+                    const discountFold = p.original_price > 0 && p.rescue_price < p.original_price
+                      ? Math.round((p.rescue_price / p.original_price) * 100) / 10 : 0;
                     const inCart = cart[p.id] ?? 0;
                     return (
                       <article key={p.id} className="product product-clickable" role="button" tabIndex={0}
@@ -1049,7 +1042,7 @@ export default function CustomerApp() {
                         }}>
                         <div className="thumb">
                           <ProductIllustration name={p.name} category={p.category} />
-                          {discountPct > 0 && <span className="discount-badge">-{discountPct}%</span>}
+                          {discountFold > 0 && <span className="discount-badge">{discountFold}折</span>}
                           {p.stock > 0 && p.stock <= 3 && <span className="left-badge">只剩 {p.stock} 份</span>}
                           {inCart > 0 && <span className="in-cart-badge">購物車已有 {inCart} 份</span>}
                         </div>
@@ -1071,7 +1064,7 @@ export default function CustomerApp() {
                             <span className="line"><ExpiryPill product={p} store={store} /></span>
                           </div>
                           <div className="detail-hint">
-                            <span>還剩 {p.stock} 份</span>
+                            <span>{p.stock > 3 ? `還剩 ${p.stock} 份` : ''}</span>
                             <span className="detail-hint-go">看詳情・成分過敏原 ›</span>
                           </div>
                         </div>
@@ -1082,8 +1075,6 @@ export default function CustomerApp() {
               </>
             )}
 
-            <PersonalImpactCard profile={profile} monthImpact={monthImpact} impact={impact}
-              onLogin={() => setShowAuth(true)} onOpen={() => setTab('impact')} />
           </main>
 
         </>
@@ -1121,8 +1112,8 @@ export default function CustomerApp() {
                     <strong className="serif" style={{ fontSize: 19 }}>{storeShortName(s.name)}{km !== null && <em className="store-distance">{formatDistance(km, approximate)}</em>}</strong>
                   </div>
                   <p className="store-line"><MapPinIcon size={16} />{s.address || '地址請洽門市'}</p>
-                  <p className="store-line"><ClockIcon size={16} />打烊 {s.closing_time.slice(0, 5)}・剩食取餐 {pk.windowLabel} 自選時間</p>
-                  <p className="store-line"><LeafIcon size={16} />{storeProducts.length ? `今日惜食 ${storeProducts.length} 項・${portions} 份` : '今日尚無惜食商品'}</p>
+                  <p className="store-line"><ClockIcon size={16} />剩食取餐 {pk.windowLabel} 自選時間</p>
+                  <p className="store-line"><LeafIcon size={16} />{storeProducts.length ? `今日惜食 ${storeProducts.length} 項・${portions} 份` : pk.state === 'before' ? '剩食時段尚未開始' : pk.state === 'after' ? '今日剩食時段已結束' : '目前尚無惜食商品'}</p>
                   <div className="row" style={{ marginTop: 12 }}>
                     <button onClick={() => { setStoreFilter(s.id); setTab('home'); scrollToFirstProduct(); }}>看這家商品</button>
                     <a className="btn-link ghost-link" href={mapsUrl} target="_blank" rel="noreferrer">
@@ -1163,16 +1154,6 @@ export default function CustomerApp() {
           )}
           {data.loadError && <LoadErrorBanner message={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />}
           {notice && <div className="alert-banner">{notice}</div>}
-          {orderView === 'active' && upcoming.length > 0 && (
-            <div className="pickup-reminder" role="status">
-              <BellIcon size={18} />
-              <span>
-                快到取餐時間了：{storeShortName(upcoming[0].store.name)}
-                {upcoming[0].pk.shortLabel}・{upcoming[0].pk.countdownLabel}，
-                到店出示 QR Code
-              </span>
-            </div>
-          )}
           {data.retrying && orders.length === 0 && <LoadingSkeleton rows={3} label="重試載入訂單中" />}
           {!profile ? loginGuide('登入後就能看訂單', '訂單和取貨 QR Code 都會綁在你的帳號裡。')
             : orders.length === 0 ? (
@@ -1221,11 +1202,16 @@ export default function CustomerApp() {
                       {pk.shortLabel}・{pk.countdownLabel}
                     </span>
                   </div>
-                  {isActiveOrder(o.status) && (
+                  {o.status === 'pending' && (
+                    <p className="pickup soon" style={{ marginTop: 10 }}>等待店家確認，確認後這裡會出現取貨 QR Code。</p>
+                  )}
+                  {effectiveStatus(o.status) === 'ready' && (
                     <div className="order-qr">
-                      <PickupQrCode orderId={o.id} pickupCode={o.pickup_code} size={176} />
-                      <span>到店出示 QR Code 掃描取貨</span>
-                      <BackupPickupCode pickupCode={o.pickup_code} />
+                      {o.pickup_code ? <>
+                        <PickupQrCode orderId={o.id} pickupCode={o.pickup_code} size={176} />
+                        <span>到店出示 QR Code 掃描取貨</span>
+                        <BackupPickupCode pickupCode={o.pickup_code} />
+                      </> : <span>取貨碼尚未產生，請洽門市。</span>}
                     </div>
                   )}
                   <p className="muted" style={{ marginTop: 4 }}>
@@ -1244,7 +1230,6 @@ export default function CustomerApp() {
                     <p className="muted" style={{ marginTop: 4 }}>完成取貨已得 {o.points_earned} 點</p>
                   )}
                   <OrderTimeline order={o} />
-                  {soon && <p className="pickup urgent" style={{ marginTop: 6 }}>快到你選的取餐時間了，記得準時到店。</p>}
                   {o.status === 'pending' && (
                     <button className="ghost" style={{ marginTop: 12 }} onClick={() => setCancelTarget(o)}>取消訂單</button>
                   )}
@@ -1487,7 +1472,7 @@ export default function CustomerApp() {
                   </div>
                 </section>
                 <div className="checkout-totals" aria-label="金額">
-                  <div className="spread"><span>小計</span><span>{nt(cartOriginalTotal)}</span></div>
+                  <div className="spread"><span>原價小計</span><span>{nt(cartOriginalTotal)}</span></div>
                   <div className="spread"><span>已省金額</span><span className="coupon-off">−{nt(cartSaved)}</span></div>
                   <div className="spread checkout-payable"><span>應付總額</span><strong>{nt(cartTotal)}</strong></div>
                 </div>
@@ -1528,12 +1513,11 @@ export default function CustomerApp() {
                       </button>
                     ))}
                   </div>
-                  <p className="pickup-rule" role="status">
-                    {checkoutPickup?.note
-                      || (effectivePickup
-                        ? `${pickupLabel}，到店出示 QR Code。`
-                        : '目前沒有可選的取餐時間。')}
-                  </p>
+                  {(checkoutPickup?.note || (pickupAt && !effectivePickup)) && (
+                    <p className="pickup-rule" role="status">
+                      {pickupAt && !effectivePickup ? '原選取餐時間已過，請重新選一個時間。' : checkoutPickup?.note}
+                    </p>
+                  )}
                 </section>
                 <section className="checkout-sec" aria-label="付款方式">
                   <h3 className="checkout-sec-title">付款方式</h3>
@@ -1625,13 +1609,10 @@ export default function CustomerApp() {
                     onChange={(e) => setOrderNote(e.target.value)} />
                 </section>
                 <div className="checkout-totals" aria-label="金額明細">
-                  <div className="spread"><span>小計</span><span>{nt(cartTotal)}</span></div>
+                  <div className="spread"><span>商品金額</span><span>{nt(cartTotal)}</span></div>
                   <div className="spread"><span>折抵</span><span className={discount > 0 ? 'coupon-off' : ''}>−{nt(discount)}</span></div>
                   <div className="spread checkout-payable"><span>應付</span><strong>{nt(payable)}</strong></div>
                 </div>
-                <p className="pickup-rule">
-                  完成取貨每 1 份得 {POINTS_PER_PORTION} 點，折價券每單限用一張。
-                </p>
                 <div className="checkout-actions">
                   <button className="ghost" onClick={() => setCheckoutStep(1)}>返回</button>
                   <button className="checkout-btn" disabled={busy || cartUnavailable.length > 0 || cartShortages.length > 0 || !effectivePickup}
@@ -1659,7 +1640,6 @@ export default function CustomerApp() {
             <div className="pay-screen-info">
               <div className="spread"><span>店家</span><strong>{paying.storeName}</strong></div>
               <div className="spread"><span>商品</span><strong>{paying.itemsLabel}</strong></div>
-              <div className="spread"><span>共</span><strong>{paying.count} 份</strong></div>
               {paying.pickupLabel && <div className="spread"><span>取餐</span><strong>{paying.pickupLabel}</strong></div>}
               {paying.note && <div className="spread"><span>備註</span><strong>{paying.note}</strong></div>}
             </div>
@@ -1688,15 +1668,13 @@ export default function CustomerApp() {
             <button className="close-x" aria-label="關閉" onClick={() => setSuccessOrder(null)}>✕</button>
             <h2>下單成功！</h2>
             <p className="muted" style={{ marginTop: 6 }}>
-              請於 {successOrder.pickupLabel} 到店出示 QR Code 取貨。
+              店家確認後，訂單頁會出現取貨 QR Code。
             </p>
             <div className="success-orders">
               <section className="success-order">
                 <strong>{successOrder.pickupLabel}</strong>
                 <span className="muted">訂單 {successOrder.orderNo}・{successOrder.itemsLabel}</span>
-                <PickupQrCode orderId={successOrder.id} pickupCode={successOrder.pickupCode} size={188} />
-                <span>到店出示 QR Code 掃描取貨</span>
-                <BackupPickupCode pickupCode={successOrder.pickupCode} />
+                <span>等待店家確認・可取貨</span>
               </section>
             </div>
             <p style={{ textAlign: 'center', marginTop: 6, fontWeight: 800 }}>
@@ -1724,12 +1702,15 @@ export default function CustomerApp() {
           </div>
         </div>
       )}
-      {detail && (
-        <ProductDetail product={detail} store={storeById[detail.store_id]}
-          inCart={cart[detail.id] ?? 0}
-          onClose={closeDetail}
-          onAdd={(qty) => { if (addToCart(detail, qty)) closeDetail(); }} />
-      )}
+      {detail && (() => {
+        const liveDetail = products.find((x) => x.id === detail.id) ?? detail;
+        return (
+          <ProductDetail product={liveDetail} store={storeById[liveDetail.store_id]}
+            inCart={cart[liveDetail.id] ?? 0}
+            onClose={closeDetail}
+            onAdd={(qty) => { if (addToCart(liveDetail, qty)) closeDetail(); }} />
+        );
+      })()}
       {showAuth && <CustomerAuthModal onClose={() => setShowAuth(false)} onDone={() => data.refresh()} />}
       {cancelTarget && (
         <ConfirmModal
@@ -1807,8 +1788,8 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
   const pk = range.info;
   const expired = expiryInfo(product, store).state === 'expired';
   const info = foodInfo(product);
-  const discountPct = product.original_price > 0
-    ? Math.round((1 - product.rescue_price / product.original_price) * 100) : 0;
+  const discountFold = product.original_price > 0 && product.rescue_price < product.original_price
+    ? Math.round((product.rescue_price / product.original_price) * 100) / 10 : 0;
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal detail-modal" role="dialog" aria-modal="true" aria-label={`${product.name} 詳情`}
@@ -1816,7 +1797,7 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
         <button className="close-x" aria-label="關閉詳情" onClick={onClose}>✕</button>
         <div className="detail-thumb">
           <ProductIllustration name={product.name} category={product.category} />
-          {discountPct > 0 && <span className="discount-badge">-{discountPct}%</span>}
+          {discountFold > 0 && <span className="discount-badge">{discountFold}折</span>}
           {expired && <span className="soldout-veil">已過保存時限</span>}
           {!expired && product.stock <= 0 && <span className="soldout-veil">已賣完</span>}
         </div>

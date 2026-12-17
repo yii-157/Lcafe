@@ -134,6 +134,12 @@ begin
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
   if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
   if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
+  if v_order.status <> 'ready' then raise exception '請先確認訂單・可取貨，再掃 QR 核銷'; end if;
+  if v_order.pickup_at is not null
+     and (v_order.pickup_at at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '這筆訂單不是今日取餐，不能核銷';
+  end if;
   if coalesce(v_order.points_earned, 0) > 0 then raise exception '訂單已完成'; end if;
 
   select coalesce(sum(qty), 0) into v_portions

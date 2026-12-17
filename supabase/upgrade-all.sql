@@ -1,17 +1,18 @@
 -- ============================================================
 -- L咖啡廳惜食平台：已上線資料庫一次升級（upgrade-all）
 -- ============================================================
--- 用途：把 add-blindbag.sql → add-points.sql → add-payment.sql → add-rewards.sql → add-qr-pickup.sql → add-pickup-time.sql → add-all-stores.sql → remove-demo-stores.sql → fix-demo-orders.sql → add-store-coordinates.sql → remove-preparing-status.sql → pickup-code-6.sql → fix-trend-data.sql
+-- 用途：把 add-blindbag.sql → add-points.sql → add-payment.sql → add-rewards.sql → add-qr-pickup.sql → add-pickup-time.sql → add-all-stores.sql → remove-demo-stores.sql → fix-demo-orders.sql → add-store-coordinates.sql → remove-preparing-status.sql → pickup-code-6.sql → fix-trend-data.sql → fix-today-pickup.sql → add-merchant-cancel-notification.sql → fix-product-categories.sql → change-pickup-window.sql → fix-points-idempotency.sql → scrap-only.sql → demo-10-stores.sql → add-points-ledger.sql → cancel-refund-disposal.sql → stock-race.sql → fix-store-names-zh.sql → 全面檢查修正（第 25 段）
 --       依序合併成一份，貼到 Supabase SQL Editor 一次 Run 完即可。
 -- 適用：已用舊版 schema.sql/seed.sql 上線、但不確定跑過哪幾支升級 SQL 的資料庫。
 --       已跑過其中幾支也沒關係，本檔可重複執行（欄位/資料表用 if not exists、
 --       policy 先 drop 再 create、Realtime 重複加入有例外處理、函數依序覆蓋）。
--- 函數最終版：place_order 以第 6 段 add-pickup-time 版為準（折價券＋付款＋自選取餐時間驗證）；
---             verify_pickup、redeem_coupon 以第 4 段 add-rewards 版為準
---             （發點同步累計點數、兌換階梯）。
+-- 函數最終版：place_order 以第 23 段原子鎖列版為準；
+--             verify_pickup、redeem_coupon 以第 21 段點數流水版為準；
+--             cancel_order 以第 25 段為準（第 22 段退款/原因＋過期券/不可回庫存修正）。
 -- 第 8 段會把舊版 3 家示範門市的商品/訂單/趨勢遷移到台中真實分店後刪除舊門市。
--- 注意：重跑會依各段原本邏輯刷新示範資料（盲包庫存、近 30 日趨勢示範列、
---       示範商品保存時限），不影響真實訂單、點數餘額與已領任務紀錄。
+-- 注意：重跑會刷新示範資料（盲包庫存、近 30 日趨勢示範列、示範商品保存時限）；
+--       若已跑 reset-demo.sql，之後再跑本檔須再跑一次 reset-demo.sql 才會回到示範數據。
+--       真實訂單、點數餘額、已領任務與 discard/staff/welfare 報廢區別不被洗掉。
 --       全新安裝請改跑 schema.sql + seed.sql，不必跑本檔。
 -- ============================================================
 
@@ -2331,12 +2332,14 @@ alter table public.products add column if not exists disposed_at timestamptz;
 -- 舊版其他去向紀錄統一改為報廢，限制收緊為只接受 scrap
 alter table public.products
   drop constraint if exists products_disposal_status_check;
+-- 重跑保護：現行 discard/staff/welfare 不可被舊段洗成 scrap。
 update public.products
    set disposal_status = 'scrap'
- where disposal_status is not null and disposal_status <> 'scrap';
+ where disposal_status is not null
+   and disposal_status not in ('scrap', 'discard', 'staff', 'welfare');
 alter table public.products
   add constraint products_disposal_status_check
-  check (disposal_status is null or disposal_status = 'scrap');
+  check (disposal_status is null or disposal_status in ('scrap', 'discard', 'staff', 'welfare'));
 
 -- place_order 後端驗證同步新時段（其餘下單/折價券/保存期限邏輯不變）
 drop function if exists public.place_order(uuid, jsonb);
@@ -2543,13 +2546,15 @@ alter table public.products add column if not exists disposed_at timestamptz;
 
 alter table public.products
   drop constraint if exists products_disposal_status_check;
+-- 重跑保護：現行 discard/staff/welfare 不可被舊段洗成 scrap。
 update public.products
    set disposal_status = 'scrap'
- where disposal_status is not null and disposal_status <> 'scrap';
+ where disposal_status is not null
+   and disposal_status not in ('scrap', 'discard', 'staff', 'welfare');
 
 alter table public.products
   add constraint products_disposal_status_check
-  check (disposal_status is null or disposal_status = 'scrap');
+  check (disposal_status is null or disposal_status in ('scrap', 'discard', 'staff', 'welfare'));
 
 -- ============================================================
 -- 第 20 段：示範門市擴充到台中 10 家（商品＋近 30 日趨勢）
@@ -2862,6 +2867,11 @@ begin
   if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
   if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
   if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
+  if v_order.pickup_at is not null
+     and (v_order.pickup_at at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '這筆訂單不是今日取餐，不能核銷';
+  end if;
   if coalesce(v_order.points_earned, 0) > 0 then raise exception '訂單已完成'; end if;
 
   select coalesce(sum(qty), 0) into v_portions
@@ -3178,11 +3188,14 @@ begin
      or v_pickup_local::time > (v_closing - interval '1 hour') then
     raise exception '剩食取餐時間為打烊前 5 小時到打烊前 1 小時，請重新選擇';
   end if;
-  if p_pickup_at < now() - interval '1 minute' then
+  if p_pickup_at < now() then
     raise exception '選的取餐時間已經過了，請重新選擇';
   end if;
   if v_pickup_local::date <> (now() at time zone 'Asia/Taipei')::date then
     raise exception '惜食只賣當天，取餐時間只能選今日，不能預約明日';
+  end if;
+  if (now() at time zone 'Asia/Taipei')::time < (v_closing - interval '5 hours') then
+    raise exception '剩食時段還沒開始，現在不能下單';
   end if;
   if length(coalesce(p_note, '')) > 100 then
     raise exception '備註請在 100 字以內';
@@ -3227,7 +3240,9 @@ begin
           'requested', v_request.qty)::text;
     end if;
     if not v_product.is_on_shelf
-       or (v_product.expires_at is not null and v_product.expires_at <= now()) then
+       or v_product.category not in ('麵包糕點', '輕食三明治', '甜點蛋糕', '盲包')
+       or v_product.disposal_status is not null
+       or v_product.expires_at is null or v_product.expires_at <= now() then
       raise exception 'STOCK_CONFLICT:%',
         jsonb_build_object(
           'kind', 'unavailable', 'product_id', v_product.id,
@@ -3250,7 +3265,7 @@ begin
   insert into public.orders (
     order_no, customer_id, customer_name, store_id, status, total, pickup_code,
     payment_method, payment_status, pickup_at, pickup_start_at, pickup_end_at, note)
-  values ('L-' || to_char(now(), 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
+  values ('L-' || to_char(now() at time zone 'Asia/Taipei', 'YYMMDD') || '-' || lpad((floor(random()*9000)+1000)::text, 4, '0'),
           v_customer.id, v_customer.name, p_store_id, 'pending', 0,
           lpad((floor(random()*900000)+100000)::text, 6, '0'),
           p_payment_method,
@@ -3271,7 +3286,7 @@ begin
        set stock = stock - v_qty, sold_count = sold_count + v_qty
      where id = v_request.product_id
        and store_id = p_store_id and is_on_shelf and stock >= v_qty
-       and (expires_at is null or expires_at > now())
+       and expires_at is not null and expires_at > now()
     returning * into v_product;
     if not found then
       select * into v_product from public.products where id = v_request.product_id;
@@ -3307,7 +3322,7 @@ begin
     v_total := v_total + v_product.rescue_price * v_qty;
 
     insert into public.daily_listings (store_id, listing_date, listed_count, sold_count)
-    values (p_store_id, current_date, 0, v_qty)
+    values (p_store_id, (now() at time zone 'Asia/Taipei')::date, 0, v_qty)
     on conflict (store_id, listing_date)
     do update set sold_count = public.daily_listings.sold_count + v_qty;
   end loop;
@@ -3374,3 +3389,167 @@ update public.stores set address = '桃園市中壢區青埔里高鐵站前東�
 update public.stores set address = '臺北市信義區永吉里松山路11號3樓' where address = '3樓, No. 11號松山路永吉里信義區臺北市';
 update public.stores set address = '高雄市新興區正氣里青年一路210號' where address = '210號, No. 210號青年一路正氣里新興區高雄市';
 update public.stores set address = '雲林縣斗六市龍潭里大學路三段123號雲泰表演廳' where address = '雲林縣斗六市龍潭里大學路三段123號雲泰表演廳 EZ Plus';
+
+-- ============================================================
+-- 第 25 段：全面檢查修正（權限／報廢完整性／訂單狀態競態）
+-- 可重複執行。消費者不可把自己改成店家；核銷必須先確認可取貨；
+-- 取消只把仍可賣商品回庫存，過期券不再退回可用。
+-- ============================================================
+
+drop policy if exists profiles_update on public.profiles;
+create policy profiles_update on public.profiles for update
+  using (id = auth.uid())
+  with check (id = auth.uid() and role = public.my_role()
+              and store_id is not distinct from public.my_store());
+
+-- 舊報廢列先補齊，再用 constraint 擋不完整報廢。
+update public.products
+   set disposal_qty = greatest(coalesce(disposal_qty, stock, 1), 1),
+       disposed_at = coalesce(disposed_at, created_at, now()),
+       disposal_reason = coalesce(nullif(btrim(disposal_reason), ''), '未填原因（舊紀錄）'),
+       disposal_cost = coalesce(disposal_cost,
+         original_price * greatest(coalesce(disposal_qty, stock, 1), 1)),
+       is_on_shelf = false
+ where disposal_status in ('discard', 'staff', 'welfare');
+update public.products
+   set disposal_qty = null, disposed_at = null,
+       disposal_reason = null, disposal_cost = null
+ where disposal_status is null;
+alter table public.products drop constraint if exists products_disposal_complete_check;
+alter table public.products add constraint products_disposal_complete_check check (
+  (disposal_status is null and disposal_qty is null and disposed_at is null
+   and disposal_reason is null and disposal_cost is null)
+  or
+  (disposal_status in ('discard', 'staff', 'welfare')
+   and disposal_qty > 0 and disposed_at is not null
+   and nullif(btrim(disposal_reason), '') is not null
+   and disposal_cost >= 0)
+);
+
+drop function if exists public.cancel_order(uuid);
+create or replace function public.cancel_order(p_order_id uuid, p_reason text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_item record;
+  v_actor_role text;
+  v_is_merchant boolean;
+  v_is_customer boolean;
+  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+
+  select role into v_actor_role from public.profiles where id = auth.uid();
+  v_is_merchant := v_actor_role = 'merchant' and public.can_manage_store(v_order.store_id);
+  v_is_customer := v_order.customer_id = auth.uid();
+  if not (v_is_merchant or v_is_customer) then
+    raise exception '沒有權限取消這筆訂單';
+  end if;
+  if v_is_merchant and v_reason is null then
+    raise exception '店家取消必須填寫取消原因';
+  end if;
+  if v_order.status in ('completed', 'cancelled') then
+    raise exception '訂單已完成或已取消';
+  end if;
+
+  for v_item in select * from public.order_items where order_id = p_order_id loop
+    update public.products
+       set stock = case when disposal_status is null and expires_at > now()
+                        then stock + v_item.qty else stock end,
+           sold_count = greatest(0, sold_count - v_item.qty)
+     where id = v_item.product_id;
+    update public.daily_listings
+       set sold_count = greatest(0, sold_count - v_item.qty)
+     where store_id = v_order.store_id and listing_date = (v_order.created_at at time zone 'Asia/Taipei')::date;
+  end loop;
+
+  -- 折價券退回帳戶；兌換券所用的點數不另外退回，避免同一張券重複得利。
+  if v_order.coupon_id is not null then
+    update public.coupons
+       set status = case when expires_at is not null and expires_at <= now()
+                         then 'expired' else 'available' end,
+           used_at = null, used_order_id = null
+     where id = v_order.coupon_id and used_order_id = p_order_id;
+  end if;
+
+  update public.orders
+     set status = 'cancelled',
+         cancelled_by = case when v_is_merchant then 'merchant' else 'customer' end,
+         cancelled_at = now(),
+         cancellation_reason = case when v_is_merchant then v_reason else null end,
+         refund_status = case
+           when payment_method in ('line_pay', 'pxpay_plus', 'jkopay')
+             then 'refund_to_original'
+           else 'no_refund_needed'
+         end
+   where id = p_order_id;
+end $$;
+grant execute on function public.cancel_order(uuid, text) to authenticated;
+
+create or replace function public.update_order_status(p_order_id uuid, p_status text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_order public.orders; v_status text;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+  if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
+  v_status := case when p_status = 'preparing' then 'ready' else p_status end;
+  if v_status <> 'ready' then raise exception '狀態不正確（確認訂單後直接可取貨，完成取貨請掃 QR）'; end if;
+  if v_order.status in ('completed', 'cancelled') then raise exception '訂單已完成或已取消'; end if;
+  update public.orders set status = 'ready'
+   where id = p_order_id and status in ('pending', 'ready');
+  if not found then raise exception '訂單已完成或已取消'; end if;
+end $$;
+grant execute on function public.update_order_status(uuid, text) to authenticated;
+
+create or replace function public.verify_pickup(p_order_id uuid, p_code text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_portions int;
+  v_points int;
+  v_balance_after int;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+  if not public.can_manage_store(v_order.store_id) then raise exception '沒有權限操作這筆訂單'; end if;
+  if v_order.pickup_code <> p_code then raise exception '取貨碼不正確'; end if;
+  if v_order.status = 'completed' then raise exception '訂單已完成'; end if;
+  if v_order.status = 'cancelled' then raise exception '訂單已取消'; end if;
+  if v_order.status <> 'ready' then raise exception '請先確認訂單・可取貨，再掃 QR 核銷'; end if;
+  if v_order.pickup_at is not null
+     and (v_order.pickup_at at time zone 'Asia/Taipei')::date
+       <> (now() at time zone 'Asia/Taipei')::date then
+    raise exception '這筆訂單不是今日取餐，不能核銷';
+  end if;
+  if coalesce(v_order.points_earned, 0) > 0 then raise exception '訂單已完成'; end if;
+
+  select coalesce(sum(qty), 0) into v_portions
+    from public.order_items where order_id = p_order_id;
+  v_points := case when v_order.customer_id is null then 0 else v_portions * 10 end;
+
+  update public.orders
+     set status = 'completed', completed_at = now(), points_earned = v_points
+   where id = p_order_id and status not in ('completed', 'cancelled')
+     and coalesce(points_earned, 0) = 0;
+  if not found then raise exception '訂單已完成'; end if;
+
+  if v_points > 0 then
+    insert into public.customer_points (customer_id, balance, lifetime_points)
+    values (v_order.customer_id, v_points, v_points)
+    on conflict (customer_id) do update
+      set balance = public.customer_points.balance + v_points,
+          lifetime_points = public.customer_points.lifetime_points + v_points,
+          updated_at = now()
+    returning balance into v_balance_after;
+
+    insert into public.points_transactions
+      (customer_id, delta, balance_after, source_type, source_id)
+    values
+      (v_order.customer_id, v_points, v_balance_after, 'order', v_order.id::text)
+    on conflict (customer_id, source_type, source_id) where source_id is not null
+    do nothing;
+  end if;
+end $$;
+grant execute on function public.verify_pickup(uuid, text) to authenticated;

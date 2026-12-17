@@ -1,4 +1,4 @@
-import { CATEGORY_FOOD_INFO, COEFFICIENTS, DEFAULT_COEF, DEFAULT_FOOD_INFO, CO2_PER_TREE_YEAR, DailyListing, Order, POINTS_LEVELS, Product, Store, TaskClaim } from './types';
+import { CATEGORIES, CATEGORY_FOOD_INFO, COEFFICIENTS, DEFAULT_COEF, DEFAULT_FOOD_INFO, CO2_PER_TREE_YEAR, DailyListing, Order, POINTS_LEVELS, Product, Store, TaskClaim } from './types';
 
 /** 取得 Asia/Taipei 目前時間（時、分） */
 export function taipeiNow(): { h: number; m: number; label: string } {
@@ -88,12 +88,12 @@ function makeRangeInfo(startAt: Date, endAt: Date): PickupInfo {
   const now = Date.now();
   if (now < startAt.getTime()) {
     return { windowLabel, shortLabel, dateLabel, state: 'before', urgent: false, startAt, endAt,
-      countdownLabel: `${dateLabel === '今日' ? '' : `${dateLabel} `}${start.time} 開始` };
+      countdownLabel: `還有 ${durationLabel(Math.ceil((startAt.getTime() - now) / 60000))}開始` };
   }
   if (now <= endAt.getTime()) {
     const diff = Math.ceil((endAt.getTime() - now) / 60000);
     return { windowLabel, shortLabel, dateLabel, state: 'during', urgent: diff <= 30, startAt, endAt,
-      countdownLabel: `可選到 ${end.time}` };
+      countdownLabel: `剩 ${durationLabel(diff)}下架` };
   }
   return { windowLabel, shortLabel, dateLabel, state: 'after', urgent: false, startAt, endAt,
     countdownLabel: '取餐時間已過' };
@@ -137,6 +137,7 @@ export interface ProductPickupRange {
  * 保存期限是明日（或更晚）的商品不開放預約，消費者端不顯示。
  */
 export function productPickupRange(product: Product, store?: Store | null): ProductPickupRange {
+  // 門市資料缺失時 fail-closed，不用預設打烊時間把商品誤顯示為可買。
   const closing = store?.closing_time ?? '22:00';
   const expiresAt = expiryInfo(product, store).expiresAt;
   const date = taipeiDateStr();
@@ -144,8 +145,8 @@ export function productPickupRange(product: Product, store?: Store | null): Prod
   const lastSlotAt = new Date(Math.min(
     closingMinusHour(date, closing).getTime(), floorHalfHour(expiresAt).getTime()));
   const base = { expiresAt, startAt, lastSlotAt, visibleNow: false };
-  if (product.category === '咖啡飲品') {
-    return { ...base, info: null, available: false, reason: 'drink', label: '飲品現做・不列入剩食' };
+  if (!store || !(CATEGORIES as readonly string[]).includes(product.category) || product.disposal_status) {
+    return { ...base, info: null, available: false, reason: 'drink', label: !store ? '門市資料載入中' : '非惜食品項・不列入剩食' };
   }
   if (expiresAt.getTime() <= Date.now()) {
     return { ...base, info: null, available: false, reason: 'expired', label: '已過保存時限' };
@@ -198,8 +199,8 @@ export interface CheckoutPickup {
 export function checkoutPickupOptions(
   items: { product: Product }[], store?: Store | null,
 ): CheckoutPickup | null {
-  if (items.length === 0) return null;
-  const closing = store?.closing_time ?? '22:00';
+  if (items.length === 0 || !store) return null;
+  const closing = store.closing_time;
   const withExpiry = items.map(({ product }) => ({
     product, expiresAt: expiryInfo(product, store).expiresAt,
   })).sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime());
@@ -213,7 +214,7 @@ export function checkoutPickupOptions(
   for (let t = startAt.getTime(); t <= lastAt.getTime(); t += 30 * 60000) {
     const at = new Date(t);
     const label = taipeiParts(at).time;
-    const past = t < Date.now() - 60000;
+    const past = t < Date.now();
     const afterExpiry = t > earliest.expiresAt.getTime();
     options.push({
       at, iso: at.toISOString(), label,
@@ -222,17 +223,16 @@ export function checkoutPickupOptions(
     });
   }
   const availableOptions = options.filter((o) => !o.disabled);
-  const expiryTime = taipeiParts(earliest.expiresAt).time;
   const lastValid = [...options].reverse().find((o) => o.at.getTime() <= earliest.expiresAt.getTime());
   let note = '';
   if (availableOptions.length === 0) {
     note = notToday
       ? '購物車有非今日惜食商品，惜食只賣當天、不能預約明日，請先移除。'
       : earliest.expiresAt.getTime() < startAt.getTime()
-        ? `「${earliest.product.name}」保存至 ${expiryTime}，早於剩食時段開始 ${taipeiParts(startAt).time}，無法取餐，請移除這項商品。`
+        ? `「${earliest.product.name}」保存期限早於剩食時段開始，無法取餐，請移除這項商品。`
         : '剩食時段已結束，商品已下架、不能預約明日，請移除商品。';
   } else if (lastValid && lastValid.at.getTime() < lastAt.getTime()) {
-    note = `「${earliest.product.name}」保存至 ${expiryTime}，請選 ${lastValid.label} 前取餐。`;
+    note = `請選 ${lastValid.label} 前取餐。`;
   }
   return {
     dateLabel, earliestProductName: earliest.product.name,
@@ -286,7 +286,7 @@ export function minutesUntilPickupWindow(info: PickupInfo): number {
 
 /** 消費者買不到且需要店家處理的原因（後台提示用）；時段未開始只是待顯示，不列待處理 */
 export function productUnavailableReason(product: Product, store?: Store | null): string | null {
-  if (product.category === '咖啡飲品') return '飲品現做・不列入剩食';
+  if (!(CATEGORIES as readonly string[]).includes(product.category)) return '非惜食品項・不列入剩食';
   if (product.stock <= 0) return '已賣完';
   const range = productPickupRange(product, store);
   if (range.reason === 'expired') return '已過保存時限';
@@ -491,10 +491,12 @@ export function taipeiClosingInstant(closingTime: string, dayOffset = 0): Date {
   return new Date(`${date}T${time}+08:00`);
 }
 
-export type ShelfLifeChoice = 'today14' | 'today16' | 'today18' | 'today20' | 'windowEnd' | 'closing' | '2h' | '4h' | 'tomorrow';
-/** 店家選保存時限 → 存入 expires_at 的時刻；windowEnd 依各店打烊時間算剩食時段結束（打烊前 1 小時） */
+export type ShelfLifeChoice = 'today14' | 'today16' | 'today18' | 'today20' | 'windowEndMinus2' | 'windowEndMinus1' | 'windowEnd' | 'closing' | '2h' | '4h' | 'tomorrow';
+/** 店家選保存時限 → 存入 expires_at 的時刻；選項依各店打烊時間推算，不用固定鐘點。 */
 export function expiryFromChoice(choice: ShelfLifeChoice, closingTime: string): string {
   if (choice === 'windowEnd') return pickupWindowEnd(taipeiDateStr(), closingTime).toISOString();
+  if (choice === 'windowEndMinus1') return new Date(pickupWindowEnd(taipeiDateStr(), closingTime).getTime() - 3600000).toISOString();
+  if (choice === 'windowEndMinus2') return new Date(pickupWindowEnd(taipeiDateStr(), closingTime).getTime() - 2 * 3600000).toISOString();
   if (choice === '2h') return new Date(Date.now() + 2 * 3600000).toISOString();
   if (choice === '4h') return new Date(Date.now() + 4 * 3600000).toISOString();
   if (choice === 'tomorrow') return taipeiClosingInstant(closingTime, 0).toISOString(); // 舊偏好相容：惜食只賣當天，不再順延明日
