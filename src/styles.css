@@ -3318,3 +3318,8 @@ input,select,textarea{font-size:16px}
 .pickup-panel-title { font-size: 17px !important; margin-bottom: 10px !important; }
 .pickup-scan-btn { width: auto !important; min-height: 48px !important; padding: 10px 26px !important; font-size: 16px !important; border-radius: 999px !important; box-shadow: 3px 3px 0 rgba(61,39,22,.25); }
 .pickup-manual-link { margin-top: 8px !important; }
+
+.merchant-bell { width: 52px !important; height: 52px !important; min-height: 52px !important; }
+
+.merchant-bell-list { display:flex; flex-direction:column; gap:8px; max-height:min(60vh,520px); overflow-y:auto; }
+.merchant-bell-item { text-align:left; }

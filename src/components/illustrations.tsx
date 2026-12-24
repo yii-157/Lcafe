@@ -255,6 +255,8 @@ const DOODLES: Record<string, { color: string; body: JSX.Element }> = {
   alert: { color: '#c96f4a', body: <><path d="M12 4 L21 20 L3 20Z" /><path d="M12 10 L12 15 M12 17.8 L12 18" /></> },
   refund: { color: '#5b7a4e', body: <><path d="M5 9 Q8 4.5 13 5.5 Q19 6.5 19 12 Q19 17.5 13 18.5 L8 18.5" /><path d="M8 14.5 L7.5 18.5 L11.5 18" /></> },
   heart: { color: '#c96f4a', body: <path d="M12 20 Q4 14.5 4.5 9 Q5 5 8.5 5.5 Q11 6 12 8 Q13 6 15.5 5.5 Q19 5 19.5 9 Q20 14.5 12 20Z" /> },
+  belllight: { color: '#f4c95d', body: <><path d="M6 16 L6 11 Q6 5 12 5 Q18 5 18 11 L18 16 L20 19 L4 19Z" /><path d="M10 21 Q12 22.5 14 21" /></> },
+  pointcoin: { color: '#b7791f', body: <><circle cx="12" cy="12.5" r="8.5" fill="#f7d774" /><circle cx="12" cy="12.5" r="6" strokeDasharray="2.5 2.5" /><circle cx="9.8" cy="11.5" r="1" fill="#3d2716" stroke="none" /><circle cx="14.2" cy="11.5" r="1" fill="#3d2716" stroke="none" /><path d="M10 14.5 Q12 16.5 14 14.5" stroke="#3d2716" /><circle cx="7.8" cy="14" r="1.6" fill="#f2b8a0" stroke="none" /><circle cx="16.2" cy="14" r="1.6" fill="#f2b8a0" stroke="none" /><path d="M15.5 5 Q18 1.8 21 3 Q20.5 6.8 17 7.2 Q15 7 15.5 5Z" fill="#8fae7d" stroke="#3d2716" strokeWidth="1.6" /></> },
   flower: { color: '#c98aa6', body: <><circle cx="12" cy="12" r="2.4" /><path d="M12 9.5 Q9 5 12 3 Q15 5 12 9.5 M14.5 12 Q19 9 21 12 Q19 15 14.5 12 M12 14.5 Q15 19 12 21 Q9 19 12 14.5 M9.5 12 Q5 15 3 12 Q5 9 9.5 12" /></> },
 };
 

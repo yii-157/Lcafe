@@ -485,7 +485,7 @@ export default function MerchantApp() {
             <div className="merchant-bell-wrap">
               <button type="button" className="merchant-bell" aria-label={`門市通知${bellCount ? `，${bellCount} 則` : ''}`} aria-expanded={bellOpen}
                 onClick={() => setBellOpen((v) => !v)}>
-                <BellIcon size={20} />
+                <DoodleIcon name="belllight" size={30} />
                 {bellCount > 0 && <span className="merchant-bell-badge">{bellCount > 9 ? '9+' : bellCount}</span>}
               </button>
               {bellOpen && (
@@ -494,32 +494,33 @@ export default function MerchantApp() {
                   <section className="merchant-bell-panel" role="dialog" aria-label={`${currentStoreName}通知`}>
                     <div className="merchant-bell-head"><strong>{currentStoreName}通知</strong>
                       <button type="button" aria-label="關閉通知" onClick={() => setBellOpen(false)}>✕</button></div>
-                    {!bellHasAny ? <p className="muted merchant-bell-empty">目前沒有通知</p> : (<>
-                      {bellOverdue.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
-                          <span><DoodleIcon name="clock" size={20} /> 訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
-                        </button>)}
-                      {bellPending.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
-                          <span><DoodleIcon name="receipt" size={20} /> 新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
-                        </button>)}
-                      {bellCustomerCancelled.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
-                          <span><DoodleIcon name="refund" size={20} /> 客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
-                        </button>)}
-                      {bellSoon.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span><DoodleIcon name="flame" size={20} /> 快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
-                        </button>)}
-                      {bellDelisted.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span><DoodleIcon name="trash" size={20} /> 已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
-                        </button>)}
-                      {bellScrapDone.length > 0 && (
-                        <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
-                          <span><DoodleIcon name="basket" size={20} /> 今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
-                        </button>)}
-                    </>)}
+                    {!bellHasAny ? <p className="muted merchant-bell-empty">{currentStoreName}目前沒有通知</p> : (
+                      <div className="merchant-bell-list">
+                        {bellOverdue.map((o) => (
+                          <button key={`overdue-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
+                            <span><DoodleIcon name="clock" size={22} /> <strong>逾時未取</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・{nt(o.total)}</span><span aria-hidden="true">›</span>
+                          </button>))}
+                        {bellPending.map((o) => (
+                          <button key={`pending-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
+                            <span><DoodleIcon name="receipt" size={22} /> <strong>新訂單待確認</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・{nt(o.total)}</span><span aria-hidden="true">›</span>
+                          </button>))}
+                        {bellCustomerCancelled.map((o) => (
+                          <button key={`cancelled-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
+                            <span><DoodleIcon name="refund" size={22} /> <strong>客人取消</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}</span><span aria-hidden="true">›</span>
+                          </button>))}
+                        {bellSoon.map((x) => (
+                          <button key={`soon-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
+                            <span><DoodleIcon name="flame" size={22} /> <strong>快到期</strong>・{x.name}・剩 {x.stock} 份</span><span aria-hidden="true">›</span>
+                          </button>))}
+                        {bellDelisted.map((x) => (
+                          <button key={`delisted-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
+                            <span><DoodleIcon name="trash" size={22} /> <strong>待報廢處理</strong>・{x.name}・{x.stock} 份</span><span aria-hidden="true">›</span>
+                          </button>))}
+                        {bellScrapDone.map((x) => (
+                          <button key={`scrap-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
+                            <span><DoodleIcon name="basket" size={22} /> <strong>今日已報廢</strong>・{x.name}・{x.disposal_qty ?? 0} 份・成本 {nt(x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0))}</span><span aria-hidden="true">›</span>
+                          </button>))}
+                      </div>)}
                   </section>
                 </>
               )}

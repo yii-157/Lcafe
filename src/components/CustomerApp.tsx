@@ -437,7 +437,7 @@ export default function CustomerApp() {
       if (settings.notifyRewards && o.status === 'completed' && (o.points_earned ?? 0) > 0
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
-          id: `points-${o.id}`, icon: 'star',
+          id: `points-${o.id}`, icon: 'pointcoin',
           title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
@@ -479,7 +479,7 @@ export default function CustomerApp() {
         if (claimedAt < recent) continue;
         const key = `task:${t.task_key}:${t.week_key}`;
         list.push({
-          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: 'star',
+          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: 'pointcoin',
           title: `任務點數入帳 +${t.points} 點${balanceLabel(key)}`,
           body: `${taskNames[t.task_key] ?? '本週任務'}`,
           at: claimedAt, priority: 4, target: 'rewards',
@@ -928,7 +928,7 @@ export default function CustomerApp() {
           <span className="topbar-pills">
             {profile && (
               <button className="points-capsule" aria-label={`可用點數 ${points} 點，看集點獎勵`}
-                onClick={goRewards}><DoodleIcon name="star" size={16} /> {points}</button>
+                onClick={goRewards}><DoodleIcon name="pointcoin" size={20} /> {points}</button>
             )}
             {profile && (
               <button className="bell-btn"
@@ -1279,7 +1279,7 @@ export default function CustomerApp() {
                     <div className="serif" style={{ fontSize: 20 }}>{profile.name}</div>
                     <div className="muted">{profile.phone}</div>
                   </div>
-                  <span className="points-balance"><DoodleIcon name="star" size={18} /> {points} 點</span>
+                  <span className="points-balance"><DoodleIcon name="pointcoin" size={22} /> {points} 點</span>
                 </div>
                 <div className="me-rewards-row">
                   <span><DoodleIcon name={pointsLevel(lifetimePoints).icon} size={20} /> {pointsLevel(lifetimePoints).name}等級</span>
@@ -2134,7 +2134,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="spread">
           <div>
             <span className="points-hero-label">可用點數（換券用）</span>
-            <div className="points-hero-num"><DoodleIcon name="star" size={30} /> {profile ? points : 0}<span className="unit"> 點</span></div>
+            <div className="points-hero-num"><DoodleIcon name="pointcoin" size={38} /> {profile ? points : 0}<span className="unit"> 點</span></div>
             <span className="points-hero-sub">
               累計獲得 {profile ? lifetimePoints : 0} 點（算等級用，換券不會扣等級）
             </span>
