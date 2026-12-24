@@ -983,7 +983,7 @@ export default function CustomerApp() {
                   {!profile && <button className="hero-login" onClick={() => setShowAuth(true)}>登入下單</button>}
                 </div>
               </div>
-              <div className="hero-art" aria-hidden="true"><img src="/images/sticker-hero.png" alt="" /></div><img className="corner-sticker cs-latte" src="/images/sticker-latte.png" alt="" aria-hidden="true" /><img className="corner-sticker cs-cinnamon" src="/images/sticker-cinnamon.png" alt="" aria-hidden="true" />
+              <div className="hero-art" aria-hidden="true"><img src="/images/set-cafe.png" alt="" /></div>
             </section>
           </div>
 
