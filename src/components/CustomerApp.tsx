@@ -1516,6 +1516,7 @@ export default function CustomerApp() {
                       </button>
                     ))}
                   </div>
+                  <p className="pickup-rule">選定時間起 30 分鐘內取餐；逾時未取訂單將取消，線上付款不退款、將捐出做公益，優惠券不退回。</p>
                   {(checkoutPickup?.note || (pickupAt && !effectivePickup)) && (
                     <p className="pickup-rule" role="status">
                       {pickupAt && !effectivePickup ? '原選取餐時間已過，請重新選一個時間。' : checkoutPickup?.note}

@@ -124,7 +124,7 @@ function makeChosenInfo(at: Date): PickupInfo {
   }
   if (now < at.getTime() + 30 * 60000) {
     return { windowLabel: parts.time, shortLabel, dateLabel, state: 'during',
-      urgent: true, startAt: at, endAt: at, countdownLabel: '取餐時間到了' };
+      urgent: true, startAt: at, endAt: at, countdownLabel: `訂單保留中・剩 ${durationLabel(Math.ceil((at.getTime() + 30 * 60000 - now) / 60000))}` };
   }
   return { windowLabel: parts.time, shortLabel, dateLabel, state: 'after',
     urgent: false, startAt: at, endAt: at, countdownLabel: '取餐時間已過' };

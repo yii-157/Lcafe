@@ -3407,3 +3407,4 @@ input,select,textarea{font-size:16px}
 .merchant-bell { background:#fff8ec !important; border-color:#fff8ec !important; }
 
 .sdg-icon { width:34px; height:34px; border-radius:8px; vertical-align:-10px; margin-right:6px; }
+.sdg-icon { width:auto !important; height:30px !important; border-radius:0 !important; }
