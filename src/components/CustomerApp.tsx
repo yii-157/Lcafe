@@ -84,18 +84,18 @@ const NOTIFIED_KEY = 'lcafe-notified-orders';
 function cancellationDetails(o: Order): string[] {
   const noShow = (o.cancellation_reason ?? '').includes('逾時未取');
   const refund = noShow && isOnlinePayment(o.payment_method)
-    ? `逾時未取餐：${paymentLabel(o.payment_method)} ${nt(o.total)} 不退款，將全額捐出做公益（示範付款未真扣款）`
+    ? `${nt(o.total)} 不退款，將全額捐出做公益`
     : noShow
-      ? '逾時未取餐，訂單已取消'
+      ? ''
       : isOnlinePayment(o.payment_method)
-    ? `退款通知：${paymentLabel(o.payment_method)} ${nt(o.total)} 費用會退回原付款管道（示範付款未真扣款）`
-    : '現場支付尚未付款，不需退款';
+    ? `${nt(o.total)} 將退回原付款管道`
+    : '現場未付款';
   const coupon = (o.discount_amount ?? 0) > 0
     ? noShow
       ? `${nt(o.discount_amount ?? 0)} 折價券逾時未取不退回`
       : `${nt(o.discount_amount ?? 0)} 折價券已退回帳戶，兌換點數不重複退回`
     : '未使用折價券';
-  return [refund, coupon, '本單未完成取貨，不發放點數、也不扣點'];
+  return [refund, coupon].filter(Boolean);
 }
 
 export default function CustomerApp() {
@@ -978,6 +978,7 @@ export default function CustomerApp() {
                 <h1>今天的好食物，別讓它被丟掉。</h1>
                 <p>各店打烊前 5 小時到前 1 小時，自選取餐時間。</p>
                 <p>提醒：這裡都是今日剩食，只賣今天、不能預約明日。</p>
+                <div className="doodle-strip" aria-hidden="true"><DoodleIcon name="croissant" size={26} /><DoodleIcon name="flower" size={22} /><DoodleIcon name="bread" size={26} /><DoodleIcon name="sprout" size={22} /><DoodleIcon name="basket" size={26} /></div>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   {!profile && <button className="hero-login" onClick={() => setShowAuth(true)}>登入下單</button>}
@@ -1238,9 +1239,8 @@ export default function CustomerApp() {
                   </p>
                   {o.status === 'cancelled' && o.cancelled_by && (
                     <div className="cancelled-order-note" role="status">
-                      <strong>{o.cancelled_by === 'merchant' ? '商家已取消這筆訂單' : '你已取消這筆訂單'}</strong>
-                      <span>{storeShortName(store?.name) || '門市'}・訂單金額 {nt(o.total)}</span>
-                      {o.cancelled_by === 'merchant' && <span>取消原因：{o.cancellation_reason?.trim() || '門市未填寫原因'}</span>}
+                      <strong>{(o.cancellation_reason ?? '').includes('逾時未取') ? '逾時未取餐・訂單已取消' : o.cancelled_by === 'merchant' ? '商家已取消' : '你已取消'}</strong>
+                      {o.cancelled_by === 'merchant' && !(o.cancellation_reason ?? '').includes('逾時未取') && <span>原因：{o.cancellation_reason?.trim() || '門市未填寫'}</span>}
                       {cancellationDetails(o).map((line) => <span key={line}>{line}</span>)}
                     </div>
                   )}
