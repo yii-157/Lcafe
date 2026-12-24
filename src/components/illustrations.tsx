@@ -8,7 +8,6 @@ const CATEGORY_IMAGE: Record<string, string> = {
   '麵包糕點': '/images/category-bakery.webp',
   '輕食三明治': '/images/category-sandwich.webp',
   '甜點蛋糕': '/images/category-dessert.webp',
-  '咖啡飲品': '/images/category-coffee.webp',
   '盲包': '/images/category-blindbag.webp',
 };
 

@@ -1653,13 +1653,6 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
               <button type="button" aria-label="增加份數"
                 onClick={() => setForm({ ...form, stock: form.stock + 1 })}>＋</button>
             </div>
-            <div className="quick-stock-chips">
-              {[1, 3, 5, 10].map((n) => (
-                <button key={n} type="button" className={form.stock === n ? 'on' : ''}
-                  onClick={() => setForm({ ...form, stock: n })}>{n} 份</button>
-              ))}
-              <button type="button" onClick={() => setForm({ ...form, stock: form.stock + 5 })}>＋5</button>
-            </div>
           </div>
           <div>
             <div className="quick-label">保存期限</div>

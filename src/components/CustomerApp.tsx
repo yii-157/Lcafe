@@ -4,7 +4,7 @@ import { useData, useMinuteTick } from '../lib/useData';
 import { CATEGORIES, COUPON_AMOUNT, Coupon, Order, POINTS_LEVELS, POINTS_PER_COUPON, POINTS_PER_PORTION, PaymentMethod, Product, Profile, REDEEM_OPTIONS, STATUS_LABEL, Store, effectiveStatus, isActiveOrder, isOnlinePayment, paymentLabel, paymentStatusLabel } from '../lib/types';
 import {
   achievements, checkoutPickupOptions, completedOrders, completedTaipeiDate, expiryInfo, foodInfo, impactFromOrders,
-  last7DayPortions, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo,
+  last7DayPortions, listedAtLabel, minutesUntilPickupWindow, monthHeatmap, nt, oneDecimal, orderPickupInfo,
   pickupInfo, pointsLevel, productPickupRange, storeShortName, streakInfo, taipeiDateLabel, taipeiDateStr, taipeiWeekKey, validateTaiwanMobile, weeklyTasks, WeeklyTask,
 } from '../lib/logic';
 import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBanner, LoadingSkeleton, MiniTrend, OrderTimeline, RetryButton, StatTiles, StoreSearchSelect, filterStores, storeCity, useBodyScrollLock, NearbyButton, nearbyStatusMessage, useNearbyLocation } from './shared';
@@ -1062,6 +1062,7 @@ export default function CustomerApp() {
                               </span>
                             )}
                             <span className="line"><ExpiryPill product={p} store={store} /></span>
+                            {listedAtLabel(p) && <span className="line listed-at">{listedAtLabel(p)}</span>}
                           </div>
                           <div className="detail-hint">
                             <span>{p.stock > 3 ? `還剩 ${p.stock} 份` : ''}</span>
@@ -1824,6 +1825,9 @@ function ProductDetail({ product, store, inCart, onClose, onAdd }: {
             <span>還剩 {product.stock} 份</span></span>
         </div>
         <div className="report-rows" style={{ marginTop: 14 }}>
+          {listedAtLabel(product) && (
+            <div className="report-row detail-row"><span>上架時間</span><strong>{listedAtLabel(product).replace(/ 上架$/, '')}</strong></div>
+          )}
           <div className="report-row detail-row"><span>成分</span><strong>{info.ingredients}</strong></div>
           <div className="report-row detail-row allergen-row"><span>過敏原</span>
             <span className="allergen-tags">

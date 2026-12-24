@@ -65,6 +65,17 @@ export function pickupWindowEnd(date: string, closingTime: string): Date {
 export function taipeiTimeLabel(d: Date): string {
   return taipeiParts(d).time;
 }
+/** 商品上架時間標籤（以 created_at 為準，重新上架會建立新商品列）：今日只顯示時分，跨日顯示日期 */
+export function listedAtLabel(product: Pick<Product, 'created_at'>): string {
+  const at = new Date(product.created_at);
+  if (Number.isNaN(at.getTime())) return '';
+  const parts = taipeiParts(at);
+  const today = taipeiDateStr();
+  const yesterday = taipeiDateStr(new Date(Date.now() - 86400000));
+  if (parts.date === today) return `今日 ${parts.time} 上架`;
+  if (parts.date === yesterday) return `昨日 ${parts.time} 上架`;
+  return `${Number(parts.date.slice(5, 7))}/${Number(parts.date.slice(8, 10))} ${parts.time} 上架`;
+}
 function floorHalfHour(d: Date): Date {
   return new Date(Math.floor(d.getTime() / (30 * 60000)) * 30 * 60000);
 }
