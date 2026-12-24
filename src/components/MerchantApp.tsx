@@ -1553,11 +1553,6 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
           <div><label>商品名稱</label>
             <input ref={nameInputRef} value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="點上方模板或自己填" /></div>
-          <div className="fixed-store-field">
-            <span>門市（目前門市）</span>
-            <strong>{storeShortName(formStore?.name) || currentStoreName}</strong>
-            <small>上架固定這間；要換店請在後台頂部切換目前門市</small>
-          </div>
         </div>
 
         <div className="quick-label" style={{ marginTop: 20 }}><span className="step-dot">2</span> 分類</div>
@@ -1601,20 +1596,6 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
           <div className="quick-label" style={{ marginTop: 14 }}>打幾折</div>
           <div className="discount-chip-row" role="group"
             aria-label="選擇打幾折">
-            {[20, 30, 40, 50, 60].map((pct) => {
-              const ratio = 1 - pct / 100;
-              const fold = Math.round(ratio * 100) / 10;
-              return (
-                <button key={pct} type="button" aria-pressed={Math.abs(discountRatio - ratio) < 0.001}
-                  className={`discount-chip ${Math.abs(discountRatio - ratio) < 0.001 ? 'on' : ''}`}
-                  onClick={() => {
-                    setDiscountRatio(ratio); setCustomFoldText(String(fold));
-                    setForm({ ...form, rescue_price: rescueFromOriginal(form.original_price, ratio) });
-                  }}>
-                  {fold}折
-                </button>
-              );
-            })}
             <label className="discount-custom">自訂
               <span className="discount-custom-control">
                 <span className="discount-unit">打</span>

@@ -3389,3 +3389,15 @@ input,select,textarea{font-size:16px}
 .admin-main .kpi { transform: none !important; }
 
 .merchant-bell { width:38px !important; height:38px !important; min-height:38px !important; }
+
+/* 選中狀態文字要看得見 */
+.quick-shelf-btn.on, .quick-template.on, .quick-category.on, .discount-chip.on { color:#334d2a !important; }
+
+/* 選中狀態全面檢查：淺底深字、深底淺字 */
+.quick-template.on, .quick-category.on, .quick-shelf-btn.on, .allergen-check.on,
+.pay-card.on, .coupon-card.on, .pay-row.on, .store-picker-list > button.on,
+.disposal-method.on, .pickup-time-btn.on { color:#334d2a !important; }
+.quick-template.on strong, .quick-template.on small, .quick-category.on span { color:#334d2a !important; }
+.tab-pill.on, .chip.on, .admin-nav button.on, .toggle-pill.on, .category-chip.on,
+.trend-btn.on, .nearby-btn.on, .segmented button.on, .order-view-tabs button.on,
+.product-view-tab.on, .pickup-capsule.on, .checkout-steps span.on { color:#fff8ec !important; }
