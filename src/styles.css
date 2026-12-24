@@ -3428,3 +3428,9 @@ body { background-image:radial-gradient(circle, rgba(201,168,124,.16) 1.5px, tra
 }
 .hero, .admin-main { position:relative; }
 .bottom-nav, .admin-nav { background-image:repeating-linear-gradient(0deg, rgba(201,168,124,.10) 0 10px, transparent 10px 20px), repeating-linear-gradient(90deg, rgba(201,168,124,.10) 0 10px, transparent 10px 20px); }
+
+/* 葉子不擋字、品牌標誌無框 */
+.hero::before, .admin-main::before { display:none !important; }
+.brand-mark { background:transparent !important; border:none !important; box-shadow:none !important; transform:none !important; }
+
+.hero-art img { width:100%; max-width:340px; border-radius:20px 26px 18px 28px; display:block; }

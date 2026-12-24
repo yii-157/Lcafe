@@ -978,13 +978,12 @@ export default function CustomerApp() {
                 <h1>今天的好食物，別讓它被丟掉。</h1>
                 <p>各店打烊前 5 小時到前 1 小時，自選取餐時間。</p>
                 <p>提醒：這裡都是今日剩食，只賣今天、不能預約明日。</p>
-                <div className="doodle-strip" aria-hidden="true"><DoodleIcon name="croissant" size={26} /><DoodleIcon name="flower" size={22} /><DoodleIcon name="bread" size={26} /><DoodleIcon name="sprout" size={22} /><DoodleIcon name="basket" size={26} /></div>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   {!profile && <button className="hero-login" onClick={() => setShowAuth(true)}>登入下單</button>}
                 </div>
               </div>
-              <div className="hero-art" aria-hidden="true"><HeroIllustration /></div>
+              <div className="hero-art" aria-hidden="true"><img src="/images/deco-hero.webp" alt="" /></div>
             </section>
           </div>
 
