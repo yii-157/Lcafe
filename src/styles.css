@@ -3467,3 +3467,7 @@ body::before{content:'';position:fixed;left:6px;bottom:90px;width:70px;height:70
 body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:66px;background:url('/images/sticker-berry.png') center/contain no-repeat;pointer-events:none;opacity:.9;transform:rotate(6deg);z-index:5}
 
 .corner-sticker{display:none!important} body::before,body::after{display:none!important}
+
+.hero-art{width:128px}
+.hero-art img{width:100%;height:auto;display:block}
+@media (max-width:520px){.hero-art{width:112px}.hero h1{font-size:19px}}
