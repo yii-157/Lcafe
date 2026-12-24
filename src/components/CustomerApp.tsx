@@ -1044,7 +1044,6 @@ export default function CustomerApp() {
                         <div className="thumb">
                           <ProductIllustration name={p.name} category={p.category} />
                           {discountFold > 0 && <span className="discount-badge">{discountFold}折</span>}
-                          {p.stock > 0 && p.stock <= 3 && <span className="left-badge">只剩 {p.stock} 份</span>}
                           {inCart > 0 && <span className="in-cart-badge">購物車已有 {inCart} 份</span>}
                         </div>
                         <div className="product-body">
@@ -1057,16 +1056,11 @@ export default function CustomerApp() {
                           </div>
                           <div className="product-meta">
                             <span className="line"><StoreIcon />{storeShortName(store?.name)}</span>
-                            {pk && (
-                              <span className={`line pickup ${pk.urgent ? 'urgent' : pk.state === 'during' ? 'now' : pk.state === 'before' ? 'soon' : ''}`}>
-                                <ClockIcon />{pk.shortLabel}
-                              </span>
-                            )}
                             <span className="line"><ExpiryPill product={p} store={store} /></span>
                             {listedAtLabel(p) && <span className="line listed-at">{listedAtLabel(p)}</span>}
                           </div>
                           <div className="detail-hint">
-                            <span>{p.stock > 3 ? `還剩 ${p.stock} 份` : ''}</span>
+                            <span>{p.stock <= 3 ? `只剩 ${p.stock} 份` : `還剩 ${p.stock} 份`}</span>
                             <span className="detail-hint-go">看詳情・成分過敏原 ›</span>
                           </div>
                         </div>
