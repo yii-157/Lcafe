@@ -3319,7 +3319,22 @@ input,select,textarea{font-size:16px}
 .pickup-scan-btn { width: auto !important; min-height: 48px !important; padding: 10px 26px !important; font-size: 16px !important; border-radius: 999px !important; box-shadow: 3px 3px 0 rgba(61,39,22,.25); }
 .pickup-manual-link { margin-top: 8px !important; }
 
-.merchant-bell { width: 52px !important; height: 52px !important; min-height: 52px !important; }
-
 .merchant-bell-list { display:flex; flex-direction:column; gap:8px; max-height:min(60vh,520px); overflow-y:auto; }
 .merchant-bell-item { text-align:left; }
+
+.pickup-head { display:flex; justify-content:space-between; align-items:center; gap:20px; }
+.pickup-head-main { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+.pickup-head-art { width:150px; flex:0 0 auto; transform:rotate(2deg); }
+@media (max-width:640px){ .pickup-head-art{ width:104px; } }
+.pickup-manual-link { display:block; margin-top:14px !important; padding:8px 2px !important; }
+
+/* 數據區手帳風：虛線邊、微傾斜、波浪底線、紙紋，減少 AI 儀表板感 */
+.boss-panel { border:1.5px dashed rgba(201,111,74,.5) !important; background:#fff8ea !important; box-shadow:3px 4px 0 rgba(201,111,74,.12); border-radius:18px 22px 16px 24px !important; }
+.boss-panel h4 { text-decoration:underline wavy rgba(201,111,74,.55) 2px; text-underline-offset:5px; }
+.boss-kpi { border:1.5px dashed rgba(138,116,96,.45) !important; border-radius:16px 20px 14px 22px !important; box-shadow:2px 3px 0 rgba(138,116,96,.14); }
+.boss-kpis .boss-kpi:nth-child(odd){ transform:rotate(-.5deg); }
+.boss-kpis .boss-kpi:nth-child(even){ transform:rotate(.5deg); }
+.boss-kpi.main { border:1.5px dashed rgba(255,248,234,.7) !important; }
+.sdg-strip span { border:1.5px dashed rgba(255,248,234,.65) !important; border-radius:16px 20px 14px 22px !important; box-shadow:2px 3px 0 rgba(61,39,22,.18); }
+.sdg-strip span:nth-child(odd){ transform:rotate(-.5deg); }
+.sdg-strip span:nth-child(even){ transform:rotate(.5deg); }

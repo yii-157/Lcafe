@@ -9,9 +9,9 @@ import {
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
 import { ConfirmModal, ExpiryPill, ListedSoldTrend, LoadErrorBanner, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
-import { BagIcon, BellIcon, BoltIcon, BrandMark, DoodleIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
+import { BagIcon, BellIcon, BoltIcon, BrandMark, DoodleIcon, ChartIcon, HeroIllustration, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
-type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
+type Tab = 'overview' | 'orders' | 'products' | 'consumers';
 
 interface QuickTemplate {
   name: string; category: string; description: string; original_price: number;
@@ -170,7 +170,6 @@ const TABS: { id: Tab; label: string; short: string; icon: () => JSX.Element }[]
   { id: 'overview', label: '總覽', short: '總覽', icon: () => <HomeIcon /> },
   { id: 'orders', label: '訂單管理', short: '訂單', icon: () => <ReceiptIcon /> },
   { id: 'products', label: '商品管理', short: '商品', icon: () => <BagIcon /> },
-  { id: 'reports', label: '數據報表', short: '報表', icon: () => <ChartIcon /> },
   { id: 'consumers', label: '消費者惜食', short: '惜食', icon: () => <PeopleIcon /> },
 ];
 
@@ -284,7 +283,7 @@ export default function MerchantApp() {
   const [bellOpen, setBellOpen] = useState(false);
   const [orderJump, setOrderJump] = useState<{ seq: number; status: 'all' | OrderStatus }>({ seq: 0, status: 'pending' });
   // 報表/消費者頁不需要取餐倒數；停用每 30 秒 tick，避免整頁報表被迫重畫。
-  useMinuteTick(tab !== 'reports' && tab !== 'consumers');
+  useMinuteTick(tab !== 'overview' && tab !== 'consumers');
   const { profile, stores, products, orders, daily } = data;
   const [currentStoreId, setCurrentStoreIdState] = useState<string>(
     () => loadCurrentStoreId() || loadListingPrefs().store_id || '');
@@ -485,7 +484,7 @@ export default function MerchantApp() {
             <div className="merchant-bell-wrap">
               <button type="button" className="merchant-bell" aria-label={`門市通知${bellCount ? `，${bellCount} 則` : ''}`} aria-expanded={bellOpen}
                 onClick={() => setBellOpen((v) => !v)}>
-                <DoodleIcon name="belllight" size={30} />
+                <DoodleIcon name="belllight" size={22} />
                 {bellCount > 0 && <span className="merchant-bell-badge">{bellCount > 9 ? '9+' : bellCount}</span>}
               </button>
               {bellOpen && (
@@ -517,7 +516,7 @@ export default function MerchantApp() {
                             <span><DoodleIcon name="trash" size={22} /> <strong>待報廢處理</strong>・{x.name}・{x.stock} 份</span><span aria-hidden="true">›</span>
                           </button>))}
                         {bellScrapDone.map((x) => (
-                          <button key={`scrap-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
+                          <button key={`scrap-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('overview'); }}>
                             <span><DoodleIcon name="basket" size={22} /> <strong>今日已報廢</strong>・{x.name}・{x.disposal_qty ?? 0} 份・成本 {nt(x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0))}</span><span aria-hidden="true">›</span>
                           </button>))}
                       </div>)}
@@ -548,7 +547,7 @@ export default function MerchantApp() {
         </aside>
 
         <main className="admin-main">
-        {(tab === 'overview' || tab === 'orders' || tab === 'products' || tab === 'reports' || tab === 'consumers') && (
+        {(tab === 'overview' || tab === 'orders' || tab === 'products' || tab === 'consumers') && (
           <section className="current-store-bar" aria-label="目前門市">
             <div className="current-store-main">
               <span className="current-store-label"><DoodleIcon name="pin" size={18} /> 目前門市</span>
@@ -568,10 +567,9 @@ export default function MerchantApp() {
         {tab === 'overview' && (
           <>
             <h2 className="admin-title"><DoodleIcon name="croissant" size={30} /> 總覽</h2>
-            <SustainabilityCard stats={currentMonthStats} storeName={currentStoreName} onViewReport={() => setTab('reports')} />
+            <SustainabilityCard stats={currentMonthStats} storeName={currentStoreName} onViewReport={() => document.getElementById('overview-report')?.scrollIntoView({ behavior: 'smooth' })} />
             <UnavailableBanner items={unavailable} storeById={storeById}
               onOpenPending={() => { setPendingJumpSeq((n) => n + 1); setTab('products'); }} />
-            <PickupQrPanel orders={orders} stores={stores} products={products} refresh={data.refresh} currentStoreId={currentStoreId} />
             <div className="kpis" style={{ marginTop: 16 }}>
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="star" size={20} /> 今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="receipt" size={20} /> 今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
@@ -579,21 +577,10 @@ export default function MerchantApp() {
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="basket" size={20} /> 販售中商品</div><div className="num">{currentOnShelfCount} 項</div></div>
             </div>
 
-            <section className="card" style={{ marginTop: 16 }}>
-            <h3 style={{ fontSize: 18 }}>處理中訂單</h3>
-            <div className="board">
-              {(['pending', 'ready'] as OrderStatus[]).map((st) => (
-                <section key={st} className="board-col">
-                  <h3><span className={`badge ${st === 'pending' ? 'warn' : ''}`}>{STATUS_LABEL[st]}</span>
-                    <span className="muted">{boardProcessing.filter((o) => effectiveStatus(o.status) === st).length} 筆</span></h3>
-                  {boardProcessing.filter((o) => effectiveStatus(o.status) === st).length === 0
-                    ? <p className="muted">目前沒有</p>
-                    : boardProcessing.filter((o) => effectiveStatus(o.status) === st).map(orderCard)}
-                </section>
-              ))}
+            <div id="overview-report">
+              <ReportsTab orders={orders} products={products} daily={daily} stores={stores} loading={data.loading}
+                currentStoreId={currentStoreId} currentStoreName={currentStoreName} />
             </div>
-            </section>
-
           </>
         )}
 
@@ -606,10 +593,6 @@ export default function MerchantApp() {
             refresh={data.refresh} setNotice={setNotice}
             currentStoreId={currentStoreId} currentStoreName={currentStoreName}
             pendingJumpSeq={pendingJumpSeq} sellingJumpSeq={sellingJumpSeq} />
-        )}
-        {tab === 'reports' && (
-          <ReportsTab orders={orders} products={products} daily={daily} stores={stores} loading={data.loading}
-            currentStoreId={currentStoreId} currentStoreName={currentStoreName} />
         )}
         {tab === 'consumers' && (
           <ConsumersTab orders={orders} products={products} stores={stores}
@@ -900,16 +883,20 @@ function PickupQrPanel({ orders, stores, products, refresh, currentStoreId }: {
 
   return (
     <section className="card pickup-panel" aria-label="掃 QR 取貨">
-      <h3 className="pickup-panel-title">掃 QR 取貨</h3>
-      {!scanning ? (
-        <button className="pickup-scan-btn" onClick={startCamera}>開相機掃客人的 QR</button>
-      ) : (
+      <div className="pickup-head">
+        <div className="pickup-head-main">
+          <h3 className="pickup-panel-title">掃 QR 取貨</h3>
+          {!scanning && <button className="pickup-scan-btn" onClick={startCamera}>開相機掃客人的 QR</button>}
+        </div>
+        {!scanning && <div className="pickup-head-art" aria-hidden="true"><HeroIllustration /></div>}
+      </div>
+      {scanning ? (
         <div className="qr-scanner">
           <video ref={videoRef} playsInline muted aria-label="相機掃描畫面" />
           <span className="qr-scanner-frame" aria-hidden="true" />
           <button className="ghost qr-scanner-stop" onClick={stopCamera}>停止掃描</button>
         </div>
-      )}
+      ) : null}
       {cameraMsg && <p className="pickup-camera-msg" role="alert">{cameraMsg}</p>}
 
       {pending && pendingPk && (
@@ -1034,41 +1021,37 @@ function OrdersTab({ orders, stores, products, storeById, renderCard, refresh, c
   refresh: () => Promise<unknown>;
   currentStoreId: string; currentStoreName: string; orderJump?: { seq: number; status: 'all' | OrderStatus };
 }) {
-  const [status, setStatus] = useState<'all' | OrderStatus>('all');
-  useEffect(() => { if (orderJump && orderJump.seq > 0) { setStatus(orderJump.status); setQuery(''); } }, [orderJump]);
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<'new' | 'old' | 'amount'>('new');
-  const storeOrders = orders.filter((o) => o.store_id === currentStoreId);
-  const filtered = storeOrders
-    .filter((o) => status === 'all' || effectiveStatus(o.status) === status)
-    .filter((o) => o.order_no.includes(query) || o.customer_name.includes(query) ||
-      (storeById[o.store_id]?.name ?? '').includes(query))
-    .sort((a, b) => sort === 'amount' ? b.total - a.total
-      : sort === 'old' ? a.created_at.localeCompare(b.created_at)
-      : b.created_at.localeCompare(a.created_at));
+  const [showDone, setShowDone] = useState(false);
+  useEffect(() => { if (orderJump && orderJump.seq > 0) { setQuery(''); if (orderJump.status === 'cancelled' || orderJump.status === 'completed') setShowDone(true); } }, [orderJump]);
+  const storeOrders = orders.filter((o) => o.store_id === currentStoreId)
+    .filter((o) => o.order_no.includes(query) || o.customer_name.includes(query))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const active = storeOrders.filter((o) => ['pending', 'ready'].includes(effectiveStatus(o.status)));
+  const done = storeOrders.filter((o) => ['completed', 'cancelled'].includes(effectiveStatus(o.status)));
   return (
     <>
       <h2 className="admin-title">訂單管理</h2>
       <div style={{ marginTop: 12 }}>
         <PickupQrPanel orders={orders} stores={stores} products={products} refresh={refresh} currentStoreId={currentStoreId} />
       </div>
-      <div className="chips" style={{ margin: '12px 0' }}>
-        {(['all', 'pending', 'ready', 'completed', 'cancelled'] as const).map((s) => (
-          <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>
-            {/* 全部不顯示總數：各狀態數字加總就是總數，不重複 */}
-            {s === 'all' ? '全部' : `${STATUS_LABEL[s]}（${storeOrders.filter((o) => effectiveStatus(o.status) === s).length}）`}
-          </button>
-        ))}
-      </div>
-      <div className="row" style={{ marginBottom: 14 }}>
-        <input style={{ flex: 2 }} placeholder="搜尋訂單／消費者" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select style={{ flex: 1 }} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
-          <option value="new">最新優先</option><option value="old">最舊優先</option><option value="amount">金額高到低</option>
-        </select>
-      </div>
-      {filtered.length === 0
-        ? <p className="muted">{currentStoreName}沒有符合的訂單。</p>
-        : <div className="admin-order-list">{filtered.map(renderCard)}</div>}
+      <input style={{ margin: '14px 0' }} placeholder="搜尋訂單／消費者" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <section className="card" style={{ marginTop: 4 }}>
+        <h3 style={{ fontSize: 18 }}><DoodleIcon name="flame" size={22} /> 正在處理・待處理（{active.length} 筆）</h3>
+        {active.length === 0
+          ? <p className="muted" style={{ marginTop: 8 }}>{currentStoreName}目前沒有待處理訂單。</p>
+          : <div className="admin-order-list" style={{ marginTop: 12 }}>{active.map(renderCard)}</div>}
+      </section>
+      <section className="card" style={{ marginTop: 16 }}>
+        <button type="button" className="ghost" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
+          <span><DoodleIcon name="basket" size={22} /> 已完成・已取消（{done.length} 筆）</span>
+          <span aria-hidden="true">{showDone ? '收起' : '展開'}</span>
+        </button>
+        {showDone && (done.length === 0
+          ? <p className="muted" style={{ marginTop: 8 }}>目前沒有已結束的訂單。</p>
+          : <div className="admin-order-list" style={{ marginTop: 12 }}>{done.map(renderCard)}</div>)}
+      </section>
     </>
   );
 }
@@ -3062,12 +3045,12 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
       <div className="boss-kpis core-kpis">
         <button type="button" className="boss-kpi main clickable" onClick={() => setOpenList('stores')}
           aria-haspopup="dialog" aria-label={`${periodLabel}救回率 ${oneDecimal(rescueRate)}%，點看分店惜食排行`}>
-          <span>救回率</span><strong>{oneDecimal(rescueRate)}%</strong>
+          <span><DoodleIcon name="basket" size={20} /> 救回率</span><strong>{oneDecimal(rescueRate)}%</strong>
           <small>{scope === 'current' ? '目前門市' : '全部分店'}・越高越好・點看排行 ›</small>
         </button>
         <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrapRank')}
           aria-haspopup="dialog" aria-label={`${periodLabel}報廢率 ${oneDecimal(scrapRate)}%，點看分店報廢率排行`}>
-          <span>報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
+          <span><DoodleIcon name="trash" size={20} /> 報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
         </button>
       </div>
 
@@ -3077,15 +3060,15 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
           <p className="muted boss-rank-note">估算值</p>
         </div></div>
         <div className="boss-kpis sustain-kpis">
-          <div className="boss-kpi"><span>減少浪費</span><strong>{oneDecimal(periodMetrics.impact.foodKg)} <small>kg</small></strong></div>
-          <div className="boss-kpi"><span>減碳</span><strong>{oneDecimal(periodMetrics.impact.co2Kg)} <small>kg CO₂e</small></strong></div>
-          <div className="boss-kpi"><span>等值樹木</span><strong>{oneDecimal(trees)} <small>棵</small></strong></div>
-          <div className="boss-kpi"><span>真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
+          <div className="boss-kpi"><span><DoodleIcon name="bread" size={20} /> 減少浪費</span><strong>{oneDecimal(periodMetrics.impact.foodKg)} <small>kg</small></strong></div>
+          <div className="boss-kpi"><span><DoodleIcon name="sprout" size={20} /> 減碳</span><strong>{oneDecimal(periodMetrics.impact.co2Kg)} <small>kg CO₂e</small></strong></div>
+          <div className="boss-kpi"><span><DoodleIcon name="tree" size={20} /> 等值樹木</span><strong>{oneDecimal(trees)} <small>棵</small></strong></div>
+          <div className="boss-kpi"><span><DoodleIcon name="trash" size={20} /> 真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
         </div>
         <div className="sdg-strip" aria-label="SDG 對應成果">
-          <span><strong>SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
-          <span><strong>SDG 12 負責任消費</strong>救回率 {oneDecimal(rescueRate)}%・報廢率 {oneDecimal(scrapRate)}%</span>
-          <span><strong>SDG 13 氣候行動</strong>減碳 {oneDecimal(periodMetrics.impact.co2Kg)} kg</span>
+          <span><strong><DoodleIcon name="basket" size={20} /> SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
+          <span><strong><DoodleIcon name="bread" size={20} /> SDG 12 負責任消費</strong>救回率 {oneDecimal(rescueRate)}%・報廢率 {oneDecimal(scrapRate)}%</span>
+          <span><strong><DoodleIcon name="tree" size={20} /> SDG 13 氣候行動</strong>減碳 {oneDecimal(periodMetrics.impact.co2Kg)} kg</span>
         </div>
         <details className="coef-details">
           <summary>換算方式</summary>
@@ -3098,14 +3081,14 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
           <h4><DoodleIcon name="star" size={22} /> {periodLabel}營運・收入</h4>
                   </div></div>
         <div className="boss-kpis ops-kpis restored-ops">
-          <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} <small>筆</small></strong><small>未取消</small></div>
-          <div className="boss-kpi"><span>原價總值</span><strong className={ops.original < 0 ? 'money-negative' : undefined}>{nt(ops.original)}</strong><small>賣出商品原價</small></div>
-          <div className="boss-kpi money"><span>促銷收入</span><strong className={ops.promo < 0 ? 'money-negative' : undefined}>{nt(ops.promo)}</strong><small>惜食價賣出</small></div>
-          <div className="boss-kpi"><span>消費者省下</span><strong className={consumerSaved < 0 ? 'money-negative' : undefined}>{nt(consumerSaved)}</strong><small>原價－促銷收入</small></div>
-          <button type="button" className="boss-kpi clickable" onClick={() => openScrap()} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span>報廢成本</span><strong className={periodMetrics.scrapCost < 0 ? 'money-negative' : undefined}>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
-          <div className={`boss-kpi${netRevenue < 0 ? ' is-negative' : ''}`}><span>收入－報廢成本</span><strong className={netRevenue < 0 ? 'money-negative' : undefined}>{nt(netRevenue)}</strong><small>{netRevenue < 0 ? '報廢成本較高' : '收入高於報廢成本'}</small></div>
-          <div className="boss-kpi"><span>取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
-          <div className="boss-kpi hot-kpi"><span>賣最多</span><strong>{hotEntry?.[0] ?? '—'}</strong><small>{hotEntry ? `賣出 ${hotEntry[1]} 份` : '尚無訂單'}</small></div>
+          <div className="boss-kpi"><span><DoodleIcon name="receipt" size={20} /> 訂單</span><strong>{ops.orders} <small>筆</small></strong><small>未取消</small></div>
+          <div className="boss-kpi"><span><DoodleIcon name="star" size={20} /> 原價總值</span><strong className={ops.original < 0 ? 'money-negative' : undefined}>{nt(ops.original)}</strong><small>賣出商品原價</small></div>
+          <div className="boss-kpi money"><span><DoodleIcon name="pointcoin" size={20} /> 促銷收入</span><strong className={ops.promo < 0 ? 'money-negative' : undefined}>{nt(ops.promo)}</strong><small>惜食價賣出</small></div>
+          <div className="boss-kpi"><span><DoodleIcon name="heart" size={20} /> 消費者省下</span><strong className={consumerSaved < 0 ? 'money-negative' : undefined}>{nt(consumerSaved)}</strong><small>原價－促銷收入</small></div>
+          <button type="button" className="boss-kpi clickable" onClick={() => openScrap()} aria-haspopup="dialog" aria-label={`${periodLabel}報廢明細`}><span><DoodleIcon name="trash" size={20} /> 報廢成本</span><strong className={periodMetrics.scrapCost < 0 ? 'money-negative' : undefined}>{nt(periodMetrics.scrapCost)}</strong><small>{periodMetrics.scrap} 份・點看明細 ›</small></button>
+          <div className={`boss-kpi${netRevenue < 0 ? ' is-negative' : ''}`}><span><DoodleIcon name="pointcoin" size={20} /> 收入－報廢成本</span><strong className={netRevenue < 0 ? 'money-negative' : undefined}>{nt(netRevenue)}</strong><small>{netRevenue < 0 ? '報廢成本較高' : '收入高於報廢成本'}</small></div>
+          <div className="boss-kpi"><span><DoodleIcon name="bag" size={20} /> 取貨率</span><strong>{ops.valid ? `${Math.round((ops.completed / ops.valid) * 100)}%` : '—'}</strong><small>{ops.valid ? `${ops.completed}/${ops.valid} 筆` : '尚無訂單'}</small></div>
+          <div className="boss-kpi hot-kpi"><span><DoodleIcon name="flame" size={20} /> 賣最多</span><strong>{hotEntry?.[0] ?? '—'}</strong><small>{hotEntry ? `賣出 ${hotEntry[1]} 份` : '尚無訂單'}</small></div>
         </div>
       </section>
 
@@ -3231,14 +3214,14 @@ function ReportsTab({ orders, products, daily, stores, loading, currentStoreId, 
   if (loading && daily.length === 0 && orders.length === 0) {
     return (
       <>
-        <h2 className="admin-title">數據報表</h2>
+        <h2 className="admin-title">數據總覽</h2>
         <LoadingSkeleton rows={3} label="報表載入中" />
       </>
     );
   }
   return (
     <>
-      <h2 className="admin-title">數據報表</h2>
+      <h2 className="admin-title">數據總覽</h2>
       <BossDashboard
         agg={agg}
         storeLabel={storeLabel}
