@@ -3445,3 +3445,7 @@ body { background-image:radial-gradient(circle, rgba(201,168,124,.16) 1.5px, tra
 .hero h1, .hero p { color:#fff8ea !important; text-shadow:none; }
 .hero::after { content:''; position:absolute; right:-10px; bottom:-18px; width:230px; height:150px; background:url('/images/deco-food.png') right bottom / contain no-repeat; pointer-events:none; opacity:.95; }
 .hero > * { position:relative; z-index:1; }
+
+/* 移除貼紙裝飾，回到乾淨版 */
+.hero::after { display:none !important; }
+.hero { background:#4a2c1a !important; }
