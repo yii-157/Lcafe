@@ -3484,3 +3484,19 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .hero-art{position:absolute!important;right:12px;bottom:8px;width:108px!important}
 .hero-art img{width:108px!important}
 @media (min-width:768px){.hero-art{width:170px!important}.hero-art img{width:170px!important}}
+
+.hero{overflow:hidden!important}.hero>div:first-child{min-width:0;position:relative;z-index:1}
+.impact-hero{background:radial-gradient(circle at 88% 12%,#fff3cf 0 70px,transparent 71px),linear-gradient(145deg,#eef6df,#fff8e8)!important;border:2px solid #b9d29a!important}
+.impact-hero-badge{background:#7fae5f!important;box-shadow:0 0 0 6px #dcecc9;transform:rotate(4deg)}
+.impact-tile{display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;border-radius:18px!important;padding:12px 6px!important}
+.impact-tile strong{white-space:nowrap;font-size:19px!important}
+.t-green{background:#e9f4dc!important}.t-pink{background:#fde9e4!important}.t-yellow{background:#fff1cf!important}
+.equiv-card{background:#fff3d6!important;border:2px solid #e8cf9a!important}
+
+.heat-cell.stamped{background:#fff6df!important;border:2px dashed #d9a441!important;color:#6b4a1f}
+.heat-stamp{display:flex;flex-direction:column;align-items:center;transform:rotate(-4deg)}
+
+.wallet-coupon{background:linear-gradient(120deg,#fff6df,#fde9e4)!important;border:2px dashed #d9a441!important;border-radius:20px!important;position:relative;overflow:hidden}
+.wallet-coupon::before,.wallet-coupon::after{content:'';position:absolute;width:22px;height:22px;border-radius:50%;background:var(--surface);top:50%;transform:translateY(-50%)}
+.wallet-coupon::before{left:-12px}.wallet-coupon::after{right:-12px}
+.wallet-amount{color:#c96f4a!important}

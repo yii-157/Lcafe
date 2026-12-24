@@ -2046,9 +2046,9 @@ function ImpactSections({ orders, impact, moneySaved }: {
         </div>
         <span className="impact-hero-badge" aria-hidden="true"><TreeIcon size={40} /></span>
         <div className="impact-hero-grid">
-          <div><strong>{oneDecimal(impact.co2Kg)} kg</strong><span>減少碳排 CO₂e</span></div>
-          <div><strong>{nt(moneySaved)}</strong><span>共省下</span></div>
-          <div><strong>{orders.length} 筆</strong><span>完成訂單</span></div>
+          <div className="impact-tile t-green"><DoodleIcon name="sprout" size={30} /><strong>{oneDecimal(impact.co2Kg)} kg</strong><span>減少碳排</span></div>
+          <div className="impact-tile t-pink"><DoodleIcon name="pointcoin" size={30} /><strong>{nt(moneySaved)}</strong><span>共省下</span></div>
+          <div className="impact-tile t-yellow"><DoodleIcon name="bag" size={30} /><strong>{orders.length} 筆</strong><span>完成訂單</span></div>
         </div>
       </section>
 
@@ -2097,17 +2097,15 @@ function ImpactSections({ orders, impact, moneySaved }: {
             ? <span key={c.date} className="heat-cell blank" />
             : (
               <span key={c.date}
-                className={`heat-cell ${c.future ? 'future' : ''} ${c.date === taipeiDateStr() ? 'today' : ''}`}
-                style={c.portions > 0
-                  ? { background: `rgba(91, 122, 78, ${0.25 + 0.75 * (c.portions / maxHeat)})`, color: '#fff8ea' }
-                  : undefined}
+                className={`heat-cell ${c.portions > 0 ? 'stamped' : ''} ${c.future ? 'future' : ''} ${c.date === taipeiDateStr() ? 'today' : ''}`}
+                
                 title={`${c.date}：拯救 ${c.portions} 份`}>
                 <span className="heat-day">{c.day}</span>
-                {c.portions > 0 && <span className="heat-portions">{c.portions}份</span>}
+                {c.portions > 0 && <span className="heat-stamp"><DoodleIcon name="croissant" size={20} /><span className="heat-portions">{c.portions}份</span></span>}
               </span>
             ))}
         </div>
-        <p className="muted" style={{ marginTop: 8 }}>顏色越深，那天拯救的份數越多。</p>
+        <p className="muted" style={{ marginTop: 8 }}>有蓋章的日子，就是你來惜食的日子。</p>
       </section>
 
       <section className="card" style={{ marginTop: 14 }} aria-label="成就徽章">
@@ -2215,7 +2213,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
           <p className="muted" style={{ marginTop: 10 }}>還沒有折價券，集滿 {POINTS_PER_COUPON} 點就能換第一張。</p>
         )}
         <div className="wallet-list">
-          {[...wallet, ...used].map((c) => (
+          {wallet.map((c) => (
             <div key={c.id} className={`wallet-coupon ${c.status}`}>
               <span className="wallet-amount">{nt(c.amount)}</span>
               <span className="wallet-main">
@@ -2226,9 +2224,10 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
                     : c.status === 'used' ? '已使用' : '已過期'}
                 </span>
               </span>
-              <TicketIcon size={22} />
+              <DoodleIcon name="ticket" size={30} />
             </div>
           ))}
+          {used.length > 0 && <p className="muted" style={{ marginTop: 8 }}>已使用／已過期 {used.length} 張，不再列出。</p>}
         </div>
       </section>
 
