@@ -394,11 +394,20 @@ export default function MerchantApp() {
     if (!supabase || !profile || profile.role !== 'merchant') return;
     const ended = products.filter((x) => x.store_id === currentStoreId && x.is_on_shelf && isEndedUnsold(x, storeById[x.store_id])
       && !autoOffRef.current.has(x.id));
-    if (ended.length === 0) return;
+    // 等待上架只限當天：到了隔天直接刪除取消，不留到隔天賣
+    const staleWaiting = products.filter((x) => x.store_id === currentStoreId && !x.is_on_shelf && !x.disposal_status
+      && taipeiDateStr(expiryInfo(x, storeById[x.store_id]).expiresAt) < taipeiDateStr()
+      && !autoOffRef.current.has(`del-${x.id}`));
+    if (ended.length === 0 && staleWaiting.length === 0) return;
     ended.forEach((x) => autoOffRef.current.add(x.id));
+    staleWaiting.forEach((x) => autoOffRef.current.add(`del-${x.id}`));
     void (async () => {
       for (const item of ended) {
         await supabase.from('products').update({ is_on_shelf: false }).eq('id', item.id);
+      }
+      for (const item of staleWaiting) {
+        const { error } = await supabase.from('products').delete().eq('id', item.id);
+        if (error) await supabase.from('products').update({ is_on_shelf: false, stock: 0 }).eq('id', item.id);
       }
       await data.refresh();
     })();
@@ -574,7 +583,7 @@ export default function MerchantApp() {
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="star" size={20} /> 今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="receipt" size={20} /> 今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
               <div className="card kpi"><div className="kpi-label"><DoodleIcon name="flame" size={20} /> 處理中訂單</div><div className="num">{processing.length} 筆</div></div>
-              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="basket" size={20} /> 販售中商品</div><div className="num">{currentOnShelfCount} 項</div></div>
+              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="basket" size={20} /> 目前已上架</div><div className="num">{currentOnShelfCount} 項</div></div>
             </div>
 
             <div id="overview-report">
@@ -1112,13 +1121,16 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
   const [disposeBusy, setDisposeBusy] = useState(false);
   const [highlightProductId, setHighlightProductId] = useState('');
   // 最大類＝目前門市（頂部選定），下面只看這間的商品分類
-  const branchProducts = products.filter((p) => p.store_id === currentStoreId);
+  const branchProducts = products.filter((p) => p.store_id === currentStoreId && !p.disposal_status); // 已報廢處理完的不再出現在商品管理，紀錄在總覽報廢明細
   const categoryCounts: Record<string, number> = {};
   for (const p of branchProducts) categoryCounts[p.category] = (categoryCounts[p.category] ?? 0) + 1;
-  const viewOf = (p: Product): 'selling' | 'pending' | 'off' =>
-    isEndedUnsold(p, storeById[p.store_id]) ? 'pending'
-      : !p.is_on_shelf ? 'off'
-        : productUnavailableReason(p, storeById[p.store_id]) !== null ? 'pending' : 'selling';
+  // 三區：已上架（時段內買得到）／等待上架（提早設定好、時段到自動顯示，或先下架）／待處理（過期或時間到沒賣出）
+  const viewOf = (p: Product): 'selling' | 'pending' | 'off' => {
+    const range = productPickupRange(p, storeById[p.store_id]);
+    if (isEndedUnsold(p, storeById[p.store_id]) || range.reason === 'expired' || range.reason === 'no-slot' || range.reason === 'too-early' || range.reason === 'not-today') return 'pending'; // 只限當天：非今日商品不進等待上架
+    if (!p.is_on_shelf || range.reason === 'before-window') return 'off';
+    return range.visibleNow ? 'selling' : 'off';
+  };
   const viewCounts = { selling: 0, pending: 0, off: 0 };
   for (const p of branchProducts) viewCounts[viewOf(p)] += 1;
   const filtered = branchProducts
@@ -1389,7 +1401,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
     const nextView: 'selling' | 'pending' | 'off' = !nextOnShelf ? 'off'
       : productUnavailableReason({ ...p, is_on_shelf: true }, storeById[p.store_id]) !== null
         ? 'pending' : 'selling';
-    const viewLabel = nextView === 'off' ? '未販售' : nextView === 'pending' ? '待處理（過期）' : '販售中';
+    const viewLabel = nextView === 'off' ? '準備好・等待上架' : nextView === 'pending' ? '待處理・過期未賣出' : '目前已上架';
     const ok = await patchProduct(p, { is_on_shelf: nextOnShelf },
       `「${p.name}」已${nextOnShelf ? '開始販售' : '停止販售'}，已移到「${viewLabel}」頁籤`);
     if (!ok) return;
@@ -1738,7 +1750,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
       )}
 
       <div className="product-view-tabs" role="tablist" aria-label="商品狀態分頁">
-        {([['selling', '販售中'], ['pending', '待處理（過期）'], ['off', '未販售']] as const).map(([v, label]) => (
+        {([['selling', '目前已上架'], ['off', '準備好・等待上架'], ['pending', '待處理・過期未賣出']] as const).map(([v, label]) => (
           <button key={v} type="button" role="tab" aria-selected={productView === v}
             className={`product-view-tab ${productView === v ? 'on' : ''} ${v === 'pending' && viewCounts.pending > 0 ? 'alert' : ''}`}
             onClick={() => setProductView(v)}>
@@ -1917,12 +1929,12 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                   onClick={() => patchProduct(p, { stock: p.stock + 1 }, `「${p.name}」份數已更新`)}>＋</button>
               </span>
               <button className={`toggle-pill ${p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? 'on' : ''}`} aria-pressed={p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id])}
-                title={p.is_on_shelf ? '停止販售（會移到未販售頁籤）'
+                title={p.is_on_shelf ? '先下架（會移到等待上架）'
                   : isEndedUnsold(p, storeById[p.store_id]) ? '先編輯今日日期金額，再手動重新上架' : '開始販售'}
                 onClick={() => toggleShelf(p)}>
                 {p.is_on_shelf && productPickupRange(p, storeById[p.store_id]).reason === 'before-window' ? '待時段開始'
-                  : p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? '販售中'
-                  : isEndedUnsold(p, storeById[p.store_id]) ? '已自動下架' : '未販售'}
+                   : p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? '已上架'
+                  : isEndedUnsold(p, storeById[p.store_id]) ? '待處理' : '等待上架'}
               </button>
               <span className="row">
                 <button className="ghost" onClick={() => copyProduct(p, '這筆')}>複製上架</button>
@@ -1933,7 +1945,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
             )}
           </article>
         ))}
-        {filtered.length === 0 && <p className="muted">{productView === 'pending' ? '沒有待處理商品，過期或買不到的會集中在這裡。' : productView === 'selling' ? '目前沒有販售中商品，待處理請切到「待處理（過期）」頁籤。' : '這間門市這個分類沒有未販售商品。'}</p>}
+        {filtered.length === 0 && <p className="muted">{productView === 'pending' ? '沒有待處理商品，過期或時間到沒賣出的會集中在這裡。' : productView === 'selling' ? '目前沒有已上架商品，等待上架的會在剩食時段開始自動上架。' : '這間門市這個分類沒有等待上架的商品。可以提早設定，剩食時段一到自動上架。'}</p>}
       </div>
       {batchConfirmOpen && (
         <ConfirmModal

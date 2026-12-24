@@ -3338,3 +3338,14 @@ input,select,textarea{font-size:16px}
 .sdg-strip span { border:1.5px dashed rgba(255,248,234,.65) !important; border-radius:16px 20px 14px 22px !important; box-shadow:2px 3px 0 rgba(61,39,22,.18); }
 .sdg-strip span:nth-child(odd){ transform:rotate(-.5deg); }
 .sdg-strip span:nth-child(even){ transform:rotate(.5deg); }
+
+/* 虛線邊框統一：同一顏色同一粗細，不忽深忽淺 */
+.admin-main .card, .boss-panel, .boss-kpi, .current-store-bar, .brand-mark {
+  border: 1.5px dashed #c9a87c !important;
+}
+.boss-kpi.main, .sdg-strip span { border: 1.5px dashed rgba(255,248,234,.85) !important; }
+
+/* 卡片陰影：統一柔和投影，像實體卡片浮起來 */
+.admin-main .card, .boss-panel, .boss-kpi, .sdg-strip span, .current-store-bar {
+  box-shadow: 0 6px 16px rgba(61,39,22,.14), 0 2px 4px rgba(61,39,22,.08) !important;
+}
