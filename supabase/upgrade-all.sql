@@ -3647,3 +3647,11 @@ begin
    where id = p_order_id;
 end $$;
 grant execute on function public.expire_no_show_order(uuid) to authenticated;
+
+-- 已被舊版退回的逾時未取折價券，收回為已使用（不退回）
+update public.coupons c
+   set status = 'used'
+  from public.orders o
+ where c.used_order_id = o.id
+   and o.status = 'cancelled'
+   and o.cancellation_reason like '%逾時未取%';
