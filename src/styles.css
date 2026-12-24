@@ -3401,3 +3401,9 @@ input,select,textarea{font-size:16px}
 .tab-pill.on, .chip.on, .admin-nav button.on, .toggle-pill.on, .category-chip.on,
 .trend-btn.on, .nearby-btn.on, .segmented button.on, .order-view-tabs button.on,
 .product-view-tab.on, .pickup-capsule.on, .checkout-steps span.on { color:#fff8ec !important; }
+
+.merchant-bell-item.read { opacity:.55; }
+
+.merchant-bell { background:#fff8ec !important; border-color:#fff8ec !important; }
+
+.sdg-icon { width:34px; height:34px; border-radius:8px; vertical-align:-10px; margin-right:6px; }

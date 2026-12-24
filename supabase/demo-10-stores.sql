@@ -65,7 +65,8 @@ on conflict (id) do update set
   is_on_shelf = excluded.is_on_shelf, ingredients = excluded.ingredients,
   allergens = excluded.allergens, serving = excluded.serving,
   calories = excluded.calories,
-  disposal_status = null, disposal_qty = null, disposed_at = null;
+  disposal_status = null, disposal_qty = null, disposed_at = null,
+  disposal_reason = null, disposal_cost = null;
 
 -- 3) 示範商品保存期限拉回今日（輕食三明治 18:00、其他今日打烊；只賣當天）
 update public.products p

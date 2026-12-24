@@ -82,11 +82,18 @@ const NOTIFIED_KEY = 'lcafe-notified-orders';
 
 /** 取消訂單的退款/退券/點數說明（通知中心與訂單頁共用，避免文案不一致） */
 function cancellationDetails(o: Order): string[] {
-  const refund = isOnlinePayment(o.payment_method)
+  const noShow = (o.cancellation_reason ?? '').includes('逾時未取');
+  const refund = noShow && isOnlinePayment(o.payment_method)
+    ? `逾時未取餐：${paymentLabel(o.payment_method)} ${nt(o.total)} 不退款，將全額捐出做公益（示範付款未真扣款）`
+    : noShow
+      ? '逾時未取餐，訂單已取消'
+      : isOnlinePayment(o.payment_method)
     ? `退款通知：${paymentLabel(o.payment_method)} ${nt(o.total)} 費用會退回原付款管道（示範付款未真扣款）`
     : '現場支付尚未付款，不需退款';
   const coupon = (o.discount_amount ?? 0) > 0
-    ? `${nt(o.discount_amount ?? 0)} 折價券已退回帳戶，兌換點數不重複退回`
+    ? noShow
+      ? `${nt(o.discount_amount ?? 0)} 折價券逾時未取不退回`
+      : `${nt(o.discount_amount ?? 0)} 折價券已退回帳戶，兌換點數不重複退回`
     : '未使用折價券';
   return [refund, coupon, '本單未完成取貨，不發放點數、也不扣點'];
 }
@@ -397,8 +404,8 @@ export default function CustomerApp() {
         && cancelledAt >= recent) {
         list.push({
           id: `order-cancelled-by-merchant-${o.id}`, icon: 'alert',
-          title: '商家已取消訂單',
-          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${nt(o.total)}・${o.cancellation_reason?.trim() || '未填原因'}・${isOnlinePayment(o.payment_method) ? '退款退回原付款管道' : '現場未付款'}`,
+          title: (o.cancellation_reason ?? '').includes('逾時未取') ? '逾時未取餐・訂單已取消' : '商家已取消訂單',
+          body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${nt(o.total)}${(o.cancellation_reason ?? '').includes('逾時未取') ? '' : `・${o.cancellation_reason?.trim() || '未填原因'}`}・${(o.cancellation_reason ?? '').includes('逾時未取') ? (isOnlinePayment(o.payment_method) ? `・${nt(o.total)} 不退款、將全額捐出做公益` : '') : isOnlinePayment(o.payment_method) ? '・退款退回原付款管道' : '・現場未付款'}`,
           at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
         });
       }
@@ -534,7 +541,7 @@ export default function CustomerApp() {
     // 同一事件只通知一次，避免即時同步或重複訂單列造成重複通知。
     const unique = [...new Map(list.map((n) => [n.id, n])).values()];
     return unique
-      .sort((a, b) => a.priority - b.priority || b.at - a.at)
+      .sort((a, b) => b.at - a.at) // 通知照時間排，最近的在最上面
       .slice(0, 30);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, orders, storeById, products, taskClaims, coupons, points, pointsTransactions, pointsLedgerReady, tick, settings.notifyOrders, settings.notifyPickup, settings.notifyRewards, settings.pickupReminderMinutes]);

@@ -281,6 +281,14 @@ export default function MerchantApp() {
   const [pendingJumpSeq, setPendingJumpSeq] = useState(0);
   const [sellingJumpSeq, setSellingJumpSeq] = useState(0);
   const [bellOpen, setBellOpen] = useState(false);
+  const [bellReadIds, setBellReadIds] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('lcafe-bell-read') ?? '[]')); } catch { return new Set(); }
+  });
+  const markBellRead = (id: string) => setBellReadIds((prev) => {
+    const next = new Set(prev); next.add(id);
+    try { localStorage.setItem('lcafe-bell-read', JSON.stringify([...next].slice(-200))); } catch { /* ignore */ }
+    return next;
+  });
   const [orderJump, setOrderJump] = useState<{ seq: number; status: 'all' | OrderStatus }>({ seq: 0, status: 'pending' });
   // 報表/消費者頁不需要取餐倒數；停用每 30 秒 tick，避免整頁報表被迫重畫。
   useMinuteTick(tab !== 'overview' && tab !== 'consumers');
@@ -363,6 +371,14 @@ export default function MerchantApp() {
   // 徽章只算要處理的；報廢結果是資訊列，不灌水
   const bellCount = bellOverdue.length + bellPending.length + bellCustomerCancelled.length + bellSoon.length + bellDelisted.length;
   const bellHasAny = bellCount > 0 || bellScrapDone.length > 0;
+  const bellItems = [
+    ...bellOverdue.map((o) => ({ id: `overdue-${o.id}`, at: new Date(o.created_at).getTime(), icon: 'clock', text: `逾時未取・${o.customer_name}・${(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・${nt(o.total)}`, go: () => { setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' as const })); setTab('orders' as Tab); } })),
+    ...bellPending.map((o) => ({ id: `pending-${o.id}`, at: new Date(o.created_at).getTime(), icon: 'receipt', text: `新訂單待確認・${o.customer_name}・${(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・${nt(o.total)}`, go: () => { setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' as const })); setTab('orders' as Tab); data.clearNewOrderAlert(); } })),
+    ...bellCustomerCancelled.map((o) => ({ id: `cancelled-${o.id}`, at: new Date(o.created_at).getTime(), icon: 'refund', text: `客人取消・${o.customer_name}・${(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}`, go: () => { setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' as const })); setTab('orders' as Tab); } })),
+    ...bellSoon.map((x) => ({ id: `soon-${x.id}`, at: new Date(x.created_at).getTime(), icon: 'flame', text: `快到期・${x.name}・剩 ${x.stock} 份`, go: () => { setSellingJumpSeq((n) => n + 1); setTab('products' as Tab); } })),
+    ...bellDelisted.map((x) => ({ id: `delisted-${x.id}`, at: new Date(x.created_at).getTime(), icon: 'trash', text: `待報廢處理・${x.name}・${x.stock} 份`, go: () => { setPendingJumpSeq((n) => n + 1); setTab('products' as Tab); } })),
+    ...bellScrapDone.map((x) => ({ id: `scrap-${x.id}`, at: new Date(x.disposed_at ?? x.created_at).getTime(), icon: 'basket', text: `今日已報廢・${x.name}・${x.disposal_qty ?? 0} 份・成本 ${nt(x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0))}`, go: () => setTab('overview' as Tab) })),
+  ].sort((a, b) => b.at - a.at).slice(0, 20); // 照時間排，最近的在最上面；保留最近 20 筆，點過的變已讀但不消失
   const currentOnShelfCount = useMemo(() => products.filter(
     (x) => x.store_id === currentStoreId && x.is_on_shelf && x.stock > 0
       && productPickupRange(x, storeById[x.store_id]).visibleNow).length,
@@ -412,6 +428,25 @@ export default function MerchantApp() {
       await data.refresh();
     })();
   }, [products, storeById, profile, currentStoreId]);
+
+  // 逾時未取：自動取消訂單，庫存加回商品；
+  // 還在營業/剩食時段內就返回商品介面讓其他人買，超過營業時間則跟未售出商品一起進待處理。
+  const autoCancelRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!supabase || !profile || profile.role !== 'merchant') return;
+    const overdue = orders.filter((o) => o.store_id === currentStoreId && isActiveOrder(o.status)
+      && orderPickupInfo(o, storeById[o.store_id], products).state === 'after'
+      && !autoCancelRef.current.has(o.id));
+    if (overdue.length === 0) return;
+    overdue.forEach((o) => autoCancelRef.current.add(o.id));
+    void (async () => {
+      for (const o of overdue) {
+        await supabase.rpc('cancel_order', { p_order_id: o.id, p_reason: '逾時未取餐，訂單已自動取消' });
+      }
+      await data.refresh();
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders, products, storeById, profile, currentStoreId]);
 
   if (!profile || profile.role !== 'merchant') {
     return <MerchantLogin onDone={() => data.refresh()} loadError={data.loadError} retrying={data.retrying} onRetry={() => data.refresh({ manual: true })} />;
@@ -504,29 +539,10 @@ export default function MerchantApp() {
                       <button type="button" aria-label="關閉通知" onClick={() => setBellOpen(false)}>✕</button></div>
                     {!bellHasAny ? <p className="muted merchant-bell-empty">{currentStoreName}目前沒有通知</p> : (
                       <div className="merchant-bell-list">
-                        {bellOverdue.map((o) => (
-                          <button key={`overdue-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
-                            <span><DoodleIcon name="clock" size={22} /> <strong>逾時未取</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・{nt(o.total)}</span><span aria-hidden="true">›</span>
-                          </button>))}
-                        {bellPending.map((o) => (
-                          <button key={`pending-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
-                            <span><DoodleIcon name="receipt" size={22} /> <strong>新訂單待確認</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}・{nt(o.total)}</span><span aria-hidden="true">›</span>
-                          </button>))}
-                        {bellCustomerCancelled.map((o) => (
-                          <button key={`cancelled-${o.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
-                            <span><DoodleIcon name="refund" size={22} /> <strong>客人取消</strong>・{o.customer_name}・{(o.order_items ?? []).map((it) => `${it.name_snapshot} × ${it.qty}`).join('、')}</span><span aria-hidden="true">›</span>
-                          </button>))}
-                        {bellSoon.map((x) => (
-                          <button key={`soon-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
-                            <span><DoodleIcon name="flame" size={22} /> <strong>快到期</strong>・{x.name}・剩 {x.stock} 份</span><span aria-hidden="true">›</span>
-                          </button>))}
-                        {bellDelisted.map((x) => (
-                          <button key={`delisted-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
-                            <span><DoodleIcon name="trash" size={22} /> <strong>待報廢處理</strong>・{x.name}・{x.stock} 份</span><span aria-hidden="true">›</span>
-                          </button>))}
-                        {bellScrapDone.map((x) => (
-                          <button key={`scrap-${x.id}`} type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('overview'); }}>
-                            <span><DoodleIcon name="basket" size={22} /> <strong>今日已報廢</strong>・{x.name}・{x.disposal_qty ?? 0} 份・成本 {nt(x.disposal_cost ?? x.original_price * (x.disposal_qty ?? 0))}</span><span aria-hidden="true">›</span>
+                        {bellItems.map((n) => (
+                          <button key={n.id} type="button" className={`merchant-bell-item ${bellReadIds.has(n.id) ? 'read' : ''}`}
+                            onClick={() => { markBellRead(n.id); setBellOpen(false); n.go(); }}>
+                            <span><DoodleIcon name={n.icon} size={22} /> {n.text}</span><span aria-hidden="true">›</span>
                           </button>))}
                       </div>)}
                   </section>
@@ -3058,9 +3074,9 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
           <div className="boss-kpi"><span><DoodleIcon name="trash" size={20} /> 真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
         </div>
         <div className="sdg-strip" aria-label="SDG 對應成果">
-          <span><strong><DoodleIcon name="basket" size={20} /> SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
-          <span><strong><DoodleIcon name="bread" size={20} /> SDG 12 負責任消費</strong>救回率 {oneDecimal(rescueRate)}%・報廢率 {oneDecimal(scrapRate)}%</span>
-          <span><strong><DoodleIcon name="tree" size={20} /> SDG 13 氣候行動</strong>減碳 {oneDecimal(periodMetrics.impact.co2Kg)} kg</span>
+          <span><strong><img className="sdg-icon" src="/images/sdg-2.png" alt="SDG 2" /> SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
+          <span><strong><img className="sdg-icon" src="/images/sdg-12.png" alt="SDG 12" /> SDG 12 負責任消費</strong>救回率 {oneDecimal(rescueRate)}%・報廢率 {oneDecimal(scrapRate)}%</span>
+          <span><strong><img className="sdg-icon" src="/images/sdg-13.png" alt="SDG 13" /> SDG 13 氣候行動</strong>減碳 {oneDecimal(periodMetrics.impact.co2Kg)} kg</span>
         </div>
         <details className="coef-details">
           <summary>換算方式</summary>

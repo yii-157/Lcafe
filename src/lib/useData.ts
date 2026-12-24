@@ -362,6 +362,7 @@ export function useData(): AppData {
       if (!scope) pendingAll = true;
       else (Array.isArray(scope) ? scope : [scope]).forEach((s) => pendingScopes.add(s));
       if (timer) clearTimeout(timer);
+      clearInterval(poll);
       timer = setTimeout(() => {
         timer = null;
         const nextAll = pendingAll;
@@ -397,11 +398,16 @@ export function useData(): AppData {
         schedule(['orders', 'products', 'daily', 'stats']);
       } else schedule();
     };
+    // 保險輪詢：Realtime 沒收到時，店家端每 10 秒補抓訂單，避免新訂單沒出現
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible' && profileRef.current?.role === 'merchant') schedule(['orders', 'products']);
+    }, 10000);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     const { data: authSub } = client.auth.onAuthStateChange(() => schedule());
     return () => {
       if (timer) clearTimeout(timer);
+      clearInterval(poll);
       client.removeChannel(channel);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);

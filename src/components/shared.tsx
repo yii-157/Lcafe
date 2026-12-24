@@ -516,9 +516,9 @@ export const SustainabilityCard = memo(function SustainabilityCard({ stats, stor
         </div>
       </div>
       <div className="sdg-strip" aria-label="SDG 對應成果">
-        <span><strong><DoodleIcon name="basket" size={20} /> SDG 2 零飢餓</strong>本月救回 {stats.month_portions} 份</span>
-        <span><strong><DoodleIcon name="bread" size={20} /> SDG 12 負責任消費</strong>減少浪費 {oneDecimal(stats.month_food_kg)} kg</span>
-        <span><strong><DoodleIcon name="tree" size={20} /> SDG 13 氣候行動</strong>減碳 {oneDecimal(stats.month_co2_kg)} kg・約 {oneDecimal(trees)} 棵樹</span>
+        <span><strong><img className="sdg-icon" src="/images/sdg-2.png" alt="SDG 2" /> SDG 2 零飢餓</strong>本月救回 {stats.month_portions} 份</span>
+        <span><strong><img className="sdg-icon" src="/images/sdg-12.png" alt="SDG 12" /> SDG 12 負責任消費</strong>減少浪費 {oneDecimal(stats.month_food_kg)} kg</span>
+        <span><strong><img className="sdg-icon" src="/images/sdg-13.png" alt="SDG 13" /> SDG 13 氣候行動</strong>減碳 {oneDecimal(stats.month_co2_kg)} kg・約 {oneDecimal(trees)} 棵樹</span>
       </div>
     </section>
   );

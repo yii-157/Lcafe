@@ -86,7 +86,7 @@ function durationLabel(minutes: number): string {
   const d = Math.floor(minutes / 1440);
   const h = Math.floor((minutes % 1440) / 60); const m = minutes % 60;
   if (d > 0) return `${d}天${h ? `${h}小時` : ''}`;
-  return h > 0 ? `${h}小時${m ? `${m}分` : ''}` : `${m}分`;
+  return h > 0 ? `${h}小時${m ? `${m}分鐘` : ''}` : `${m}分鐘`;
 }
 
 /** 可選取餐範圍（打烊前 5 小時–打烊前 1 小時，且不晚於保存期限） */

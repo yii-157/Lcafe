@@ -2627,7 +2627,8 @@ on conflict (id) do update set
   is_on_shelf = excluded.is_on_shelf, ingredients = excluded.ingredients,
   allergens = excluded.allergens, serving = excluded.serving,
   calories = excluded.calories,
-  disposal_status = null, disposal_qty = null, disposed_at = null;
+  disposal_status = null, disposal_qty = null, disposed_at = null,
+  disposal_reason = null, disposal_cost = null;
 
 -- 3) 示範商品保存期限拉回今日（輕食三明治 18:00、其他今日打烊；只賣當天）
 update public.products p
@@ -3553,3 +3554,64 @@ begin
   end if;
 end $$;
 grant execute on function public.verify_pickup(uuid, text) to authenticated;
+
+
+-- 第 26 段：逾時未取餐不退款、款項捐出（refund_status='donated_no_show'）
+-- cancel_order 其餘邏輯不變，只改 refund_status 判斷。
+create or replace function public.cancel_order(p_order_id uuid, p_reason text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_item record;
+  v_actor_role text;
+  v_is_merchant boolean;
+  v_is_customer boolean;
+  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception '找不到訂單'; end if;
+  select role into v_actor_role from public.profiles where id = auth.uid();
+  v_is_merchant := v_actor_role = 'merchant' and public.can_manage_store(v_order.store_id);
+  v_is_customer := v_order.customer_id = auth.uid();
+  if not (v_is_merchant or v_is_customer) then
+    raise exception '沒有權限取消這筆訂單';
+  end if;
+  if v_is_merchant and v_reason is null then
+    raise exception '店家取消必須填寫取消原因';
+  end if;
+  if v_order.status in ('completed', 'cancelled') then
+    raise exception '訂單已完成或已取消';
+  end if;
+  for v_item in select * from public.order_items where order_id = p_order_id loop
+    update public.products
+       set stock = case when disposal_status is null and expires_at > now()
+                        then stock + v_item.qty else stock end,
+           sold_count = greatest(0, sold_count - v_item.qty)
+     where id = v_item.product_id;
+    update public.daily_listings
+       set sold_count = greatest(0, sold_count - v_item.qty)
+     where store_id = v_order.store_id and listing_date = (v_order.created_at at time zone 'Asia/Taipei')::date;
+  end loop;
+  -- 逾時未取：折價券不退回（跟線上付款不退款、捐出同一原則）
+  if v_order.coupon_id is not null and coalesce(v_reason, '') not like '%逾時未取%' then
+    update public.coupons
+       set status = case when expires_at is not null and expires_at <= now()
+                         then 'expired' else 'available' end,
+           used_at = null, used_order_id = null
+     where id = v_order.coupon_id and used_order_id = p_order_id;
+  end if;
+  update public.orders
+     set status = 'cancelled',
+         cancelled_by = case when v_is_merchant then 'merchant' else 'customer' end,
+         cancelled_at = now(),
+         cancellation_reason = case when v_is_merchant then v_reason else null end,
+         refund_status = case
+           when v_reason like '%逾時未取%' and payment_method in ('line_pay', 'pxpay_plus', 'jkopay')
+             then 'donated_no_show'
+           when payment_method in ('line_pay', 'pxpay_plus', 'jkopay')
+             then 'refund_to_original'
+           else 'no_refund_needed'
+         end
+   where id = p_order_id;
+end $$;
+grant execute on function public.cancel_order(uuid, text) to authenticated;
