@@ -493,7 +493,7 @@ export default function MerchantApp() {
             <div className="merchant-bell-wrap">
               <button type="button" className="merchant-bell" aria-label={`門市通知${bellCount ? `，${bellCount} 則` : ''}`} aria-expanded={bellOpen}
                 onClick={() => setBellOpen((v) => !v)}>
-                <DoodleIcon name="belllight" size={22} />
+                <DoodleIcon name="belllight" size={18} />
                 {bellCount > 0 && <span className="merchant-bell-badge">{bellCount > 9 ? '9+' : bellCount}</span>}
               </button>
               {bellOpen && (
@@ -1511,7 +1511,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
 
         {!form.id && (
           <div className="quick-section">
-            <div className="quick-label">常用品項・點一下帶入<small className="quick-label-note">無夾餡歸麵包糕點，夾餡歸輕食三明治</small></div>
+            <div className="quick-label"><span className="step-dot">1</span> 選品項・點一下帶入</div>
             <div className="quick-template-grid">
               {QUICK_TEMPLATES.map((t) => (
                 <button key={t.name} type="button"
@@ -1539,9 +1539,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                   );
                 })}
               </div>
-            ) : (
-              <p className="muted quick-yesterday-empty">昨日沒有上架紀錄，可用上方模板快速上架。</p>
-            )}
+            ) : null}
             <div className="quick-copy-row">
               <button type="button" className="ghost quick-copy-btn" disabled={!lastProduct || yesterdayProducts.some((p) => p.id === lastProduct.id)}
                 onClick={() => lastProduct && copyProduct(lastProduct, '上一筆')}>
@@ -1562,7 +1560,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
           </div>
         </div>
 
-        <div className="quick-label" style={{ marginTop: 16 }}>分類</div>
+        <div className="quick-label" style={{ marginTop: 20 }}><span className="step-dot">2</span> 分類</div>
         <div className="quick-category-grid" role="group" aria-label="選擇分類">
           {CATEGORIES.map((c) => (
             <button key={c} type="button" aria-pressed={form.category === c}
@@ -1600,7 +1598,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
               <span>省 {nt(Math.max(0, form.original_price - form.rescue_price))}</span>
             </div>
           </div>
-          <div className="quick-label" style={{ marginTop: 16 }}>打幾折</div>
+          <div className="quick-label" style={{ marginTop: 14 }}>打幾折</div>
           <div className="discount-chip-row" role="group"
             aria-label="選擇打幾折">
             {[20, 30, 40, 50, 60].map((pct) => {
@@ -1928,6 +1926,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                 <button className="ghost" aria-label="增加份數"
                   onClick={() => patchProduct(p, { stock: p.stock + 1 }, `「${p.name}」份數已更新`)}>＋</button>
               </span>
+              {!(p.is_on_shelf && productPickupRange(p, storeById[p.store_id]).reason === 'before-window') && (
               <button className={`toggle-pill ${p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? 'on' : ''}`} aria-pressed={p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id])}
                 title={p.is_on_shelf ? '先下架（會移到等待上架）'
                   : isEndedUnsold(p, storeById[p.store_id]) ? '先編輯今日日期金額，再手動重新上架' : '開始販售'}
@@ -1935,7 +1934,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                 {p.is_on_shelf && productPickupRange(p, storeById[p.store_id]).reason === 'before-window' ? '待時段開始'
                    : p.is_on_shelf && !isEndedUnsold(p, storeById[p.store_id]) ? '已上架'
                   : isEndedUnsold(p, storeById[p.store_id]) ? '待處理' : '等待上架'}
-              </button>
+              </button>)}
               <span className="row">
                 <button className="ghost" onClick={() => copyProduct(p, '這筆')}>複製上架</button>
                 <button className="ghost" onClick={() => openEditProduct(p)}>編輯</button>
