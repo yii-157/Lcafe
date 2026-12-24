@@ -566,6 +566,22 @@ export default function CustomerApp() {
     if (n.target === 'home') scrollToFirstProduct();
   }
 
+  // 逾時未取自動取消：消費者端打開就觸發自己的訂單（後台沒開也成立），取消後通知自然出現
+  const expireRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!supabase || !profile) return;
+    const overdue = orders.filter((o) => isActiveOrder(o.status)
+      && orderPickupInfo(o, storeById[o.store_id], products).state === 'after'
+      && !expireRef.current.has(o.id));
+    if (overdue.length === 0) return;
+    overdue.forEach((o) => expireRef.current.add(o.id));
+    void (async () => {
+      for (const o of overdue) await supabase.rpc('expire_no_show_order', { p_order_id: o.id });
+      await data.refresh();
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders, products, storeById, profile, tick]);
+
   // 取餐瀏覽器通知（依設定提醒時間；頁面保持開啟時才會跳；每筆訂單每個提醒時間只提醒一次）
   const notifiedRef = useRef<Set<string>>(new Set());
   useEffect(() => {

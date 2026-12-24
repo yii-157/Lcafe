@@ -434,7 +434,7 @@ export default function MerchantApp() {
   const autoCancelRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!supabase || !profile || profile.role !== 'merchant') return;
-    const overdue = orders.filter((o) => o.store_id === currentStoreId && isActiveOrder(o.status)
+    const overdue = orders.filter((o) => isActiveOrder(o.status) // 不限目前門市：任何門市逾時未取都自動取消
       && orderPickupInfo(o, storeById[o.store_id], products).state === 'after'
       && !autoCancelRef.current.has(o.id));
     if (overdue.length === 0) return;

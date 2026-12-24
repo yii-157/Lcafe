@@ -3615,3 +3615,35 @@ begin
    where id = p_order_id;
 end $$;
 grant execute on function public.cancel_order(uuid, text) to authenticated;
+
+-- 第 27 段：消費者端也能觸發自己逾時未取訂單的自動取消（後台沒開也成立）
+create or replace function public.expire_no_show_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders;
+  v_item record;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then return; end if;
+  if v_order.customer_id <> auth.uid() then return; end if;
+  if v_order.status in ('completed', 'cancelled') then return; end if;
+  if v_order.pickup_at is null or now() < v_order.pickup_at + interval '30 minutes' then return; end if;
+  for v_item in select * from public.order_items where order_id = p_order_id loop
+    update public.products
+       set stock = case when disposal_status is null and expires_at > now()
+                        then stock + v_item.qty else stock end,
+           sold_count = greatest(0, sold_count - v_item.qty)
+     where id = v_item.product_id;
+    update public.daily_listings
+       set sold_count = greatest(0, sold_count - v_item.qty)
+     where store_id = v_order.store_id and listing_date = (v_order.created_at at time zone 'Asia/Taipei')::date;
+  end loop;
+  -- 逾時未取：折價券不退回、線上付款不退款捐出
+  update public.orders
+     set status = 'cancelled', cancelled_by = 'merchant', cancelled_at = now(),
+         cancellation_reason = '逾時未取餐，訂單已自動取消',
+         refund_status = case when payment_method in ('line_pay', 'pxpay_plus', 'jkopay')
+                              then 'donated_no_show' else 'no_refund_needed' end
+   where id = p_order_id;
+end $$;
+grant execute on function public.expire_no_show_order(uuid) to authenticated;
