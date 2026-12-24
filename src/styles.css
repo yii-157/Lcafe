@@ -3449,3 +3449,7 @@ body { background-image:radial-gradient(circle, rgba(201,168,124,.16) 1.5px, tra
 /* 移除貼紙裝飾，回到乾淨版 */
 .hero::after { display:none !important; }
 .hero { background:#4a2c1a !important; }
+
+.hero-art { width:150px !important; transform:rotate(-2deg); }
+.hero-art img { width:100%; display:block; filter:drop-shadow(2px 3px 0 rgba(0,0,0,.25)); }
+@media (min-width:768px){ .hero-art{ width:220px !important; } }
