@@ -9,7 +9,7 @@ import {
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
 import { ConfirmModal, ExpiryPill, ListedSoldTrend, LoadErrorBanner, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
-import { BagIcon, BellIcon, BoltIcon, DoodleIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
+import { BagIcon, BellIcon, BoltIcon, BrandMark, DoodleIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
 
@@ -475,7 +475,7 @@ export default function MerchantApp() {
       <header className="admin-topbar">
         <div className="inner">
           <div className="brand">
-            <span className="brand-mark cream">L</span>
+            <BrandMark />
             <div>
               <div className="brand-name">L咖啡廳門市後台</div>
               <div className="brand-date">{taipeiDateLabel()}</div>
@@ -995,7 +995,7 @@ function MerchantLogin({ onDone, loadError, retrying, onRetry }: { onDone: () =>
   return (
     <div className="setup">
       <div className="card login-card">
-        <div className="brand" style={{ marginBottom: 14 }}><span className="brand-mark">L</span><span className="brand-name">L咖啡廳門市後台</span></div>
+        <div className="brand" style={{ marginBottom: 14 }}><BrandMark /><span className="brand-name">L咖啡廳門市後台</span></div>
         <h1>歡迎回來，今天也一起惜食。</h1>
         {loadError && onRetry && <LoadErrorBanner message={loadError} retrying={retrying} onRetry={onRetry} />}
         {retrying && <LoadingSkeleton rows={1} label="重試連線中" />}

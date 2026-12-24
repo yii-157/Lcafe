@@ -3311,3 +3311,10 @@ input,select,textarea{font-size:16px}
 .admin-title { text-decoration: underline wavy rgba(201,111,74,.55) 2px; text-underline-offset: 6px; }
 .current-store-bar { border: 1.5px dashed rgba(91,122,78,.5) !important; }
 .admin-nav button.on { transform: rotate(-1deg); }
+
+/* 品牌標誌可愛化＋掃 QR 區塊縮小但明顯 */
+.brand-mark { background: #fff3d9 !important; border: 1.5px dashed rgba(201,111,74,.6); border-radius: 14px 16px 13px 17px; transform: rotate(-3deg); }
+.pickup-panel { padding: 14px 16px !important; }
+.pickup-panel-title { font-size: 17px !important; margin-bottom: 10px !important; }
+.pickup-scan-btn { width: auto !important; min-height: 48px !important; padding: 10px 26px !important; font-size: 16px !important; border-radius: 999px !important; box-shadow: 3px 3px 0 rgba(61,39,22,.25); }
+.pickup-manual-link { margin-top: 8px !important; }

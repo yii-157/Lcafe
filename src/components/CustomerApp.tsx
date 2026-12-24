@@ -11,7 +11,7 @@ import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBan
 import { formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { BackupPickupCode, PickupQrCode } from './qr';
 import {
-  BagIcon, BellIcon, DoodleIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
+  BagIcon, BellIcon, BrandMark, DoodleIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
 } from './illustrations';
 
@@ -919,7 +919,7 @@ export default function CustomerApp() {
       <header className="cust-topbar">
         <div className="inner">
           <div className="brand">
-            <span className="brand-mark">L</span>
+            <BrandMark />
             <div>
               <div className="brand-name">L咖啡廳惜食</div>
               <div className="brand-sub">訂購惜食餐點</div>

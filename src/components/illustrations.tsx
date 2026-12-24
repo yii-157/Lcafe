@@ -266,3 +266,21 @@ export function DoodleIcon({ name, size = 22 }: { name: string; size?: number })
     </svg>
   );
 }
+
+/** 左上角品牌標誌：可愛手繪可頌臉，前台後台共用 */
+export function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="30" height="30">
+        <path d="M7 24 Q4 16 11 13 Q13 7 20 9.5 Q27 7 29 13 Q36 16 33 24 Q30 30 20 29 Q10 30 7 24Z" fill="#e8a15c" stroke="#3d2716" strokeWidth="2.2" strokeLinejoin="round" />
+        <path d="M14 12 Q13 19 14.5 26 M26 12 Q27 19 25.5 26" fill="none" stroke="#b96a32" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="17" cy="19" r="1.6" fill="#3d2716" />
+        <circle cx="23" cy="19" r="1.6" fill="#3d2716" />
+        <path d="M18 22.5 Q20 24.5 22 22.5" fill="none" stroke="#3d2716" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="13.5" cy="22" r="2.4" fill="#f2b8a0" />
+        <circle cx="26.5" cy="22" r="2.4" fill="#f2b8a0" />
+        <path d="M29 8 Q33 3.5 37 5 Q36 10 31.5 10.5 Q28.5 10 29 8Z" fill="#8fae7d" stroke="#3d2716" strokeWidth="1.8" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
