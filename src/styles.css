@@ -3471,3 +3471,7 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .hero-art{width:128px}
 .hero-art img{width:100%;height:auto;display:block}
 @media (max-width:520px){.hero-art{width:112px}.hero h1{font-size:19px}}
+
+.hero-art{width:92px!important;flex:0 0 92px!important}
+.hero-art img{width:92px!important;height:auto!important}
+@media (min-width:768px){.hero-art{width:170px!important;flex-basis:170px!important}.hero-art img{width:170px!important}}
