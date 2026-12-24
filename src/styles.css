@@ -3434,3 +3434,14 @@ body { background-image:radial-gradient(circle, rgba(201,168,124,.16) 1.5px, tra
 .brand-mark { background:transparent !important; border:none !important; box-shadow:none !important; transform:none !important; }
 
 .hero-art img { width:100%; max-width:340px; border-radius:20px 26px 18px 28px; display:block; }
+
+/* 插畫當背景融入 hero */
+.hero { background:#f7ecd9 url('/images/deco-hero.webp') right center / cover no-repeat !important; color:#4a2c1a !important; }
+.hero h1, .hero p { color:#4a2c1a !important; text-shadow:0 1px 0 rgba(255,248,234,.9); }
+.hero .hero-stats span, .hero .date-pill { background:rgba(255,248,234,.85) !important; color:#4a2c1a !important; }
+
+/* 去背裝飾：不用整張圖 */
+.hero { background:#4a2c1a !important; color:#fff8ea !important; position:relative; overflow:hidden; }
+.hero h1, .hero p { color:#fff8ea !important; text-shadow:none; }
+.hero::after { content:''; position:absolute; right:-10px; bottom:-18px; width:230px; height:150px; background:url('/images/deco-food.png') right bottom / contain no-repeat; pointer-events:none; opacity:.95; }
+.hero > * { position:relative; z-index:1; }
