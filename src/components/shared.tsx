@@ -8,7 +8,7 @@ import {
 } from '../lib/logic';
 import { CO2_PER_TREE_YEAR } from '../lib/types';
 import { NearbyStatus, UserLocation, formatDistance, sortStoresByDistance } from '../lib/nearby';
-import { BoltIcon, ClockIcon, CloudIcon, DocIcon, ScaleIcon } from './illustrations';
+import { BoltIcon, ClockIcon, CloudIcon, DocIcon, DoodleIcon, ScaleIcon } from './illustrations';
 
 const CAT_COLORS = ['#c96f4a', '#5b7a4e', '#b7791f', '#4a2c1a', '#8a5aa8'];
 
@@ -514,6 +514,11 @@ export const SustainabilityCard = memo(function SustainabilityCard({ stats, stor
           <div className="big">{oneDecimal(stats.month_co2_kg)} <span className="unit">kg CO₂e</span></div>
           <div className="box-note">約種 {oneDecimal(trees)} 棵樹</div>
         </div>
+      </div>
+      <div className="sdg-strip" aria-label="SDG 對應成果">
+        <span><strong><DoodleIcon name="basket" size={20} /> SDG 2 零飢餓</strong>本月救回 {stats.month_portions} 份</span>
+        <span><strong><DoodleIcon name="bread" size={20} /> SDG 12 負責任消費</strong>減少浪費 {oneDecimal(stats.month_food_kg)} kg</span>
+        <span><strong><DoodleIcon name="tree" size={20} /> SDG 13 氣候行動</strong>減碳 {oneDecimal(stats.month_co2_kg)} kg・約 {oneDecimal(trees)} 棵樹</span>
       </div>
     </section>
   );

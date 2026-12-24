@@ -3,9 +3,9 @@ export type Role = 'customer' | 'merchant';
 /** 報廢處理方式：丟掉、給員工、捐社福；三種都列入報廢成本。 */
 export type DisposalMethod = 'discard' | 'staff' | 'welfare';
 export const DISPOSAL_OPTIONS: { value: DisposalMethod; label: string; icon: string; hint: string }[] = [
-  { value: 'discard', label: '丟掉', icon: '✕', hint: '直接丟棄' },
-  { value: 'staff', label: '員工', icon: '♥', hint: '給門市員工' },
-  { value: 'welfare', label: '社福', icon: '♥', hint: '捐社福機構' },
+  { value: 'discard', label: '丟掉', icon: 'trash', hint: '直接丟棄' },
+  { value: 'staff', label: '員工', icon: 'chef', hint: '給門市員工' },
+  { value: 'welfare', label: '社福', icon: 'hands', hint: '捐社福機構' },
 ];
 export function normalizeDisposalMethod(v?: string | null): DisposalMethod | null {
   if (v === 'discard' || v === 'scrap') return 'discard';
@@ -198,10 +198,10 @@ export const REDEEM_OPTIONS = [
 ] as const;
 /** 等級：依「累計獲得點數」判定（換券扣的是可用點數，不影響等級） */
 export const POINTS_LEVELS = [
-  { at: 0, name: '種子', icon: '✿' },
-  { at: 200, name: '幼苗', icon: '✿' },
-  { at: 600, name: '小樹', icon: '✿' },
-  { at: 1500, name: '大樹', icon: '✿' },
+  { at: 0, name: '種子', icon: 'seed' },
+  { at: 200, name: '幼苗', icon: 'sapling' },
+  { at: 600, name: '小樹', icon: 'tree' },
+  { at: 1500, name: '大樹', icon: 'bigtree' },
 ] as const;
 
 export interface PointsTransaction {

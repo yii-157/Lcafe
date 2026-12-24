@@ -9,7 +9,7 @@ import {
   ShelfLifeChoice, storeShortName, taipeiDateLabel, taipeiDateStr, taipeiTimeLabel, weeklyTrendFromRows,
 } from '../lib/logic';
 import { ConfirmModal, ExpiryPill, ListedSoldTrend, LoadErrorBanner, LoadingSkeleton, OrderTimeline, StatTiles, StoreSearchSelect, SustainabilityCard, useBodyScrollLock } from './shared';
-import { BagIcon, BellIcon, BoltIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
+import { BagIcon, BellIcon, BoltIcon, DoodleIcon, ChartIcon, HomeIcon, PeopleIcon, ProductIllustration, ReceiptIcon } from './illustrations';
 
 type Tab = 'overview' | 'orders' | 'products' | 'reports' | 'consumers';
 
@@ -241,7 +241,7 @@ function DisposalPicker({ method, setMethod, reason, setReason, portions, cost }
           <button key={o.value} type="button" aria-pressed={method === o.value}
             className={`disposal-method ${method === o.value ? 'on' : ''}`}
             onClick={() => setMethod(o.value)}>
-            <span aria-hidden="true">{o.icon}</span><strong>{o.label}</strong><small>{o.hint}</small>
+            <span aria-hidden="true"><DoodleIcon name={o.icon} size={24} /></span><strong>{o.label}</strong><small>{o.hint}</small>
           </button>
         ))}
       </div>
@@ -497,27 +497,27 @@ export default function MerchantApp() {
                     {!bellHasAny ? <p className="muted merchant-bell-empty">目前沒有通知</p> : (<>
                       {bellOverdue.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
-                          <span>訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="clock" size={20} /> 訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellPending.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
-                          <span>新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="receipt" size={20} /> 新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellCustomerCancelled.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
-                          <span>客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="refund" size={20} /> 客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellSoon.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span>快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="flame" size={20} /> 快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellDelisted.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span>已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="trash" size={20} /> 已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellScrapDone.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
-                          <span>今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
+                          <span><DoodleIcon name="basket" size={20} /> 今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
                         </button>)}
                     </>)}
                   </section>
@@ -550,7 +550,7 @@ export default function MerchantApp() {
         {(tab === 'overview' || tab === 'orders' || tab === 'products' || tab === 'reports' || tab === 'consumers') && (
           <section className="current-store-bar" aria-label="目前門市">
             <div className="current-store-main">
-              <span className="current-store-label">目前門市</span>
+              <span className="current-store-label"><DoodleIcon name="pin" size={18} /> 目前門市</span>
               <StoreSearchSelect stores={stores} value={currentStoreId} label="選擇目前門市"
                 onChange={setCurrentStoreId} />
             </div>
@@ -566,18 +566,17 @@ export default function MerchantApp() {
 
         {tab === 'overview' && (
           <>
-            <h2 className="admin-title">總覽</h2>
+            <h2 className="admin-title"><DoodleIcon name="croissant" size={30} /> 總覽</h2>
+            <SustainabilityCard stats={currentMonthStats} storeName={currentStoreName} onViewReport={() => setTab('reports')} />
             <UnavailableBanner items={unavailable} storeById={storeById}
               onOpenPending={() => { setPendingJumpSeq((n) => n + 1); setTab('products'); }} />
             <PickupQrPanel orders={orders} stores={stores} products={products} refresh={data.refresh} currentStoreId={currentStoreId} />
             <div className="kpis" style={{ marginTop: 16 }}>
-              <div className="card kpi"><div className="kpi-label">今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
-              <div className="card kpi"><div className="kpi-label">今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
-              <div className="card kpi"><div className="kpi-label">處理中訂單</div><div className="num">{processing.length} 筆</div></div>
-              <div className="card kpi"><div className="kpi-label">販售中商品</div><div className="num">{currentOnShelfCount} 項</div></div>
+              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="star" size={20} /> 今日賣出總額</div><div className="num">{nt(todayOrders.reduce((s, o) => s + o.total, 0))}</div></div>
+              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="receipt" size={20} /> 今日訂單</div><div className="num">{todayOrders.length} 筆</div></div>
+              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="flame" size={20} /> 處理中訂單</div><div className="num">{processing.length} 筆</div></div>
+              <div className="card kpi"><div className="kpi-label"><DoodleIcon name="basket" size={20} /> 販售中商品</div><div className="num">{currentOnShelfCount} 項</div></div>
             </div>
-            <SustainabilityCard stats={currentMonthStats} storeName={currentStoreName} onViewReport={() => setTab('reports')} />
-
 
             <section className="card" style={{ marginTop: 16 }}>
             <h3 style={{ fontSize: 18 }}>處理中訂單</h3>
@@ -2799,7 +2798,7 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
             <button key={x.value} type="button" aria-pressed={method === x.value}
               className={`scrap-method-bar ${x.value} ${method === x.value ? 'on' : ''}`}
               onClick={() => setMethod(method === x.value ? 'all' : x.value)}>
-              <span>{x.icon} {x.label}</span><strong>{x.qty} 份</strong><small>{nt(x.cost)}</small>
+              <span><DoodleIcon name={x.icon} size={20} /> {x.label}</span><strong>{x.qty} 份</strong><small>{nt(x.cost)}</small>
               <span className="scrap-method-track"><span style={{ width: `${(x.qty / maxQty) * 100}%` }} /></span>
             </button>
           ))}
@@ -3073,7 +3072,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
 
       <section className="boss-panel sustain-panel" aria-label={`${periodLabel}永續成果`}>
         <div className="boss-panel-head"><div>
-          <h4>{periodLabel}永續成果</h4>
+          <h4><DoodleIcon name="sprout" size={22} /> {periodLabel}永續成果</h4>
           <p className="muted boss-rank-note">估算值</p>
         </div></div>
         <div className="boss-kpis sustain-kpis">
@@ -3095,7 +3094,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
 
       <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
         <div className="boss-panel-head"><div>
-          <h4>{periodLabel}營運・收入</h4>
+          <h4><DoodleIcon name="star" size={22} /> {periodLabel}營運・收入</h4>
                   </div></div>
         <div className="boss-kpis ops-kpis restored-ops">
           <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} <small>筆</small></strong><small>未取消</small></div>
@@ -3111,7 +3110,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
 
       <section className="boss-panel disposal-panel" aria-label={`${periodLabel}報廢處理方式`}>
         <div className="boss-panel-head"><div>
-          <h4>{periodLabel}報廢處理</h4>
+          <h4><DoodleIcon name="trash" size={22} /> {periodLabel}報廢處理</h4>
           <p className="muted boss-rank-note">三種都計報廢成本・點看明細</p>
         </div></div>
         <div className="disposal-strip">
@@ -3122,7 +3121,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
               <button key={option.value} type="button" className={`disposal-card ${option.value}`}
                 onClick={() => openScrap(option.value)} aria-haspopup="dialog"
                 aria-label={`${option.label} ${row.qty} 份，點看報廢明細`}>
-                <span>{option.icon} {option.label}</span>
+                <span><DoodleIcon name={option.icon} size={20} /> {option.label}</span>
                 <strong>{row.qty} 份</strong>
                 <small>{pct}%・成本 {nt(row.cost)}</small>
                 <span className="disposal-track"><span style={{ width: `${pct}%` }} /></span>
@@ -3135,7 +3134,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
       <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整">
         <div className="boss-panel-head">
           <div>
-            <h4>最常剩下・進貨調整</h4>
+            <h4><DoodleIcon name="basket" size={22} /> 最常剩下・進貨調整</h4>
             <p className="muted boss-rank-note">點分類看商品明細・上架＝已賣＋剩下（含報廢／庫存）</p>
           </div>
           {leftoverAll.length > 0 && (

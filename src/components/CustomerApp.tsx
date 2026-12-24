@@ -11,7 +11,7 @@ import { CategoryBars, ConfirmModal, CustomerAuthModal, ExpiryPill, LoadErrorBan
 import { formatDistance, sortStoresByDistance } from '../lib/nearby';
 import { BackupPickupCode, PickupQrCode } from './qr';
 import {
-  BagIcon, BellIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
+  BagIcon, BellIcon, DoodleIcon, CartIcon, ClockIcon, DocIcon, GlobeIcon, HeroIllustration, HomeIcon, LeafIcon, MapPinIcon, PeopleIcon,
   ProductIllustration, ReceiptIcon, SearchIcon, StoreIcon, TicketIcon, TreeIcon, UserIcon,
 } from './illustrations';
 
@@ -396,7 +396,7 @@ export default function CustomerApp() {
       if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'merchant'
         && cancelledAt >= recent) {
         list.push({
-          id: `order-cancelled-by-merchant-${o.id}`, icon: '!',
+          id: `order-cancelled-by-merchant-${o.id}`, icon: 'alert',
           title: '商家已取消訂單',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${nt(o.total)}・${o.cancellation_reason?.trim() || '未填原因'}・${isOnlinePayment(o.payment_method) ? '退款退回原付款管道' : '現場未付款'}`,
           at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
@@ -406,7 +406,7 @@ export default function CustomerApp() {
       if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'customer'
         && isOnlinePayment(o.payment_method) && cancelledAt >= recent) {
         list.push({
-          id: `order-refund-${o.id}`, icon: '↩️',
+          id: `order-refund-${o.id}`, icon: 'refund',
           title: `退款 ${nt(o.total)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${paymentLabel(o.payment_method)}退回原付款管道`,
           at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
@@ -415,7 +415,7 @@ export default function CustomerApp() {
       if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
         const pk = orderPickupInfo(o, store, products);
         list.push({
-          id: `order-status-${o.id}-ready`, icon: '♥',
+          id: `order-status-${o.id}-ready`, icon: 'bag',
           title: '可取貨・帶 QR 到店',
           body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 1,
@@ -427,7 +427,7 @@ export default function CustomerApp() {
         const mins = minutesUntilPickupWindow(pk);
         if (mins <= settings.pickupReminderMinutes && pk.state !== 'after') {
           list.push({
-            id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '◷',
+            id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: 'clock',
             title: mins > 0 ? `取餐提醒・還有 ${mins} 分鐘` : '取餐時間到了・帶 QR 到店',
             body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
             at: pk.startAt.getTime(), priority: 0, target: 'orders', orderView: 'active', orderId: o.id,
@@ -437,7 +437,7 @@ export default function CustomerApp() {
       if (settings.notifyRewards && o.status === 'completed' && (o.points_earned ?? 0) > 0
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
-          id: `points-${o.id}`, icon: '★',
+          id: `points-${o.id}`, icon: 'star',
           title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
@@ -451,7 +451,7 @@ export default function CustomerApp() {
       const pk = orderPickupInfo(o, store, products);
       if (settings.notifyOrders && !list.some((n) => n.id.startsWith('order-status-'))) {
         list.push({
-          id: `order-status-${o.id}-ready`, icon: '♥',
+          id: `order-status-${o.id}-ready`, icon: 'bag',
           title: '昨日可取貨・已完成',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 4,
@@ -462,7 +462,7 @@ export default function CustomerApp() {
       if (settings.notifyPickup && reminderAt >= recent && reminderAt <= now
         && !list.some((n) => n.id.startsWith('pickup-'))) {
         list.push({
-          id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '◷',
+          id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: 'clock',
           title: '昨日取餐提醒・已完成',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: reminderAt, priority: 4, target: 'orders', orderView: 'past', orderId: o.id,
@@ -479,7 +479,7 @@ export default function CustomerApp() {
         if (claimedAt < recent) continue;
         const key = `task:${t.task_key}:${t.week_key}`;
         list.push({
-          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: '★',
+          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: 'star',
           title: `任務點數入帳 +${t.points} 點${balanceLabel(key)}`,
           body: `${taskNames[t.task_key] ?? '本週任務'}`,
           at: claimedAt, priority: 4, target: 'rewards',
@@ -508,7 +508,7 @@ export default function CustomerApp() {
               ? REDEEM_OPTIONS.find((opt) => opt.amount === c.amount)
               : undefined);
           list.push({
-            id: `coupon-redeemed-${c.id}`, icon: '✿',
+            id: `coupon-redeemed-${c.id}`, icon: 'ticket',
             title: redeemed
               ? `-${redeemed.points} 點・NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
               : `NT$${c.amount} 折價券入帳`,
@@ -521,7 +521,7 @@ export default function CustomerApp() {
         if (exp > now && exp - now <= 3 * 86400000) {
           const daysLeft = Math.ceil((exp - now) / 86400000);
           list.push({
-            id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: '✿',
+            id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: 'ticket',
             title: daysLeft <= 1
               ? `NT$${c.amount} 折價券今天到期`
               : `NT$${c.amount} 折價券 ${daysLeft} 天後到期`,
@@ -928,7 +928,7 @@ export default function CustomerApp() {
           <span className="topbar-pills">
             {profile && (
               <button className="points-capsule" aria-label={`可用點數 ${points} 點，看集點獎勵`}
-                onClick={goRewards}>★ {points}</button>
+                onClick={goRewards}><DoodleIcon name="star" size={16} /> {points}</button>
             )}
             {profile && (
               <button className="bell-btn"
@@ -1279,10 +1279,10 @@ export default function CustomerApp() {
                     <div className="serif" style={{ fontSize: 20 }}>{profile.name}</div>
                     <div className="muted">{profile.phone}</div>
                   </div>
-                  <span className="points-balance">★ {points} 點</span>
+                  <span className="points-balance"><DoodleIcon name="star" size={18} /> {points} 點</span>
                 </div>
                 <div className="me-rewards-row">
-                  <span>{pointsLevel(lifetimePoints).icon} {pointsLevel(lifetimePoints).name}等級</span>
+                  <span><DoodleIcon name={pointsLevel(lifetimePoints).icon} size={20} /> {pointsLevel(lifetimePoints).name}等級</span>
                   <span>累計獲得 {lifetimePoints} 點</span>
                   <span>可用折價券 {availableCoupons.length} 張</span>
                   <button className="ghost" onClick={goRewards}>集點獎勵</button>
@@ -1362,7 +1362,7 @@ export default function CustomerApp() {
                   return (
                     <button key={n.id} className={`notif-item ${unread ? 'unread' : ''}`}
                       onClick={() => openNotification(n)}>
-                      <span className="notif-icon" aria-hidden="true">{n.icon}</span>
+                      <span className="notif-icon" aria-hidden="true"><DoodleIcon name={n.icon} size={24} /></span>
                       <span className="notif-main">
                         <span className="notif-title">{n.title}</span>
                         <span className="notif-body">{n.body}</span>
@@ -2036,7 +2036,7 @@ function ImpactSections({ orders, impact, moneySaved }: {
       </section>
 
       <section className="card equiv-card" aria-label="等值換算">
-        <span className="equiv-icon" aria-hidden="true">✿</span>
+        <span className="equiv-icon" aria-hidden="true"><DoodleIcon name="tree" size={26} /></span>
         <div>
           <strong>約等於 {oneDecimal(impact.trees)} 棵樹一年的吸碳量</strong>
           <p className="muted">
@@ -2101,7 +2101,7 @@ function ImpactSections({ orders, impact, moneySaved }: {
         <div className="badge-wall">
           {badges.map((b) => (
             <div key={b.id} className={`ach-badge ${b.unlocked ? 'on' : ''}`}>
-              <span className="ach-medal" aria-hidden="true">{b.icon}</span>
+              <span className="ach-medal" aria-hidden="true"><DoodleIcon name={b.icon} size={30} /></span>
               <span className="ach-name">{b.name}</span>
               <span className="ach-cond">{b.condition}</span>
             </div>
@@ -2134,12 +2134,12 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="spread">
           <div>
             <span className="points-hero-label">可用點數（換券用）</span>
-            <div className="points-hero-num">★ {profile ? points : 0}<span className="unit"> 點</span></div>
+            <div className="points-hero-num"><DoodleIcon name="star" size={30} /> {profile ? points : 0}<span className="unit"> 點</span></div>
             <span className="points-hero-sub">
               累計獲得 {profile ? lifetimePoints : 0} 點（算等級用，換券不會扣等級）
             </span>
           </div>
-          <span className="points-level-badge">{level.icon} {level.name}</span>
+          <span className="points-level-badge"><DoodleIcon name={level.icon} size={20} /> {level.name}</span>
         </div>
         <div className="level-track points-level-track" aria-hidden="true">
           <div className="level-fill points-fill" style={{ width: `${level.progressPct}%` }} />
@@ -2152,7 +2152,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="level-nodes" aria-label="等級階梯">
           {POINTS_LEVELS.map((l, i) => (
             <span key={l.name} className={`level-node ${i <= level.index ? 'on' : ''}`}>
-              <span className="level-node-icon">{l.icon}</span>
+              <span className="level-node-icon"><DoodleIcon name={l.icon} size={24} /></span>
               <span>{l.name}</span>
               <span className="level-node-at">{l.at} 點</span>
             </span>
@@ -2247,7 +2247,7 @@ function WeeklyTasksSection({ profile, tasks, rewardsReady, claimBusy, onLogin, 
       <div className="task-list">
         {activeTasks.map((t) => (
           <div key={t.key} className="task-row">
-            <span className="task-icon" aria-hidden="true">{t.icon}</span>
+            <span className="task-icon" aria-hidden="true"><DoodleIcon name={t.icon} size={26} /></span>
             <div className="task-main">
               <div className="spread">
                 <strong>{t.name}</strong>

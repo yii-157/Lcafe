@@ -3303,3 +3303,11 @@ input,select,textarea{font-size:16px}
 .pending-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
 .pending-data-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(min-width:640px){.pending-data-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* 後台可愛化：暖色虛線邊、微傾斜小卡、手繪感 */
+.admin-main .card { border: 1.5px dashed rgba(201,111,74,.45); box-shadow: 3px 4px 0 rgba(201,111,74,.12); }
+.admin-main .kpi:nth-child(odd) { transform: rotate(-.6deg); }
+.admin-main .kpi:nth-child(even) { transform: rotate(.6deg); }
+.admin-title { text-decoration: underline wavy rgba(201,111,74,.55) 2px; text-underline-offset: 6px; }
+.current-store-bar { border: 1.5px dashed rgba(91,122,78,.5) !important; }
+.admin-nav button.on { transform: rotate(-1deg); }
