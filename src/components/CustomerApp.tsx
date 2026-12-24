@@ -396,7 +396,7 @@ export default function CustomerApp() {
       if (settings.notifyOrders && o.status === 'cancelled' && o.cancelled_by === 'merchant'
         && cancelledAt >= recent) {
         list.push({
-          id: `order-cancelled-by-merchant-${o.id}`, icon: '⚠️',
+          id: `order-cancelled-by-merchant-${o.id}`, icon: '!',
           title: '商家已取消訂單',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}・${nt(o.total)}・${o.cancellation_reason?.trim() || '未填原因'}・${isOnlinePayment(o.payment_method) ? '退款退回原付款管道' : '現場未付款'}`,
           at: cancelledAt, priority: 0, target: 'orders', orderView: 'past', orderId: o.id,
@@ -415,7 +415,7 @@ export default function CustomerApp() {
       if (settings.notifyOrders && effectiveStatus(o.status) === 'ready') {
         const pk = orderPickupInfo(o, store, products);
         list.push({
-          id: `order-status-${o.id}-ready`, icon: '🛍️',
+          id: `order-status-${o.id}-ready`, icon: '♥',
           title: '可取貨・帶 QR 到店',
           body: `${storeShortName(store?.name) || '門市'}・${pk.shortLabel}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 1,
@@ -427,7 +427,7 @@ export default function CustomerApp() {
         const mins = minutesUntilPickupWindow(pk);
         if (mins <= settings.pickupReminderMinutes && pk.state !== 'after') {
           list.push({
-            id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
+            id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '◷',
             title: mins > 0 ? `取餐提醒・還有 ${mins} 分鐘` : '取餐時間到了・帶 QR 到店',
             body: `${pk.shortLabel}・${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
             at: pk.startAt.getTime(), priority: 0, target: 'orders', orderView: 'active', orderId: o.id,
@@ -437,7 +437,7 @@ export default function CustomerApp() {
       if (settings.notifyRewards && o.status === 'completed' && (o.points_earned ?? 0) > 0
         && new Date(o.completed_at ?? o.created_at).getTime() >= recent) {
         list.push({
-          id: `points-${o.id}`, icon: '⭐',
+          id: `points-${o.id}`, icon: '★',
           title: `點數入帳 +${o.points_earned} 點${balanceLabel(`order:${o.id}`)}`,
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.completed_at ?? o.created_at).getTime(), priority: 4, target: 'rewards',
@@ -451,7 +451,7 @@ export default function CustomerApp() {
       const pk = orderPickupInfo(o, store, products);
       if (settings.notifyOrders && !list.some((n) => n.id.startsWith('order-status-'))) {
         list.push({
-          id: `order-status-${o.id}-ready`, icon: '🛍️',
+          id: `order-status-${o.id}-ready`, icon: '♥',
           title: '昨日可取貨・已完成',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: new Date(o.created_at).getTime(), priority: 4,
@@ -462,7 +462,7 @@ export default function CustomerApp() {
       if (settings.notifyPickup && reminderAt >= recent && reminderAt <= now
         && !list.some((n) => n.id.startsWith('pickup-'))) {
         list.push({
-          id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '⏰',
+          id: `pickup-${o.id}-${pk.startAt.toISOString()}`, icon: '◷',
           title: '昨日取餐提醒・已完成',
           body: `${storeShortName(store?.name) || '門市'}・${itemsLabel}`,
           at: reminderAt, priority: 4, target: 'orders', orderView: 'past', orderId: o.id,
@@ -479,7 +479,7 @@ export default function CustomerApp() {
         if (claimedAt < recent) continue;
         const key = `task:${t.task_key}:${t.week_key}`;
         list.push({
-          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: '⭐',
+          id: `task-claimed-${t.task_key}-${t.week_key}`, icon: '★',
           title: `任務點數入帳 +${t.points} 點${balanceLabel(key)}`,
           body: `${taskNames[t.task_key] ?? '本週任務'}`,
           at: claimedAt, priority: 4, target: 'rewards',
@@ -508,7 +508,7 @@ export default function CustomerApp() {
               ? REDEEM_OPTIONS.find((opt) => opt.amount === c.amount)
               : undefined);
           list.push({
-            id: `coupon-redeemed-${c.id}`, icon: '🎟️',
+            id: `coupon-redeemed-${c.id}`, icon: '✿',
             title: redeemed
               ? `-${redeemed.points} 點・NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
               : `NT$${c.amount} 折價券入帳`,
@@ -521,7 +521,7 @@ export default function CustomerApp() {
         if (exp > now && exp - now <= 3 * 86400000) {
           const daysLeft = Math.ceil((exp - now) / 86400000);
           list.push({
-            id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: '🎟️',
+            id: `coupon-expiry-${c.id}-${c.expires_at}`, icon: '✿',
             title: daysLeft <= 1
               ? `NT$${c.amount} 折價券今天到期`
               : `NT$${c.amount} 折價券 ${daysLeft} 天後到期`,
@@ -928,7 +928,7 @@ export default function CustomerApp() {
           <span className="topbar-pills">
             {profile && (
               <button className="points-capsule" aria-label={`可用點數 ${points} 點，看集點獎勵`}
-                onClick={goRewards}>⭐ {points}</button>
+                onClick={goRewards}>★ {points}</button>
             )}
             {profile && (
               <button className="bell-btn"
@@ -954,6 +954,7 @@ export default function CustomerApp() {
               <div>
                 <h1>今天的好食物，別讓它被丟掉。</h1>
                 <p>各店打烊前 5 小時到前 1 小時，自選取餐時間。</p>
+                <p>提醒：這裡都是今日剩食，只賣今天、不能預約明日。</p>
                 <div className="hero-stats">
                   <span>{taipeiDateLabel()}</span>
                   {!profile && <button className="hero-login" onClick={() => setShowAuth(true)}>登入下單</button>}
@@ -1278,7 +1279,7 @@ export default function CustomerApp() {
                     <div className="serif" style={{ fontSize: 20 }}>{profile.name}</div>
                     <div className="muted">{profile.phone}</div>
                   </div>
-                  <span className="points-balance">⭐ {points} 點</span>
+                  <span className="points-balance">★ {points} 點</span>
                 </div>
                 <div className="me-rewards-row">
                   <span>{pointsLevel(lifetimePoints).icon} {pointsLevel(lifetimePoints).name}等級</span>
@@ -1400,7 +1401,7 @@ export default function CustomerApp() {
             {checkoutError && <div className="alert-banner" role="alert" style={{ marginTop: 12 }}>{checkoutError}</div>}
             {stockConflict && (
               <div className="stock-conflict" role="alert">
-                <strong>⚠ {stockConflict.title}</strong>
+                <strong>{stockConflict.title}</strong>
                 <span>{stockConflict.detail}</span>
                 <div className="stock-conflict-actions">
                   <button type="button" onClick={browseSameStore}>看同門市其他商品</button>
@@ -2035,7 +2036,7 @@ function ImpactSections({ orders, impact, moneySaved }: {
       </section>
 
       <section className="card equiv-card" aria-label="等值換算">
-        <span className="equiv-icon" aria-hidden="true">🌳</span>
+        <span className="equiv-icon" aria-hidden="true">✿</span>
         <div>
           <strong>約等於 {oneDecimal(impact.trees)} 棵樹一年的吸碳量</strong>
           <p className="muted">
@@ -2133,7 +2134,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="spread">
           <div>
             <span className="points-hero-label">可用點數（換券用）</span>
-            <div className="points-hero-num">⭐ {profile ? points : 0}<span className="unit"> 點</span></div>
+            <div className="points-hero-num">★ {profile ? points : 0}<span className="unit"> 點</span></div>
             <span className="points-hero-sub">
               累計獲得 {profile ? lifetimePoints : 0} 點（算等級用，換券不會扣等級）
             </span>
@@ -2237,7 +2238,7 @@ function WeeklyTasksSection({ profile, tasks, rewardsReady, claimBusy, onLogin, 
   return (
     <section className="card weekly-tasks-card" aria-label="本週任務">
       <div className="spread">
-        <h3 className="report-sec weekly-tasks-title">🎯 本週任務</h3>
+        <h3 className="report-sec weekly-tasks-title">本週任務</h3>
         <span className="muted">每週一更新</span>
       </div>
       {!profile && (

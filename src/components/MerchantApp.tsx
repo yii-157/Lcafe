@@ -497,27 +497,27 @@ export default function MerchantApp() {
                     {!bellHasAny ? <p className="muted merchant-bell-empty">目前沒有通知</p> : (<>
                       {bellOverdue.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'all' })); setTab('orders'); }}>
-                          <span>⌛ 訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
+                          <span>訂單逾時未取 {bellOverdue.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellPending.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'pending' })); setTab('orders'); data.clearNewOrderAlert(); }}>
-                          <span>🧾 新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
+                          <span>新訂單待確認 {bellPending.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellCustomerCancelled.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setOrderJump((j) => ({ seq: j.seq + 1, status: 'cancelled' })); setTab('orders'); }}>
-                          <span>↩️ 客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
+                          <span>客人取消 {bellCustomerCancelled.length} 筆</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellSoon.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setSellingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span>⏰ 快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                          <span>快到期未售出 {bellSoon.length} 項・{bellSoon.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellDelisted.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setPendingJumpSeq((n) => n + 1); setTab('products'); }}>
-                          <span>🗑 已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
+                          <span>已下架待處理・報廢 {bellDelisted.length} 項・{bellDelisted.reduce((n, x) => n + x.stock, 0)} 份</span><span aria-hidden="true">›</span>
                         </button>)}
                       {bellScrapDone.length > 0 && (
                         <button type="button" className="merchant-bell-item" onClick={() => { setBellOpen(false); setTab('reports'); }}>
-                          <span>✓ 今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
+                          <span>今日報廢 {bellScrapDoneQty} 份・成本 {nt(bellScrapDoneCost)}</span><span aria-hidden="true">›</span>
                         </button>)}
                     </>)}
                   </section>
@@ -679,7 +679,7 @@ function UnavailableBanner({ items, storeById, onOpenPending }: {
     <button type="button" className="alert-banner unavailable-banner unavailable-jump" role="alert"
       onClick={onOpenPending} aria-label={`前往商品管理待處理，共 ${items.length} 項`}>
       <span className="unavailable-summary">
-        <strong>⚠ {items.length} 項消費者買不到</strong>
+        <strong>{items.length} 項消費者買不到</strong>
         <span className="unavailable-reasons">
           {[...reasonCounts].map(([reason, count]) => `${reason} ${count}`).join('・')}
           {`・共 ${portions} 份・成本 ${nt(cost)}`}
@@ -902,7 +902,7 @@ function PickupQrPanel({ orders, stores, products, refresh, currentStoreId }: {
     <section className="card pickup-panel" aria-label="掃 QR 取貨">
       <h3 className="pickup-panel-title">掃 QR 取貨</h3>
       {!scanning ? (
-        <button className="pickup-scan-btn" onClick={startCamera}>📷 開相機掃客人的 QR</button>
+        <button className="pickup-scan-btn" onClick={startCamera}>開相機掃客人的 QR</button>
       ) : (
         <div className="qr-scanner">
           <video ref={videoRef} playsInline muted aria-label="相機掃描畫面" />
@@ -1905,7 +1905,7 @@ function ProductsTab({ products, stores, storeById, refresh, setNotice, currentS
                 if (clearance >= p.rescue_price) clearance = Math.max(1, p.rescue_price - 5);
                 return (
                   <div className="clearance-actions">
-                    <span>⏰ 快到期・剩 {exp.minutesLeft} 分</span>
+                    <span>快到期・剩 {exp.minutesLeft} 分</span>
                     <button type="button" className="clearance-btn"
                       onClick={() => patchProduct(p, { rescue_price: clearance },
                         `「${p.name}」已降價為 ${nt(clearance)}`)}>一鍵降價 {nt(clearance)}</button>
@@ -2574,7 +2574,7 @@ const StoreRankingModal = memo(function StoreRankingModal({ rows, periodLabel, o
       <div className="modal report-list-modal" role="dialog" aria-modal="true" aria-label="分店惜食排行全部"
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>🏆 {periodLabel}分店惜食排行</h2>
+        <h2>{periodLabel}分店惜食排行</h2>
         <p className="muted">全部分店比較・全部 {rows.length} 家・有數據 {withData} 家優先依救回率排・剩下越少越前面</p>
         <div className="report-list-tools">
           <input placeholder="搜尋分店、縣市或地址…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋分店" />
@@ -2642,7 +2642,7 @@ const LeftoverModal = memo(function LeftoverModal({ rows, storeLabel, periodLabe
       <div className="modal report-list-modal" role="dialog" aria-modal="true" aria-label="最常剩下全部品項"
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>📦 最常剩下・進貨調整</h2>
+        <h2>最常剩下・進貨調整</h2>
         <p className="muted">{periodLabel}・{storeLabel}・上架＝已賣＋剩下・還有剩餘的 {rows.length} 項商品{storeLabel === '全部分店' ? '・同品名已跨店合併' : ''}</p>
         <div className="report-list-tools">
           <input placeholder="搜尋品項、分類或分店…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋品項" />
@@ -2790,7 +2790,7 @@ const ScrapModal = memo(function ScrapModal({ rows, storeLabel, periodLabel = '�
       <div className="modal report-list-modal scrap-detail-modal" role="dialog" aria-modal="true"
         aria-label={`${periodLabel}報廢明細`} onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>🗑 {periodLabel}報廢明細</h2>
+        <h2>{periodLabel}報廢明細</h2>
         <p className="muted">{!fixedStoreName && storeId !== 'all'
           ? storeOptions.find(([id]) => id === storeId)?.[1] ?? storeLabel
           : storeLabel}・篩選後 {filtered.length} 筆・{totalQty} 份・成本 {nt(totalCost)}</p>
@@ -2926,7 +2926,7 @@ const ScrapRankingModal = memo(function ScrapRankingModal({ rows, periodLabel, o
       <div className="modal report-list-modal" role="dialog" aria-modal="true" aria-label="分店報廢率排行全部"
         onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>🚨 {periodLabel}分店報廢率排行</h2>
+        <h2>! {periodLabel}分店報廢率排行</h2>
         <p className="muted">全部分店比較・全部 {rows.length} 家・有數據 {withData} 家・報廢率最高排最前要檢討・點門市看報廢明細</p>
         <div className="report-list-tools single">
           <input placeholder="搜尋分店、縣市或地址…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜尋分店" />
@@ -2941,7 +2941,7 @@ const ScrapRankingModal = memo(function ScrapRankingModal({ rows, periodLabel, o
                 <span className={`boss-rank-no${isTop ? ' danger' : ''}`}>{row.hasData ? rank : '—'}</span>
                 <span className="boss-rank-main">
                   <span className="boss-rank-label">
-                    <strong>{row.name}{isTop && <span className="scrap-warn">🚨 最高・要檢討</span>}</strong>
+                    <strong>{row.name}{isTop && <span className="scrap-warn">! 最高・要檢討</span>}</strong>
                     <span className={row.scrap > 0 ? 'scrap-rate' : undefined}>{row.hasData ? `報廢率 ${oneDecimal(row.scrapRate)}%・報廢 ${row.scrap} 份` : '尚無惜食數據'}</span>
                   </span>
                   <span className="boss-rank-track scrap"><span style={{ width: `${row.hasData ? Math.min(100, (row.scrapRate / maxRate) * 100) : 0}%` }} /></span>
@@ -3062,25 +3062,25 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
       <div className="boss-kpis core-kpis">
         <button type="button" className="boss-kpi main clickable" onClick={() => setOpenList('stores')}
           aria-haspopup="dialog" aria-label={`${periodLabel}救回率 ${oneDecimal(rescueRate)}%，點看分店惜食排行`}>
-          <span>🎯 救回率</span><strong>{oneDecimal(rescueRate)}%</strong>
+          <span>救回率</span><strong>{oneDecimal(rescueRate)}%</strong>
           <small>{scope === 'current' ? '目前門市' : '全部分店'}・越高越好・點看排行 ›</small>
         </button>
         <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrapRank')}
           aria-haspopup="dialog" aria-label={`${periodLabel}報廢率 ${oneDecimal(scrapRate)}%，點看分店報廢率排行`}>
-          <span>📉 報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
+          <span>報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
         </button>
       </div>
 
       <section className="boss-panel sustain-panel" aria-label={`${periodLabel}永續成果`}>
         <div className="boss-panel-head"><div>
-          <h4>🌱 {periodLabel}永續成果</h4>
+          <h4>{periodLabel}永續成果</h4>
           <p className="muted boss-rank-note">估算值</p>
         </div></div>
         <div className="boss-kpis sustain-kpis">
-          <div className="boss-kpi"><span>♻️ 減少浪費</span><strong>{oneDecimal(periodMetrics.impact.foodKg)} <small>kg</small></strong></div>
-          <div className="boss-kpi"><span>🌍 減碳</span><strong>{oneDecimal(periodMetrics.impact.co2Kg)} <small>kg CO₂e</small></strong></div>
-          <div className="boss-kpi"><span>🌳 等值樹木</span><strong>{oneDecimal(trees)} <small>棵</small></strong></div>
-          <div className="boss-kpi"><span>🗑 真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
+          <div className="boss-kpi"><span>減少浪費</span><strong>{oneDecimal(periodMetrics.impact.foodKg)} <small>kg</small></strong></div>
+          <div className="boss-kpi"><span>減碳</span><strong>{oneDecimal(periodMetrics.impact.co2Kg)} <small>kg CO₂e</small></strong></div>
+          <div className="boss-kpi"><span>等值樹木</span><strong>{oneDecimal(trees)} <small>棵</small></strong></div>
+          <div className="boss-kpi"><span>真正浪費</span><strong>{oneDecimal(periodMetrics.wasteKg)} <small>kg</small></strong><small>報廢 {periodMetrics.scrap} 份</small></div>
         </div>
         <div className="sdg-strip" aria-label="SDG 對應成果">
           <span><strong>SDG 2 零飢餓</strong>救回 {periodMetrics.impact.portions} 份</span>
@@ -3095,7 +3095,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
 
       <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
         <div className="boss-panel-head"><div>
-          <h4>💰 {periodLabel}營運・收入</h4>
+          <h4>{periodLabel}營運・收入</h4>
                   </div></div>
         <div className="boss-kpis ops-kpis restored-ops">
           <div className="boss-kpi"><span>訂單</span><strong>{ops.orders} <small>筆</small></strong><small>未取消</small></div>
@@ -3111,7 +3111,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
 
       <section className="boss-panel disposal-panel" aria-label={`${periodLabel}報廢處理方式`}>
         <div className="boss-panel-head"><div>
-          <h4>🗑 {periodLabel}報廢處理</h4>
+          <h4>{periodLabel}報廢處理</h4>
           <p className="muted boss-rank-note">三種都計報廢成本・點看明細</p>
         </div></div>
         <div className="disposal-strip">
@@ -3135,7 +3135,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
       <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整">
         <div className="boss-panel-head">
           <div>
-            <h4>📦 最常剩下・進貨調整</h4>
+            <h4>最常剩下・進貨調整</h4>
             <p className="muted boss-rank-note">點分類看商品明細・上架＝已賣＋剩下（含報廢／庫存）</p>
           </div>
           {leftoverAll.length > 0 && (
@@ -3319,7 +3319,7 @@ const StickyStoresModal = memo(function StickyStoresModal({ rows, onClose }: {
       <div className="modal report-list-modal" role="dialog" aria-modal="true"
         aria-label="哪家店客人最黏全部排名" onClick={(e) => e.stopPropagation()}>
         <button className="close-x" aria-label="關閉" onClick={onClose}>✕</button>
-        <h2>🏪 哪家店客人最黏</h2>
+        <h2>哪家店客人最黏</h2>
         <p className="muted">全部 {rows.length} 家有數據分店・依同店回購率排・至少 3 位客人才排行</p>
         <div className="report-list-tools">
           <input placeholder="搜尋分店、縣市或地址…" value={query}
@@ -3533,7 +3533,7 @@ function ConsumersTab({ orders, products, stores, currentStoreId, currentStoreNa
 
       <section className="card consumer-retention" aria-label="回購與新客熟客">
         <div className="consumer-section-head">
-          <h3>🔁 客人回來了嗎</h3>
+          <h3>客人回來了嗎</h3>
           <span className="badge">回購累計・新客熟客近 30 日</span>
         </div>
         <div className="consumer-retention-main">
@@ -3565,7 +3565,7 @@ function ConsumersTab({ orders, products, stores, currentStoreId, currentStoreNa
       <div className="consumer-insight-grid">
         <section className="card consumer-insight-card" aria-label="分店客人黏著排行">
           <div className="consumer-section-head">
-            <h3>🏪 哪家店客人最黏</h3>
+            <h3>哪家店客人最黏</h3>
             {insight.stickyStoresAll.length > 0 ? (
               <button type="button" className="ghost consumer-view-all"
                 onClick={() => setStickyModalOpen(true)}>
@@ -3601,7 +3601,7 @@ function ConsumersTab({ orders, products, stores, currentStoreId, currentStoreNa
 
         <section className="card consumer-insight-card" aria-label="快流失提醒">
           <div className="consumer-section-head">
-            <h3>⏰ 快流失提醒</h3>
+            <h3>快流失提醒</h3>
             <span className={`badge ${insight.churnRisk.length ? 'warn' : ''}`}>
               {insight.churnRisk.length} 人
             </span>

@@ -30,19 +30,23 @@ export const ProductIllustration = memo(function ProductIllustration({ category,
   );
 });
 
-/** 頁首小圖（麵包糕點分類照片） */
+/** 頁首可愛手繪插圖：微笑可頌＋葉子＋星星，歪歪的手繪線條增加人味 */
 export function HeroIllustration() {
   return (
-    <img
-      className="category-img"
-      src={CATEGORY_IMAGE['麵包糕點']}
-      alt="烘焙惜食餐點"
-      loading="eager"
-      fetchPriority="high"
-      width={1200}
-      height={800}
-      decoding="async"
-    />
+    <svg viewBox="0 0 160 110" role="img" aria-label="微笑可頌手繪插圖" className="hero-doodle">
+      <path d="M28 72 Q18 52 38 42 Q44 28 62 34 Q76 22 90 34 Q110 28 116 44 Q134 52 126 72 Q118 88 96 84 L58 84 Q36 88 28 72Z" fill="#e8a15c" stroke="#3d2716" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M52 40 Q48 58 54 78 M78 34 Q74 56 78 82 M102 40 Q106 58 100 78" fill="none" stroke="#b96a32" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="68" cy="60" r="3.2" fill="#3d2716" />
+      <circle cx="90" cy="60" r="3.2" fill="#3d2716" />
+      <path d="M72 68 Q79 74 86 68" fill="none" stroke="#3d2716" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="58" cy="68" r="5" fill="#f2b8a0" opacity=".8" />
+      <circle cx="100" cy="68" r="5" fill="#f2b8a0" opacity=".8" />
+      <path d="M126 26 Q138 14 148 18 Q146 32 132 34 Q124 32 126 26Z" fill="#8fae7d" stroke="#3d2716" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M128 32 Q138 24 146 20" fill="none" stroke="#3d2716" strokeWidth="2" strokeLinecap="round" />
+      <path d="M18 26 l2.5 6 6 2.5 -6 2.5 -2.5 6 -2.5 -6 -6 -2.5 6 -2.5Z" fill="#f4c95d" stroke="#3d2716" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M138 62 q4 -6 8 0 q-4 6 -8 0Z" fill="#f4c95d" stroke="#3d2716" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M24 92 q10 -5 20 0 q10 5 20 0 q10 -5 20 0 q10 5 20 0 q10 -5 20 0" fill="none" stroke="#fff8ec" strokeWidth="3" strokeLinecap="round" opacity=".85" />
+    </svg>
   );
 }
 

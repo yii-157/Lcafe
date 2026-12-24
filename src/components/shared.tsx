@@ -150,7 +150,7 @@ export function NearbyButton({ status, onLocate, compact = false }: {
   return (
     <button type="button" className={`nearby-btn ${status === 'ready' ? 'on' : ''} ${compact ? 'compact' : ''}`}
       onClick={onLocate} disabled={status === 'locating'} aria-label="用目前位置找附近門市">
-      📍 {label}
+      ● {label}
     </button>
   );
 }

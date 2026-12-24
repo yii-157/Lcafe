@@ -702,14 +702,14 @@ export interface Achievement { id: string; name: string; condition: string; unlo
 export function achievements(portions: number, longestStreak: number): Achievement[] {
   const tiers = [1, 5, 10, 25, 50, 100];
   const names = ['第一口', '小小守護', '惜食好手', '食物救援隊', '惜食達人', '百份英雄'];
-  const icons = ['🥐', '🌱', '🍞', '🧺', '🏅', '👑'];
+  const icons = ['✿', '✿', '●', '♥', '★', '★'];
   return [
     ...tiers.map((t, i) => ({
       id: `portions-${t}`, name: names[i], condition: `累計 ${t} 份`,
       unlocked: portions >= t, icon: icons[i],
     })),
-    { id: 'streak-3', name: '三日不間斷', condition: '連續 3 天', unlocked: longestStreak >= 3, icon: '🔥' },
-    { id: 'streak-7', name: '一週習慣', condition: '連續 7 天', unlocked: longestStreak >= 7, icon: '🌈' },
+    { id: 'streak-3', name: '三日不間斷', condition: '連續 3 天', unlocked: longestStreak >= 3, icon: '★' },
+    { id: 'streak-7', name: '一週習慣', condition: '連續 7 天', unlocked: longestStreak >= 7, icon: '✿' },
   ];
 }
 
@@ -754,10 +754,10 @@ export function weeklyTasks(orders: Order[], claims: TaskClaim[]): WeeklyTask[] 
   }
   const claimedKeys = new Set(claims.filter((c) => c.week_key === week).map((c) => c.task_key));
   const defs = [
-    { key: 'first_order', name: '本週第一單', desc: '完成 1 筆訂單', target: 1, progress: Math.min(1, done.length), reward: 30, icon: '🧾' },
-    { key: 'portions_10', name: '拯救十份', desc: '本週累計 10 份', target: 10, progress: Math.min(10, portions), reward: 50, icon: '🧺' },
-    { key: 'streak_3', name: '連續三天', desc: '連續 3 天完成取貨', target: 3, progress: Math.min(3, streak), reward: 80, icon: '🔥' },
-    { key: 'stores_2', name: '探索門市', desc: '在 2 家門市完成取貨', target: 2, progress: Math.min(2, stores), reward: 40, icon: '📍' },
+    { key: 'first_order', name: '本週第一單', desc: '完成 1 筆訂單', target: 1, progress: Math.min(1, done.length), reward: 30, icon: '✎' },
+    { key: 'portions_10', name: '拯救十份', desc: '本週累計 10 份', target: 10, progress: Math.min(10, portions), reward: 50, icon: '♥' },
+    { key: 'streak_3', name: '連續三天', desc: '連續 3 天完成取貨', target: 3, progress: Math.min(3, streak), reward: 80, icon: '★' },
+    { key: 'stores_2', name: '探索門市', desc: '在 2 家門市完成取貨', target: 2, progress: Math.min(2, stores), reward: 40, icon: '●' },
   ];
   return defs.map((d) => ({ ...d, claimed: claimedKeys.has(d.key), done: d.progress >= d.target }));
 }
