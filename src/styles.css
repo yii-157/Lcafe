@@ -3500,3 +3500,11 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .wallet-coupon::before,.wallet-coupon::after{content:'';position:absolute;width:22px;height:22px;border-radius:50%;background:var(--surface);top:50%;transform:translateY(-50%)}
 .wallet-coupon::before{left:-12px}.wallet-coupon::after{right:-12px}
 .wallet-amount{color:#c96f4a!important}
+
+.heat-cell{height:52px!important;aspect-ratio:auto!important}
+.month-reward{margin-top:12px;background:#fff6df;border:2px dashed #d9a441;border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:4px}
+.month-reward-bar{height:10px;background:#f0e2c4;border-radius:999px;overflow:hidden}
+.month-reward-bar span{display:block;height:100%;background:#7fae5f;border-radius:999px}
+
+.heat-cell.stamped{background:#ffe9b8!important;border:3px dashed #c96f4a!important;box-shadow:inset 0 0 0 2px #fff6df}
+.heat-cell.stamped .heat-day{color:#8a4b1f;font-weight:900}

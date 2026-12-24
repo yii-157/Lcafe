@@ -2101,11 +2101,16 @@ function ImpactSections({ orders, impact, moneySaved }: {
                 
                 title={`${c.date}：拯救 ${c.portions} 份`}>
                 <span className="heat-day">{c.day}</span>
-                {c.portions > 0 && <span className="heat-stamp"><DoodleIcon name="croissant" size={20} /><span className="heat-portions">{c.portions}份</span></span>}
+                {c.portions > 0 && <span className="heat-stamp"><DoodleIcon name="croissant" size={20} /></span>}
               </span>
             ))}
         </div>
         <p className="muted" style={{ marginTop: 8 }}>有蓋章的日子，就是你來惜食的日子。</p>
+        <div className="month-reward">
+          <strong>本月買滿 10 份，送 NT$ 30 折價券</strong>
+          <span className="muted">目前 {heat.monthPortions} / 10 份{heat.monthPortions >= 10 ? '，已達成，折價券會自動發放' : `，還差 ${10 - heat.monthPortions} 份`}</span>
+          <span className="month-reward-bar"><span style={{ width: `${Math.min(100, heat.monthPortions * 10)}%` }} /></span>
+        </div>
       </section>
 
       <section className="card" style={{ marginTop: 14 }} aria-label="成就徽章">
@@ -2237,6 +2242,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
           <li>完成取貨：每 1 份得 {POINTS_PER_PORTION} 點，店家掃 QR 完成取貨後自動入帳。</li>
           <li>本週任務：達成後按「領取」入帳，每週一重置、同一任務每週限領一次。</li>
           <li>可用點數換券會扣點；累計獲得點數只算等級，不會因換券減少。</li>
+          <li>月曆獎勵：一個月內完成取貨滿 10 份，自動送 NT$ 30 折價券一張，每月限領一次。</li>
           <li>折價券效期 30 天，每筆訂單限用一張，折抵不超過訂單金額；取消訂單會退回券。</li>
         </ul>
       </section>
