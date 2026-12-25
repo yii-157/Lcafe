@@ -213,8 +213,8 @@ export function UserIcon({ size = 20 }: { size?: number }) {
 export function BellIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" {...line} />
-      <path d="M10 21a2.2 2.2 0 0 0 4 0" {...line} />
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" fill="#f2a93b" stroke="#5a3a14" strokeWidth="2" strokeLinejoin="round" />
+      <path d="M10 21a2.2 2.2 0 0 0 4 0" fill="none" stroke="#5a3a14" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }

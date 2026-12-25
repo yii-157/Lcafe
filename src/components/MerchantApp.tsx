@@ -528,7 +528,7 @@ export default function MerchantApp() {
             <div className="merchant-bell-wrap">
               <button type="button" className="merchant-bell" aria-label={`門市通知${bellCount ? `，${bellCount} 則` : ''}`} aria-expanded={bellOpen}
                 onClick={() => setBellOpen((v) => !v)}>
-                <DoodleIcon name="bell" size={26} />
+                <BellIcon size={24} />
                 {bellCount > 0 && <span className="merchant-bell-badge">{bellCount > 9 ? '9+' : bellCount}</span>}
               </button>
               {bellOpen && (
