@@ -3540,3 +3540,7 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 
 .merchant-bell{padding:0!important}
 .merchant-bell svg{display:block!important;width:24px!important;height:24px!important;opacity:1!important;visibility:visible!important}
+@media (max-width:767px){
+.admin-nav{display:grid!important;grid-template-columns:repeat(4,1fr)!important;width:100%}
+.admin-nav button{width:100%;min-width:0}
+}
