@@ -960,7 +960,7 @@ export default function CustomerApp() {
               <button className="bell-btn"
                 aria-label={unreadCount > 0 ? `通知中心，${unreadCount} 則未讀` : '通知中心'}
                 onClick={() => setShowNotifications(true)}>
-                <BellIcon size={20} />
+                <BellIcon size={24} />
                 {unreadCount > 0 && (
                   <span className="bell-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
                 )}

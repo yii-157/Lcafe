@@ -3537,3 +3537,6 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .wallet-coupon{box-shadow:inset 0 0 0 4px #fdf0d5,inset 0 0 0 6px #d98a7a!important}
 .wallet-coupon{background:linear-gradient(to right,#fdf0d5 0,#fdf0d5 calc(100% - 64px),#f2a0a0 calc(100% - 64px),#f2a0a0 100%)!important}
 .wallet-coupon::after{right:52px!important;background:transparent!important;border:none!important;border-left:2.5px dashed #8a5a3b!important;width:0!important;height:70%!important;border-radius:0!important;top:15%!important}
+
+.merchant-bell{padding:0!important}
+.merchant-bell svg{display:block!important;width:24px!important;height:24px!important;opacity:1!important;visibility:visible!important}
