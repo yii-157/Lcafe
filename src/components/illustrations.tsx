@@ -247,7 +247,7 @@ const DOODLES: Record<string, { color: string; body: JSX.Element }> = {
   sapling: { color: '#5b7a4e', body: <><path fill="#a8d98a" d="M12 21 L12 12" /><path d="M12 13 Q6 13 5.5 7 Q11 6.5 12 11 Q13 5 18.5 6 Q18 12.5 12 13Z" /></> },
   tree: { color: '#5b7a4e', body: <><path fill="#8fce6e" d="M12 21 L12 14 M12 14 Q5 13 6 7 Q7 3 12 3.5 Q17 3 18 7 Q19 13 12 14Z" /></> },
   bigtree: { color: '#4a6b3e', body: <><path fill="#6fbf5e" d="M12 21 L12 15 M12 15 Q4 14 5.5 8 Q4 4 8.5 3.5 Q10 1.5 12 2 Q14 1.5 15.5 3.5 Q20 4 18.5 8 Q20 14 12 15Z" /></> },
-  bell: { color: '#8a5a1f', body: <><path fill="#f7d774" d="M6 16 L6 11 Q6 5 12 5 Q18 5 18 11 L18 16 L20 19 L4 19Z" /><path d="M10 21 Q12 22.5 14 21" /></> },
+  bell: { color: '#5a3a14', body: <><path fill="#f2a93b" d="M6 16 L6 11 Q6 5 12 5 Q18 5 18 11 L18 16 L20 19 L4 19Z" /><path d="M10 21 Q12 22.5 14 21" /></> },
   bag: { color: '#a8542f', body: <><path d="M5 8 L19 8 L18 20 Q12 21.5 6 20Z" fill="#f2b879" /><path d="M9 11 Q9 5 12 5 Q15 5 15 11" fill="none" /><circle cx="10" cy="14" r="1" fill="#3d2716" stroke="none" /><circle cx="14" cy="14" r="1" fill="#3d2716" stroke="none" /><path d="M10.5 16.5 Q12 18 13.5 16.5" stroke="#3d2716" /><circle cx="8" cy="16" r="1.4" fill="#f2a0a0" stroke="none" /><circle cx="16" cy="16" r="1.4" fill="#f2a0a0" stroke="none" /></> },
   clock: { color: '#8a7460', body: <><circle fill="#fff1cf" cx="12" cy="12" r="8.5" /><path d="M12 7.5 L12 12 L15.5 14" /></> },
   star: { color: '#b7791f', body: <path fill="#f7d774" d="M12 3.5 L14.2 9 L20 9.5 L15.6 13.2 L17 19 L12 15.8 L7 19 L8.4 13.2 L4 9.5 L9.8 9Z" /> },
