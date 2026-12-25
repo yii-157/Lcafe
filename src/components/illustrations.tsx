@@ -213,14 +213,14 @@ export function UserIcon({ size = 20 }: { size?: number }) {
 export function BellIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: 'block', width: size, height: size, flex: '0 0 auto' }}>
-      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" fill="#f2a93b" stroke="#5a3a14" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M10 21a2.2 2.2 0 0 0 4 0" fill="none" stroke="#5a3a14" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="9.8" cy="11" r="1" fill="#3d2716" />
-      <circle cx="14.2" cy="11" r="1" fill="#3d2716" />
-      <path d="M10.5 13.5 Q12 15 13.5 13.5" fill="none" stroke="#3d2716" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="7.8" cy="13.2" r="1.5" fill="#f2a0a0" opacity=".85" />
-      <circle cx="16.2" cy="13.2" r="1.5" fill="#f2a0a0" opacity=".85" />
-      <path d="M15.5 4.5 Q18 1.5 20.8 2.8 Q20.2 6.2 17 6.6 Q15.2 6.4 15.5 4.5Z" fill="#8fae7d" stroke="#3d2716" strokeWidth="1.4" />
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" fill="#f7c873" stroke="#8a5a3b" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M10 21a2.2 2.2 0 0 0 4 0" fill="none" stroke="#8a5a3b" strokeWidth="1.2" strokeLinecap="round" />
+      <circle cx="9.8" cy="11" r=".9" fill="#3d2716" />
+      <circle cx="14.2" cy="11" r=".9" fill="#3d2716" />
+      <path d="M10.5 13.5 Q12 15 13.5 13.5" fill="none" stroke="#3d2716" strokeWidth="1.2" strokeLinecap="round" />
+      <circle cx="7.9" cy="13.2" r="1.4" fill="#f2a0a0" opacity=".8" />
+      <circle cx="16.1" cy="13.2" r="1.4" fill="#f2a0a0" opacity=".8" />
+
     </svg>
   );
 }
