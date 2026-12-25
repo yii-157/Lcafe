@@ -87,8 +87,13 @@ create table if not exists public.coupons (
   created_at timestamptz not null default now(),
   expires_at timestamptz,
   used_at timestamptz,
-  used_order_id uuid references public.orders(id) on delete set null
+  used_order_id uuid references public.orders(id) on delete set null,
+  source_key text
 );
+alter table public.coupons add column if not exists source_key text;
+create unique index if not exists coupons_customer_source_unique
+  on public.coupons (customer_id, source_key)
+  where source_key is not null;
 create table if not exists public.points_transactions (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.profiles(id) on delete cascade,
@@ -713,6 +718,26 @@ begin
   values (v_demo_id, '惜食折價券', 20, 'available',
     v_coupon_new_created, v_coupon_new_created + interval '30 days')
   returning id into v_coupon_new_id;
+
+  -- 月曆獎勵示範：林小安本月完成取貨已滿 10 份就真的發 NT$30 券，
+  -- 跟正式規則一致（每月一次）；未滿就不造假，進度條會如實顯示還差幾份。
+  insert into public.coupons (customer_id, title, amount, status, created_at, expires_at, source_key)
+  select v_demo_id, '本月惜食獎勵券', 30, 'available', v_now,
+         v_now + interval '30 days',
+         'monthly-10:' || to_char(v_today, 'YYYY-MM')
+   where (
+     select coalesce(sum(i.qty), 0)
+       from public.orders o
+       join public.order_items i on i.order_id = o.id
+      where o.customer_id = v_demo_id
+        and o.status = 'completed'
+        and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date
+            >= date_trunc('month', v_today)::date
+        and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date
+            < (date_trunc('month', v_today) + interval '1 month')::date
+   ) >= 10
+  on conflict (customer_id, source_key) where source_key is not null
+  do nothing;
 
   -- 上週任務已領取（歷史任務點數入帳通知）。
   -- 本週第一單可領只在昨天完成訂單真的落在本週時成立；週一未到時段不造假。

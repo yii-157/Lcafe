@@ -3508,3 +3508,16 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 
 .heat-cell.stamped{background:#ffe9b8!important;border:3px dashed #c96f4a!important;box-shadow:inset 0 0 0 2px #fff6df}
 .heat-cell.stamped .heat-day{color:#8a4b1f;font-weight:900}
+
+.wallet-coupon{background:#fdf0d5!important;border:2.5px solid #8a5a3b!important;border-radius:14px!important;box-shadow:inset 0 0 0 4px #fdf0d5,inset 0 0 0 6px #d98a7a;transform:rotate(-.6deg)}
+.wallet-coupon::before,.wallet-coupon::after{width:26px;height:26px;background:var(--surface);border:2.5px solid #8a5a3b}
+.wallet-coupon::before{left:-15px}.wallet-coupon::after{right:-15px}
+.wallet-amount{letter-spacing:1px}
+
+.redeem-confirm{background:#fdf0d5!important;border:2.5px solid #8a5a3b!important;box-shadow:inset 0 0 0 4px #fdf0d5,inset 0 0 0 6px #d98a7a;text-align:center}
+.redeem-confirm-icon{display:grid;place-items:center;margin-bottom:6px}
+.redeem-confirm h3{margin:4px 0}
+.redeem-confirm .primary{background:#c96f4a!important;color:#fff8ec!important}
+.heat-cell.stamped{background:#f7c873!important;border:2px solid #c96f4a!important;box-shadow:none!important}
+.month-reward{border:2px solid #d9a441!important}
+.heat-cell.stamped{background:#cdeac0!important;border:2px solid #5b7a4e!important}

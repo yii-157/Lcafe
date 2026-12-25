@@ -201,6 +201,7 @@ export default function CustomerApp() {
   useBodyScrollLock(showCheckout || !!detail || !!successOrder || !!paying || showNotifications);
   const [busy, setBusy] = useState(false);
   const [redeemBusy, setRedeemBusy] = useState(false);
+  const [confirmRedeem, setConfirmRedeem] = useState<{ points: number; amount: number; fromCheckout?: boolean } | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
@@ -516,9 +517,11 @@ export default function CustomerApp() {
               : undefined);
           list.push({
             id: `coupon-redeemed-${c.id}`, icon: 'ticket',
-            title: redeemed
-              ? `-${redeemed.points} 點・NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
-              : `NT$${c.amount} 折價券入帳`,
+            title: c.title === '本月惜食獎勵券'
+              ? `本月買滿 10 份・NT$${c.amount} 折價券入帳`
+              : redeemed
+                ? `-${redeemed.points} 點・NT$${c.amount} 折價券${balanceLabel(`coupon:${c.id}`)}`
+                : `NT$${c.amount} 折價券入帳`,
             body: c.expires_at ? `期限 ${new Date(c.expires_at).toLocaleDateString('zh-TW')}` : c.title,
             at: createdAt, priority: 4, target: 'rewards',
           });
@@ -1270,13 +1273,14 @@ export default function CustomerApp() {
             orders={profile ? myCompleted : []}
             impact={profile ? impact : impactFromOrders([])}
             moneySaved={profile ? moneySaved : 0}
+            coupons={profile ? coupons : []}
           />
           <section ref={rewardsRef} className="rewards-anchor" aria-label="集點獎勵">
             <RewardsSections
               profile={profile} points={points} lifetimePoints={lifetimePoints}
               rewardsReady={rewardsReady} coupons={coupons} redeemBusy={redeemBusy}
               onLogin={() => setShowAuth(true)}
-              onRedeem={(opt) => redeemCoupon(opt)}
+              onRedeem={(opt) => setConfirmRedeem(opt)}
             />
           </section>
         </main>
@@ -1604,7 +1608,7 @@ export default function CustomerApp() {
                           ? `${POINTS_PER_COUPON} 點可再換 NT$${COUPON_AMOUNT} 券`
                           : `再 ${POINTS_PER_COUPON - points} 點可換 NT$${COUPON_AMOUNT} 券`}</span>
                         <button className="ghost" disabled={redeemBusy || points < POINTS_PER_COUPON}
-                          onClick={() => redeemCoupon(undefined, true)}>
+                          onClick={() => setConfirmRedeem({ points: POINTS_PER_COUPON, amount: COUPON_AMOUNT, fromCheckout: true })}>
                           {redeemBusy ? '兌換中…' : '點數換券'}
                         </button>
                       </div>
@@ -1615,7 +1619,7 @@ export default function CustomerApp() {
                         ? `${POINTS_PER_COUPON} 點可換 NT$${COUPON_AMOUNT} 券`
                         : `再 ${POINTS_PER_COUPON - points} 點可換券`}</span>
                       <button className="ghost" disabled={redeemBusy || points < POINTS_PER_COUPON}
-                        onClick={() => redeemCoupon(undefined, true)}>
+                        onClick={() => setConfirmRedeem({ points: POINTS_PER_COUPON, amount: COUPON_AMOUNT, fromCheckout: true })}>
                         {redeemBusy ? '兌換中…' : '點數換券'}
                       </button>
                     </div>
@@ -1745,6 +1749,20 @@ export default function CustomerApp() {
             setCancelTarget(null);
           }}
         />
+      )}
+      {confirmRedeem && (
+        <div className="modal-backdrop" onClick={() => setConfirmRedeem(null)}>
+          <div className="modal redeem-confirm" onClick={(e) => e.stopPropagation()}>
+            <div className="redeem-confirm-icon"><DoodleIcon name="ticket" size={44} /></div>
+            <h3>確認兌換折價券？</h3>
+            <p>用 {confirmRedeem.points} 點兌換 NT$ {confirmRedeem.amount} 折價券，兌換後點數會直接扣除。</p>
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="ghost" onClick={() => setConfirmRedeem(null)}>先不要</button>
+              <button type="button" className="primary" disabled={redeemBusy}
+                onClick={() => { const opt = confirmRedeem; setConfirmRedeem(null); redeemCoupon(opt, opt.fromCheckout); }}>確認兌換</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -2026,13 +2044,17 @@ function ProfileSettings({ profile, onSaved }: { profile: Profile; onSaved: () =
 }
 
 /** 惜食頁：雙動機大卡＋等值換算＋7 天趨勢＋月曆熱力圖＋成就徽章＋拯救分類（最近紀錄已移除，訂單紀錄看訂單頁過去訂單） */
-function ImpactSections({ orders, impact, moneySaved }: {
+function ImpactSections({ orders, impact, moneySaved, coupons }: {
   orders: Order[]; impact: ReturnType<typeof impactFromOrders>; moneySaved: number;
+  coupons: Coupon[];
 }) {
   const streak = streakInfo(orders);
   const badges = achievements(impact.portions, streak.longest);
   const unlocked = badges.filter((b) => b.unlocked).length;
   const heat = monthHeatmap(orders);
+  // 本月獎勵券是否已真的入帳（後端滿 10 份自動發；標題辨識，不假裝已發）
+  const monthCouponIssued = coupons.some((c) => c.title === '本月惜食獎勵券'
+    && taipeiDateStr(new Date(c.created_at)).startsWith(taipeiDateStr().slice(0, 7)));
   const maxHeat = Math.max(1, ...heat.cells.map((c) => c.portions));
   const trend = last7DayPortions(orders);
   const maxTrend = Math.max(1, ...trend.map((d) => d.portions));
@@ -2101,14 +2123,16 @@ function ImpactSections({ orders, impact, moneySaved }: {
                 
                 title={`${c.date}：拯救 ${c.portions} 份`}>
                 <span className="heat-day">{c.day}</span>
-                {c.portions > 0 && <span className="heat-stamp"><DoodleIcon name="croissant" size={20} /></span>}
+                {c.portions > 0 && <span className="heat-stamp"><DoodleIcon name="sprout" size={22} /></span>}
               </span>
             ))}
         </div>
         <p className="muted" style={{ marginTop: 8 }}>有蓋章的日子，就是你來惜食的日子。</p>
         <div className="month-reward">
           <strong>本月買滿 10 份，送 NT$ 30 折價券</strong>
-          <span className="muted">目前 {heat.monthPortions} / 10 份{heat.monthPortions >= 10 ? '，已達成，折價券會自動發放' : `，還差 ${10 - heat.monthPortions} 份`}</span>
+          <span className="muted">目前 {heat.monthPortions} / 10 份{heat.monthPortions >= 10
+              ? (monthCouponIssued ? '，NT$ 30 折價券已入帳，在下方折價券錢包' : '，已達成，折價券會自動發放')
+              : `，還差 ${10 - heat.monthPortions} 份`}</span>
           <span className="month-reward-bar"><span style={{ width: `${Math.min(100, heat.monthPortions * 10)}%` }} /></span>
         </div>
       </section>
@@ -2222,7 +2246,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
             <div key={c.id} className={`wallet-coupon ${c.status}`}>
               <span className="wallet-amount">{nt(c.amount)}</span>
               <span className="wallet-main">
-                <strong>{c.title}</strong>
+                <strong>{c.title} ★★★</strong>
                 <span className="muted">
                   {c.status === 'available'
                     ? (c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期・結帳時選用` : '可使用・結帳時選用')

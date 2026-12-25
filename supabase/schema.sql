@@ -170,8 +170,13 @@ create table if not exists public.coupons (
   created_at timestamptz not null default now(),
   expires_at timestamptz,
   used_at timestamptz,
-  used_order_id uuid references public.orders(id) on delete set null
+  used_order_id uuid references public.orders(id) on delete set null,
+  source_key text  -- 自動發券來源（如 monthly-10:2026-12），同人同來源只發一張
 );
+alter table public.coupons add column if not exists source_key text;
+create unique index if not exists coupons_customer_source_unique
+  on public.coupons (customer_id, source_key)
+  where source_key is not null;
 -- 點數交易流水：每筆入帳/扣點記錄交易完成當下餘額，通知可逐筆核對
 create table if not exists public.points_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -628,6 +633,46 @@ begin
   if not found then raise exception '訂單已完成或已取消'; end if;
 end $$;
 
+-- ---------- 月曆獎勵：本月完成取貨滿 10 份自動送 NT$30 券（每月一次） ----------
+create or replace function public.award_monthly_coupon(
+  p_customer_id uuid,
+  p_completed_at timestamptz default now()
+) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  v_month date := date_trunc('month', p_completed_at at time zone 'Asia/Taipei')::date;
+  v_portions int;
+  v_inserted int;
+begin
+  if p_customer_id is null then return false; end if;
+
+  select coalesce(sum(i.qty), 0) into v_portions
+    from public.orders o
+    join public.order_items i on i.order_id = o.id
+   where o.customer_id = p_customer_id
+     and o.status = 'completed'
+     and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date >= v_month
+     and (coalesce(o.completed_at, o.created_at) at time zone 'Asia/Taipei')::date
+         < (v_month + interval '1 month')::date;
+
+  if v_portions < 10 then return false; end if;
+
+  insert into public.coupons
+    (customer_id, title, amount, status, expires_at, source_key)
+  values
+    (p_customer_id, '本月惜食獎勵券', 30, 'available',
+     now() + interval '30 days', 'monthly-10:' || to_char(v_month, 'YYYY-MM'))
+  on conflict (customer_id, source_key) where source_key is not null
+  do nothing;
+
+  get diagnostics v_inserted = row_count;
+  return v_inserted > 0;
+end $$;
+-- 只供核銷函數與 SQL Editor 內部呼叫，不開放前端直接發券。
+revoke all on function public.award_monthly_coupon(uuid, timestamptz)
+  from public, anon, authenticated;
+
+
 -- ---------- RPC：掃 QR 核銷（完成取貨發點：每 1 份 10 點，只發一次） ----------
 create or replace function public.verify_pickup(p_order_id uuid, p_code text)
 returns void language plpgsql security definer set search_path = public as $$
@@ -676,6 +721,9 @@ begin
       (v_order.customer_id, v_points, v_balance_after, 'order', v_order.id::text)
     on conflict (customer_id, source_type, source_id) where source_id is not null
     do nothing;
+
+    -- 本月累計完成取貨滿 10 份就自動送 NT$30 券（每月一次，不重複發）。
+    perform public.award_monthly_coupon(v_order.customer_id, now());
   end if;
 end $$;
 
