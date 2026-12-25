@@ -3521,3 +3521,19 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .heat-cell.stamped{background:#f7c873!important;border:2px solid #c96f4a!important;box-shadow:none!important}
 .month-reward{border:2px solid #d9a441!important}
 .heat-cell.stamped{background:#cdeac0!important;border:2px solid #5b7a4e!important}
+
+.redeem-card{border:2px solid #c9a87c!important;background:#fdf0d5!important;box-shadow:inset 0 0 0 3px #fdf0d5,inset 0 0 0 5px #e8b4a0}
+.redeem-card:nth-child(1){background:#eaf4df!important;box-shadow:inset 0 0 0 3px #eaf4df,inset 0 0 0 5px #a8d98a}
+.redeem-card:nth-child(2){background:#fde9e4!important;box-shadow:inset 0 0 0 3px #fde9e4,inset 0 0 0 5px #f2a0a0}
+.redeem-card:nth-child(3){background:#fff1cf!important;box-shadow:inset 0 0 0 3px #fff1cf,inset 0 0 0 5px #f7d774}
+.redeem-card button{background:#5b7a4e;color:#fff8ec;border-radius:999px;font-weight:900}
+.redeem-card button:disabled{opacity:.45}
+.wallet-coupon{transform:none!important;padding:14px 22px!important}
+.wallet-coupon strong{white-space:nowrap}
+.wallet-amount{white-space:nowrap}
+.wallet-coupon{box-shadow:none!important}
+.redeem-card{box-shadow:none!important}
+.redeem-confirm{box-shadow:none!important}
+.wallet-coupon{box-shadow:inset 0 0 0 4px #fdf0d5,inset 0 0 0 6px #d98a7a!important}
+.wallet-coupon{background:linear-gradient(to right,#fdf0d5 0,#fdf0d5 calc(100% - 64px),#f2a0a0 calc(100% - 64px),#f2a0a0 100%)!important}
+.wallet-coupon::after{right:52px!important;background:transparent!important;border:none!important;border-left:2.5px dashed #8a5a3b!important;width:0!important;height:70%!important;border-radius:0!important;top:15%!important}

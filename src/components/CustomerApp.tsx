@@ -1751,7 +1751,7 @@ export default function CustomerApp() {
         />
       )}
       {confirmRedeem && (
-        <div className="modal-backdrop" onClick={() => setConfirmRedeem(null)}>
+        <div className="modal-back" onClick={() => setConfirmRedeem(null)}>
           <div className="modal redeem-confirm" onClick={(e) => e.stopPropagation()}>
             <div className="redeem-confirm-icon"><DoodleIcon name="ticket" size={44} /></div>
             <h3>確認兌換折價券？</h3>
@@ -2218,7 +2218,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="redeem-grid">
           {REDEEM_OPTIONS.map((opt) => (
             <div key={opt.points} className="redeem-card">
-              <TicketIcon size={18} />
+              <DoodleIcon name="pointcoin" size={30} />
               <strong>折 {nt(opt.amount)}</strong>
               <span className="muted">{opt.points} 點兌換</span>
               <button disabled={!profile || redeemBusy || points < opt.points}
@@ -2246,7 +2246,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
             <div key={c.id} className={`wallet-coupon ${c.status}`}>
               <span className="wallet-amount">{nt(c.amount)}</span>
               <span className="wallet-main">
-                <strong>{c.title} ★★★</strong>
+                <strong>{c.title}</strong>
                 <span className="muted">
                   {c.status === 'available'
                     ? (c.expires_at ? `${new Date(c.expires_at).toLocaleDateString('zh-TW')} 到期・結帳時選用` : '可使用・結帳時選用')
