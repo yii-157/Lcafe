@@ -3561,3 +3561,8 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .pd-tr{top:10px;right:12px}
 .pd-bl{bottom:10px;left:12px}
 .boss-panel-head{padding-right:44px}
+.core-kpis .boss-kpi.main{color:#3d2716!important}
+.core-kpis .boss-kpi.main strong{color:#4a6b3e!important}
+.core-kpis .boss-kpi.main span,.core-kpis .boss-kpi.main small{color:#5b7a4e!important;opacity:1!important}
+.pd-bl{display:none}
+.pd-tr{top:14px;right:16px;transform:scale(1.15)}
