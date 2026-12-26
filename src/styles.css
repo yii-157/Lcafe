@@ -3573,3 +3573,10 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .core-kpis .boss-kpi strong{font-size:44px!important}
 .boss-dashboard h3{text-decoration:underline wavy rgba(201,111,74,.6) 3px;text-underline-offset:6px}
 .pd-tr{transform:scale(1.5);top:18px;right:20px}
+
+.core-kpis .boss-kpi{min-height:150px}
+.core-kpis .boss-kpi.main{background:linear-gradient(135deg,#d9efc4,#fff3d6)!important;border:2px solid #8fce6e!important}
+.core-kpis .boss-kpi:nth-child(2){background:linear-gradient(135deg,#fde9e4,#fff8ec)!important;border:2px solid #f2a0a0!important}
+.core-kpis .boss-kpi strong{font-size:56px!important;line-height:1}
+.core-kpis .boss-kpi>span:first-child{font-size:19px;font-weight:900}
+.kpi-doodle{position:absolute;right:16px;bottom:12px;pointer-events:none}

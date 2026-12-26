@@ -3053,12 +3053,12 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
       <div className="boss-kpis core-kpis">
         <button type="button" className="boss-kpi main clickable" onClick={() => setOpenList('stores')}
           aria-haspopup="dialog" aria-label={`${periodLabel}救回率 ${oneDecimal(rescueRate)}%，點看分店惜食排行`}>
-          <span><DoodleIcon name="basket" size={20} /> 救回率</span><strong>{oneDecimal(rescueRate)}%</strong>
+          <span><DoodleIcon name="basket" size={28} /> 救回率</span><span className="kpi-doodle" aria-hidden="true"><DoodleIcon name="sprout" size={52} /></span><strong>{oneDecimal(rescueRate)}%</strong>
           <small>{scope === 'current' ? '目前門市' : '全部分店'}・越高越好・點看排行 ›</small>
         </button>
         <button type="button" className="boss-kpi clickable" onClick={() => setOpenList('scrapRank')}
           aria-haspopup="dialog" aria-label={`${periodLabel}報廢率 ${oneDecimal(scrapRate)}%，點看分店報廢率排行`}>
-          <span><DoodleIcon name="trash" size={20} /> 報廢率</span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
+          <span><DoodleIcon name="trash" size={28} /> 報廢率</span><span className="kpi-doodle" aria-hidden="true"><DoodleIcon name="flower" size={52} /></span><strong>{oneDecimal(scrapRate)}%</strong><small>{scope === 'current' ? '目前門市' : '全部分店'}・越低越好・點看排行 ›</small>
         </button>
       </div>
 
