@@ -3583,3 +3583,5 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .core-kpis .boss-kpi{overflow:hidden}
 .kpi-doodle{position:absolute!important;right:18px!important;left:auto!important;bottom:14px!important;top:auto!important;display:block;line-height:0}
 .kpi-doodle{display:none!important}
+.core-kpis{margin-top:16px}
+.core-kpis .boss-kpi{overflow:visible!important}
