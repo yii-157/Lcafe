@@ -3062,7 +3062,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
         </button>
       </div>
 
-      <section className="boss-panel sustain-panel" aria-label={`${periodLabel}永續成果`}>
+      <section className="boss-panel sustain-panel" aria-label={`${periodLabel}永續成果`}><span className="panel-doodle pd-tr" aria-hidden="true"><DoodleIcon name="flower" size={34} /></span><span className="panel-doodle pd-bl" aria-hidden="true"><DoodleIcon name="sprout" size={30} /></span>
         <div className="boss-panel-head"><div>
           <h4><DoodleIcon name="sprout" size={22} /> {periodLabel}永續成果</h4>
           <p className="muted boss-rank-note">估算值</p>
@@ -3084,7 +3084,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
         </details>
       </section>
 
-      <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}>
+      <section className="boss-panel" aria-label={`${periodLabel}營運與收入`}><span className="panel-doodle pd-tr" aria-hidden="true"><DoodleIcon name="pointcoin" size={34} /></span>
         <div className="boss-panel-head"><div>
           <h4><DoodleIcon name="star" size={22} /> {periodLabel}營運・收入</h4>
                   </div></div>
@@ -3100,7 +3100,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
         </div>
       </section>
 
-      <section className="boss-panel disposal-panel" aria-label={`${periodLabel}報廢處理方式`}>
+      <section className="boss-panel disposal-panel" aria-label={`${periodLabel}報廢處理方式`}><span className="panel-doodle pd-tr" aria-hidden="true"><DoodleIcon name="hands" size={34} /></span>
         <div className="boss-panel-head"><div>
           <h4><DoodleIcon name="trash" size={22} /> {periodLabel}報廢處理</h4>
           <p className="muted boss-rank-note">三種都計報廢成本・點看明細</p>
@@ -3123,7 +3123,7 @@ const BossDashboard = memo(function BossDashboard({ agg, storeLabel, rankingByPe
         </div>
       </section>
 
-      <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整">
+      <section className="boss-panel advice-panel" aria-label="最常剩下與進貨調整"><span className="panel-doodle pd-tr" aria-hidden="true"><DoodleIcon name="basket" size={34} /></span><span className="panel-doodle pd-bl" aria-hidden="true"><DoodleIcon name="croissant" size={32} /></span>
         <div className="boss-panel-head">
           <div>
             <h4><DoodleIcon name="basket" size={22} /> 最常剩下・進貨調整</h4>

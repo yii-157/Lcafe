@@ -3544,3 +3544,20 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .admin-nav{display:grid!important;grid-template-columns:repeat(4,1fr)!important;width:100%}
 .admin-nav button{width:100%;min-width:0}
 }
+/* 手帳貼紙風：紙膠帶貼角 */
+.admin-main{background-image:radial-gradient(rgba(201,168,124,.35) 1px,transparent 1px);background-size:18px 18px}
+.boss-panel{position:relative;margin-top:20px!important;overflow:visible}
+.boss-panel::before{content:"";position:absolute;top:-11px;left:50%;transform:translateX(-50%) rotate(-2deg);width:96px;height:22px;background:rgba(242,160,160,.65);border-left:2px dashed rgba(255,255,255,.7);border-right:2px dashed rgba(255,255,255,.7);border-radius:3px;z-index:2;pointer-events:none}
+.boss-panel:nth-of-type(even)::before{background:rgba(143,174,125,.6);transform:translateX(-50%) rotate(2deg)}
+.boss-kpi{border-radius:18px!important;box-shadow:0 4px 0 rgba(201,168,124,.25)}
+.sustain-kpis .boss-kpi:nth-child(1){background:#eaf4df!important}
+.sustain-kpis .boss-kpi:nth-child(2){background:#e3f0e8!important}
+.sustain-kpis .boss-kpi:nth-child(3){background:#fff1cf!important}
+.sustain-kpis .boss-kpi:nth-child(4){background:#fde9e4!important}
+.core-kpis .boss-kpi.main{background:#eaf4df!important}
+.boss-panel{padding-top:24px!important}
+
+.panel-doodle{position:absolute;pointer-events:none;opacity:.9;z-index:1}
+.pd-tr{top:10px;right:12px}
+.pd-bl{bottom:10px;left:12px}
+.boss-panel-head{padding-right:44px}
