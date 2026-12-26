@@ -3585,3 +3585,4 @@ body::after{content:'';position:fixed;right:6px;bottom:170px;width:66px;height:6
 .kpi-doodle{display:none!important}
 .core-kpis{margin-top:16px}
 .core-kpis .boss-kpi{overflow:visible!important}
+.wallet-coupon::after{transform:none!important;top:12%!important;height:76%!important}

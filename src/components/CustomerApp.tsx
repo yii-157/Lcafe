@@ -2196,7 +2196,7 @@ function RewardsSections({ profile, points, lifetimePoints, rewardsReady, coupon
         <div className="level-nodes" aria-label="等級階梯">
           {POINTS_LEVELS.map((l, i) => (
             <span key={l.name} className={`level-node ${i <= level.index ? 'on' : ''}`}>
-              <span className="level-node-icon"><DoodleIcon name={l.icon} size={24} /></span>
+              <span className="level-node-icon"><DoodleIcon name={l.icon} size={32} /></span>
               <span>{l.name}</span>
               <span className="level-node-at">{l.at} 點</span>
             </span>
